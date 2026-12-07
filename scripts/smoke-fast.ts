@@ -34,9 +34,11 @@
 //      on /start sees a temperature and a cattle price with no tap, never
 //      "Select a county to begin"; / is the same page and /pilot the old
 //      landing; no sideways scroll at 320 and 390; the whole response in under
-//      1.5 s.
+//      0.9 s (51b: the public reads are held per county).
 //  16. SIGNED IN, YOUR PLACE IS FIRST ON TODAY and shows bales on hand — read
 //      on the Test Ranch, which has a count behind it. Read-only.
+//  17. SIGNED IN, THE HEADLINES ARE ON TODAY ONCE (Block 51b) — the News
+//      section, and no second Headlines card under it.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -511,7 +513,10 @@ async function main() {
         if (r.status !== 200 || !/data-audit="morning-now-temp"/.test(html)) okPage = false
       }
       const mid = [...times].sort((a, b) => a - b)[1]
-      record('the signed-out morning page answers in full in under 1.5 s, with its temperature in the response itself', okPage && mid < 1_500, `${times.map(t => `${(t / 1000).toFixed(2)} s`).join(' · ')} (middle ${(mid / 1000).toFixed(2)} s)${okPage ? '' : ' · a response was not the morning page with a temperature in it'}`)
+      // Block 51b: the public reads are held per county, so a warm page is the
+      // shell plus four held copies. 0.9 s is the ceiling — the target is under
+      // 0.6 s warm, and the rest is headroom for a preview's colder functions.
+      record('the signed-out morning page answers in full in under 0.9 s, with its temperature in the response itself', okPage && mid < 900, `${times.map(t => `${(t / 1000).toFixed(2)} s`).join(' · ')} (middle ${(mid / 1000).toFixed(2)} s)${okPage ? '' : ' · a response was not the morning page with a temperature in it'}`)
     }
 
     // 16 — Block 51: signed in, Your place is the first section on Today and
@@ -535,6 +540,18 @@ async function main() {
       record('signed in on the Test Ranch, Your place is the first section on Today and shows bales on hand, with weather, cattle, news and the rest of Today below it',
         /Test Ranch/i.test(ranch) && first === 'morning-place' && /^[\d,]+ bales? on hand/.test(onHand) && publicBoxes === 3 && below,
         /Test Ranch/i.test(ranch) ? `first section ${first} · "${onHand.slice(0, 50)}" · public sections ${publicBoxes} · ledgers below ${below}` : `could not confirm the Test Ranch (header says "${ranch}") — nothing read`)
+      // 17 — Block 51b (ruling 2): news once. Identity first: this Today must be
+      // on the ranch's HOME county (the header control's source), or the check
+      // is not looking at the case it is about.
+      const src = (await tp.locator('[data-audit="morning-top"]').getAttribute('data-county-source').catch(() => null)) ?? 'missing'
+      await tp.locator('[data-audit="morning-news"]').waitFor({ timeout: 25_000 }).catch(() => {})
+      await tp.evaluate('window.scrollTo(0, document.body.scrollHeight)').catch(() => {})
+      await tp.waitForTimeout(2_500)   // the old card was a client fetch; give one that should not exist time to appear
+      const newsTop = await tp.locator('[data-audit="morning-news"]').count()
+      const newsOld = await tp.locator('[data-audit="today-headlines"], [data-audit="news-hook"]').count()
+      record('signed in on Today with a home county, the headlines are on the page exactly once',
+        /Test Ranch/i.test(ranch) && src === 'home' && newsTop === 1 && newsOld === 0,
+        /Test Ranch/i.test(ranch) && src === 'home' ? `News section ${newsTop} · old Headlines card ${newsOld}` : `could not confirm a signed-in Today on a home county (ranch "${ranch}", county by ${src}) — nothing read`)
       await tc.close()
     }
 
