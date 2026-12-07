@@ -407,9 +407,19 @@ async function main() {
     // that only shows after certain sections, without the whole loop. A run
     // with ONLY set is a PARTIAL and says so on its summary line.
     const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null
+    // What a section leaves unsent on the phone, named the moment it changes. A
+    // later section that counts the outbox (7.1) or looks for what covers an
+    // Undo (23) reads the whole phone, so a red there may belong to a section
+    // long before it — and a count alone never said which.
+    let leftWas = ''
+    const leftBehind = async (name: string) => {
+      const left = await page.evaluate(`(() => { try { return (JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]')).filter(i => i.state !== 'synced').map(i => i.label + ' — ' + i.state + ', tried ' + i.attempts + (i.lastError ? ', "' + i.lastError + '"' : '') + ', type ' + (i.body && i.body.type)).join(' | ') } catch (e) { return '' } })()`).catch(() => '') as string
+      if (left !== leftWas) console.log(`NOTE  unsent on the phone after "${name.slice(0, 60)}": ${left || 'nothing'}`)
+      leftWas = left
+    }
     const section = async (name: string, body: () => Promise<void>) => {
       if (only && !only.test(name)) return
-      try { await body() } catch (e) {
+      try { await body(); await leftBehind(name) } catch (e) {
         // The first line names the verb; the 'waiting for' line names the locator — both, or a timeout says nothing.
         const lines = (e instanceof Error ? e.message : String(e)).split('\n').map(l => l.trim()).filter(Boolean)
         // The verb, the locator, and WHAT STOOD IN THE WAY: an element that intercepts pointer events is the line that names the culprit.
@@ -4457,19 +4467,22 @@ async function main() {
               const box = document.querySelector('[data-audit="save-receipt"][data-compact="true"]')
               const balance = box?.querySelector('[data-audit="receipt-balance"]') as HTMLElement | null
               const undo = document.querySelector('[data-audit="take-back"], [data-audit="undo-this"]') as HTMLElement | null
-              if (!box || !balance) return { line: '', px: 0, extras: -1, undoReachable: false, undoInView: false, pill: 1 }
+              if (!box || !balance) return { line: '', px: 0, extras: -1, undoReachable: false, undoInView: false, pill: 1, over: 'no receipt' }
               const cs = getComputedStyle(balance)
               const extras = box.querySelectorAll('[data-audit="receipt-label"], [data-audit="receipt-detail"], [data-audit="receipt-open-entry"]').length
-              let undoReachable = false, undoInView = false
+              let undoReachable = false, undoInView = false, over = 'no Undo on the page'
               if (undo) {
                 const u = undo.getBoundingClientRect()
                 undoInView = u.top >= 0 && u.bottom <= window.innerHeight && u.width > 0
                 const at = document.elementFromPoint(u.left + u.width / 2, u.top + u.height / 2)
                 undoReachable = !!at && undo.contains(at)
+                // WHAT is on top of it, by name — "false" alone never said whether a person is blocked or the check is.
+                const named = at ? (at.closest('[data-audit]') as HTMLElement | null) : null
+                over = undoReachable ? '' : `Undo at ${Math.round(u.left)},${Math.round(u.top)} ${Math.round(u.width)}×${Math.round(u.height)} · on top: ${at ? `<${at.tagName.toLowerCase()}> in ${named ? named.getAttribute('data-audit') : 'no named box'} "${(at.textContent ?? '').trim().slice(0, 30)}"` : 'nothing'}`
               }
-              return { line: (balance.textContent ?? '').trim(), px: parseFloat(cs.fontSize), extras, undoReachable, undoInView, pill: document.querySelectorAll('[data-audit="record-fab"]').length }
+              return { line: (balance.textContent ?? '').trim(), px: parseFloat(cs.fontSize), extras, undoReachable, undoInView, over, pill: document.querySelectorAll('[data-audit="record-fab"]').length }
             })
-            seen.push(`${width}px: "${shape.line}" ${shape.px}px · extras ${shape.extras} · undo reachable ${shape.undoReachable}/in view ${shape.undoInView}`)
+            seen.push(`${width}px: "${shape.line}" ${shape.px}px · extras ${shape.extras} · undo reachable ${shape.undoReachable}/in view ${shape.undoInView}${shape.over ? ` · ${shape.over}` : ''}`)
             if (!/^220 → 198, 22 to /.test(shape.line) || shape.px < 20 || shape.extras !== 0 || !shape.undoReachable || !shape.undoInView) ok = false
             const { data: made } = await admin.from('herd_lots').select('id').eq('ranch_id', ranchId).like('name', `${PREFIX} 23 off ${width}%`)
             for (const m of (made ?? []) as { id: string }[]) await admin.from('herd_lots').delete().eq('id', m.id)
