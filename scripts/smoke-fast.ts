@@ -30,6 +30,13 @@
 //  13. SIGNED OUT, MARKETS AND WEATHER ARE REAL PAGES at 320 and 390, on the
 //      county the phone remembers, with the one teaser where the ranch would be.
 //  14. THE RECORD FEED SHORTCUT OPENS THE FEED SHEET (?record=hay_fed).
+//  15. THE MORNING PAGE IS THE FRONT DOOR (Block 51): a fresh signed-out phone
+//      on /start sees a temperature and a cattle price with no tap, never
+//      "Select a county to begin"; / is the same page and /pilot the old
+//      landing; no sideways scroll at 320 and 390; the whole response in under
+//      1.5 s.
+//  16. SIGNED IN, YOUR PLACE IS FIRST ON TODAY and shows bales on hand — read
+//      on the Test Ranch, which has a count behind it. Read-only.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -223,7 +230,7 @@ async function main() {
     // 7 — Block 48: the manifest is whole, and /start lands where the person
     // works. Read as served: the JSON itself, every shortcut answering with
     // our own page, both screenshots answering as PNG, and the redirect by
-    // session — signed out to Markets, signed in to Today.
+    // session — Today either way since Block 51 (signed out it is the morning page).
     {
       const cookie = (await ctx.cookies()).map(c => `${c.name}=${c.value}`).join('; ')
       const bypass: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS } : {}
@@ -253,14 +260,14 @@ async function main() {
           const r = await fetch(`${BASE}${sh.src}`, { headers: bypass })
           if (!r.ok || !/image\/png/.test(r.headers.get('content-type') ?? '')) faults.push(`${sh.src} answered ${r.status} ${r.headers.get('content-type') ?? ''}`)
         }
-        for (const [who, hdr, want] of [['signed out', bypass, '/markets'], ['signed in', { cookie, ...bypass }, '/today']] as const) {
+        for (const [who, hdr, want] of [['signed out', bypass, '/today'], ['signed in', { cookie, ...bypass }, '/today']] as const) {
           const r = await fetch(`${BASE}/start?source=pwa`, { headers: hdr, redirect: 'manual' })
           const to = r.headers.get('location') ?? ''
           if (!(r.status >= 300 && r.status < 400) || new URL(to, BASE).pathname !== want) faults.push(`/start ${who} → ${r.status} ${to || 'no location'}`)
         }
       }
-      record('the manifest is whole — id, scope, start_url, maskable icon, three shortcuts at our screens, two narrow screenshots — and /start sends a signed-out phone to Markets, a signed-in one to Today',
-        faults.length === 0, faults.length ? faults.join(' · ') : 'manifest ok · shortcuts answer · screenshots png · /start → /markets, /today')
+      record('the manifest is whole — id, scope, start_url, maskable icon, three shortcuts at our screens, two narrow screenshots — and /start sends a phone to Today, signed in or out',
+        faults.length === 0, faults.length ? faults.join(' · ') : 'manifest ok · shortcuts answer · screenshots png · /start → /today, /today')
     }
 
     // 8 — Block 48 (R3): the install ask never shows on a first load and never
@@ -306,8 +313,8 @@ async function main() {
         fb.shown ? `"${fb.text.slice(0, 110)}" · copy button ${fb.copy} · steps ${fb.steps}` : `not shown (page ${fb.page})`)
     }
 
-    // 10 — Block 49 (R2): signed out, every private screen is the Dry Creek
-    // example. A fresh context with no cookies; the network log is the proof
+    // 10 — Block 49 (R2): signed out, every Ranch screen is the Dry Creek
+    // example (Today left the list in Block 51 — it is the morning page now). A fresh context with no cookies; the network log is the proof
     // that nothing asked for a ranch table — no Supabase REST call and no
     // /api route that reads one. Settings have no example: the sheet opens.
     const RANCH_API = /\/api\/(places|herd|activity|ranch|seen|watchlist|home-county|operation-profile|log|trash|members|invitations|devices|setup|profile|jobs|threads)(\/|\?|$)/
@@ -318,7 +325,7 @@ async function main() {
       const asked: string[] = []
       p.on('request', r => { const u = r.url(); if (/\/rest\/v1\//.test(u) || RANCH_API.test(new URL(u).pathname)) asked.push(new URL(u).pathname) })
       const placeId = exampleFixture.places[0]?.id, eventId = exampleFixture.events.find(e => e.type === 'hay_fed')?.id
-      const screens = ['/today', '/ranch', '/ranch?tab=ground', '/ranch?tab=record', '/ranch/activity', '/ranch/cattle', '/ranch/hay', '/ranch/work', '/ranch/tally', `/ranch/places/${placeId}`, `/ranch/activity/${eventId}`]
+      const screens = ['/ranch', '/ranch?tab=ground', '/ranch?tab=record', '/ranch/activity', '/ranch/cattle', '/ranch/hay', '/ranch/work', '/ranch/tally', `/ranch/places/${placeId}`, `/ranch/activity/${eventId}`]
       const faults: string[] = []
       for (const path of screens) {
         const res = await p.goto(path, { waitUntil: 'networkidle' }).catch(() => null)
@@ -331,7 +338,7 @@ async function main() {
       const gate = await p.locator('[data-audit="sign-in-gate"]').count()
       const sheet = await p.locator('[data-audit="sign-in-sheet"]').waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)
       if (gate !== 1 || !sheet) faults.push(`/account gate ${gate}, sheet ${sheet}`)
-      record('signed out, every private screen is the example ranch — 200, the example banner, and not one ranch-table request on the network log; settings open the sign-in sheet',
+      record('signed out, every Ranch screen is the example ranch — 200, the example banner, and not one ranch-table request on the network log; settings open the sign-in sheet',
         faults.length === 0 && asked.length === 0,
         `${screens.length} screens${faults.length ? ` · ${faults.join(' · ')}` : ''} · ranch requests ${asked.length ? asked.slice(0, 4).join(', ') : 'none'} · account → sheet ${sheet}`)
       await c.close()
@@ -343,7 +350,7 @@ async function main() {
       const c = await anon()
       const p = await c.newPage()
       await p.goto('/today', { waitUntil: 'domcontentloaded' })
-      await p.locator('[data-audit="example-today"]').waitFor({ timeout: 15_000 }).catch(() => {})
+      await p.locator('[data-audit="morning"]').waitFor({ timeout: 15_000 }).catch(() => {})
       const fab = await p.locator('[data-audit="record-fab"]').waitFor({ state: 'visible', timeout: 8_000 }).then(() => true).catch(() => false)
       await p.locator('[data-audit="record-fab"]').click().catch(() => {})
       const sheet = await p.locator('[data-audit="sign-in-sheet"]').waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)
@@ -415,6 +422,120 @@ async function main() {
         await c.close()
       }
       record('signed out, Markets and Weather render real content at 320 and 390 on the remembered county, each with its one teaser; Markets with no sideways scroll', faults.length === 0, `${faults.length ? faults.join(' · ') : 'both widths · Petroleum County · teasers 1 and 1'}${gaps.length ? ` · GAP: ${gaps.join(', ')}` : ''}`)
+    }
+
+    // 15 — Block 51: the morning page is the front door. A FRESH signed-out
+    // phone — no cookie, no storage — on /start. Identity first: the page must
+    // be the morning page and must say which step gave it a county; then the
+    // painted text. The county here comes from Vercel's IP headers for THIS
+    // machine's address, which is the only way a suite can exercise step 3.
+    {
+      const faults: string[] = [], gaps: string[] = []
+      const c = await anon()
+      const p = await c.newPage()
+      await p.goto('/start?source=pwa', { waitUntil: 'domcontentloaded' })
+      const isMorning = await p.locator('[data-audit="morning"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      const landed = new URL(p.url()).pathname
+      const source = (await p.locator('[data-audit="morning"]').getAttribute('data-county-source').catch(() => null)) ?? 'none'
+      // Painted, not source: the temperature as the page shows it, and a price row.
+      await p.locator('[data-audit="morning-now-temp"]').waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {})
+      const temp = ((await p.locator('[data-audit="morning-now-temp"]').innerText().catch(() => '')) ?? '').trim()
+      await p.locator('[data-audit="morning-cattle"]').waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {})
+      const saleStatus = (await p.locator('[data-audit="morning-cattle"]').getAttribute('data-status').catch(() => null)) ?? 'missing'
+      const price = ((await p.locator('[data-audit="morning-prices"] li').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const barn = ((await p.locator('[data-audit="morning-barn"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const report = await p.locator('[data-audit="morning-cattle"] [data-audit="report-link"]').count()
+      const noSale = ((await p.locator('[data-audit="morning-cattle-none"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const control = ((await p.locator('[data-audit="morning-county-button"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const body = ((await p.locator('body').innerText().catch(() => '')) ?? '')
+      const headlines = await p.locator('[data-audit="morning-news-row"]').count()
+      const example = await p.locator('[data-audit="example-banner"]').count()
+      if (!isMorning || landed !== '/today') faults.push(`/start landed on ${landed}, morning page ${isMorning}`)
+      if (source === 'none') faults.push('no county could be worked out for this machine (no remembered county, no IP location)')
+      if (!/^-?\d+°$/.test(temp)) faults.push(`no temperature painted ("${temp}")`)
+      // A barn with no recent sale is an honest state, not a price: named, never passed off as one.
+      if (saleStatus === 'ok') { if (!/\$\d/.test(price) || !barn || report !== 1) faults.push(`cattle: price "${price.slice(0, 40)}" barn "${barn}" report links ${report}`) }
+      else if (noSale) gaps.push(`no cattle price to show for this county right now (${saleStatus}: "${noSale.slice(0, 60)}")`)
+      else faults.push(`cattle section ${saleStatus} with no line`)
+      if (/Select a county to begin/.test(body)) faults.push('"Select a county to begin" is on the page')
+      if (!/Keep your own record/.test(body)) faults.push('no "Keep your own record" line')
+      if (example > 0) faults.push('the example ranch is still on signed-out Today')
+      record('the morning page: a fresh signed-out phone on /start sees a temperature and a cattle price with no tap, and never "Select a county to begin"',
+        faults.length === 0, `${faults.length ? faults.join(' · ') : `county by ${source} ("${control}") · ${temp} · ${barn} · ${price.slice(0, 44)} · ${headlines} headlines`}${gaps.length ? ` · GAP: ${gaps.join(', ')}` : ''}`)
+
+      // / is the same page; /pilot is the landing that used to be /.
+      await p.goto('/', { waitUntil: 'domcontentloaded' })
+      const homeMorning = await p.locator('[data-audit="morning"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      const homeTemp = await p.locator('[data-audit="morning-now-temp"]').waitFor({ state: 'visible', timeout: 20_000 }).then(() => true).catch(() => false)
+      await p.locator('[data-audit="morning-own-record"] a').click().catch(() => {})
+      await p.waitForURL(u => u.pathname === '/pilot', { timeout: 15_000 }).catch(() => {})
+      const pilotPath = new URL(p.url()).pathname
+      const pilotH1 = ((await p.locator('main h1').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const pilotActions = await p.locator('[data-audit="landing-actions"] a').count()
+      record('/ signed out is the morning page, and "Keep your own record" opens the old landing at /pilot',
+        homeMorning && homeTemp && pilotPath === '/pilot' && /Know what got fed/.test(pilotH1) && pilotActions === 2,
+        `/ morning ${homeMorning}, temperature ${homeTemp} · ${pilotPath}: "${pilotH1.slice(0, 50)}" · ${pilotActions} actions`)
+      await c.close()
+
+      // No sideways scroll at 320 and 390, and the weather block and the first
+      // cattle row inside the first screen at 390 (above the tab bar).
+      const wide: string[] = []
+      for (const width of [320, 390]) {
+        const wc = await browser.newContext({ baseURL: BASE, viewport: { width, height: 844 }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+        const wp = await wc.newPage()
+        await wp.goto('/', { waitUntil: 'domcontentloaded' })
+        await wp.locator('[data-audit="morning-news"]').waitFor({ timeout: 25_000 }).catch(() => {})
+        const m = await wp.evaluate(`(function(){
+          var b = function(sel){ var e = document.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().bottom) : null; };
+          var bar = document.querySelector('[data-audit="bottom-bar"]');
+          return { over: document.documentElement.scrollWidth - window.innerWidth, weather: b('[data-audit="morning-weather"]'), row: b('[data-audit="morning-prices"] li'), bar: bar ? Math.round(bar.getBoundingClientRect().top) : window.innerHeight };
+        })()`) as { over: number; weather: number | null; row: number | null; bar: number }
+        if (m.over > 0) wide.push(`${width}: sideways ${m.over}px`)
+        if (m.weather == null) wide.push(`${width}: no weather block`)
+        if (width === 390 && saleStatus === 'ok' && (m.row == null || m.row > m.bar)) wide.push(`390: first cattle row ends at ${m.row}, the tab bar starts at ${m.bar}`)
+        if (width === 390 && m.weather != null && m.weather > m.bar) wide.push(`390: weather ends at ${m.weather}, the tab bar starts at ${m.bar}`)
+        await wc.close()
+      }
+      record('the morning page does not scroll sideways at 320 or 390, and at 390 the weather block and the first cattle row are on the first screen', wide.length === 0, wide.length ? wide.join(' · ') : 'both widths')
+
+      // The whole signed-out response, start to last byte, three times. The
+      // middle one decides: the first can be the only cold read of the day.
+      const bypass: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS } : {}
+      const times: number[] = []
+      let okPage = true
+      for (let i = 0; i < 3; i++) {
+        const t = Date.now()
+        const r = await fetch(`${BASE}/today`, { headers: bypass, redirect: 'manual' })
+        const html = await r.text()
+        times.push(Date.now() - t)
+        if (r.status !== 200 || !/data-audit="morning-now-temp"/.test(html)) okPage = false
+      }
+      const mid = [...times].sort((a, b) => a - b)[1]
+      record('the signed-out morning page answers in full in under 1.5 s, with its temperature in the response itself', okPage && mid < 1_500, `${times.map(t => `${(t / 1000).toFixed(2)} s`).join(' · ')} (middle ${(mid / 1000).toFixed(2)} s)${okPage ? '' : ' · a response was not the morning page with a temperature in it'}`)
+    }
+
+    // 16 — Block 51: signed in, Your place is the first section on Today and
+    // shows bales on hand. Read on the Test Ranch — it has a hay count behind
+    // it, which this run's own fixture ranch does not — as its hand, and
+    // nothing is written. Identity first: the header must name the Test Ranch.
+    {
+      const tc = await anon()
+      const tp = await tc.newPage()
+      const tl = await admin.auth.admin.generateLink({ type: 'magiclink', email: 'kiehl.preston+testhand@gmail.com' })
+      const th = tl.data?.properties?.hashed_token
+      await tp.goto(`/auth/callback?token_hash=${th}&type=magiclink&next=/today`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await tp.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+      await tp.goto('/today', { waitUntil: 'domcontentloaded' })
+      const ranch = ((await tp.locator('[data-audit="header-ranch"]').first().waitFor({ timeout: 25_000 }).then(() => tp.locator('[data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').trim()
+      await tp.locator('[data-audit="morning-place"]').waitFor({ timeout: 25_000 }).catch(() => {})
+      const first = await tp.evaluate(`(function(){ var s = document.querySelector('main section'); return s ? s.getAttribute('data-audit') : null; })()`) as string | null
+      const onHand = ((await tp.locator('[data-audit="place-on-hand"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const below = await tp.locator('main [role="tablist"][aria-label="Ledgers"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
+      const publicBoxes = await tp.locator('[data-audit="morning-weather"], [data-audit="morning-cattle"], [data-audit="morning-news"]').count()
+      record('signed in on the Test Ranch, Your place is the first section on Today and shows bales on hand, with weather, cattle, news and the rest of Today below it',
+        /Test Ranch/i.test(ranch) && first === 'morning-place' && /^[\d,]+ bales? on hand/.test(onHand) && publicBoxes === 3 && below,
+        /Test Ranch/i.test(ranch) ? `first section ${first} · "${onHand.slice(0, 50)}" · public sections ${publicBoxes} · ledgers below ${below}` : `could not confirm the Test Ranch (header says "${ranch}") — nothing read`)
+      await tc.close()
     }
 
     // 14 — Block 49 (fold-in 1): the Record feed shortcut opens the feed sheet itself.

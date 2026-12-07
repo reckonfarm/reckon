@@ -8,8 +8,8 @@ import SiteHeader from './SiteHeader'
 // know: a Supabase session leaves its auth cookie on the request. Its presence
 // paints Account from the first byte; the client still confirms, and a cookie
 // without a session goes back to Sign in the moment the browser knows.
-export default async function SiteHeaderServer({ center }: { center?: React.ReactNode }) {
+export default async function SiteHeaderServer({ center, below }: { center?: React.ReactNode; below?: React.ReactNode }) {
   const jar = await cookies()
   const signedIn = jar.getAll().some(c => /^sb-.*-auth-token(\.\d+)?$/.test(c.name) && c.value.length > 0)
-  return <SiteHeader center={center} signedIn={signedIn} />
+  return <SiteHeader center={center} below={below} signedIn={signedIn} />
 }

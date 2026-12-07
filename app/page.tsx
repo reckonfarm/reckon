@@ -1,28 +1,25 @@
 import type { Metadata } from 'next'
-import FrontDoor from '@/app/components/FrontDoor'
-import { flagEnabled } from '@/lib/flags'
+import MorningPage from '@/app/components/morning/MorningPage'
 
-// The signed-out landing — the acquisition front door (Fraunces hero + county-search hook +
-// the labeled Example HerdEstimate + signup CTA). Signed-in users are redirected by
-// middleware.ts (bare / → /dashboard), so this renders for anonymous visitors (and signed-in
-// users who hit /?fips=…). Delegates to the shared FrontDoor component, also rendered at
-// /markets-preview.
+// ─── / — the morning page (Block 51, ruling 2) ────────────────────────────────
+// The front door is weather, cattle prices and news for the county the page
+// works out by itself — no tap, no sign-in. Signed-in people are redirected by
+// middleware.ts (bare / → /today, where the same three sections sit under the
+// ranch's own numbers), so this renders for anonymous visitors, and for anyone
+// who opens /?fips=… — a share link, or a county picked from the header.
+//
+// The pilot pitch that used to live here is /pilot, unchanged.
 
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
   title: {
-    absolute: 'Dryline — Your ranch, on the record.',
+    absolute: 'Dryline — Weather, cattle prices and news for your county',
   },
-  description: flagEnabled('marketplace')
-    ? "A shared feeding record for your ranch — log the feed from your phone, see what's left, and leave the next person a clear handoff. Works with no signal and no hardware."
-    : "A shared feeding record for your ranch — log the feed from your phone, see what's left, and leave the next person a clear handoff. Works with no signal and no hardware.",
+  description: "This morning's weather, the nearest sale barn's latest cattle prices, and cattle-country headlines for your county. No account needed.",
 }
 
-// Note: /?fips=… is still a meaningful URL — middleware.ts skips its signed-in redirect
-// when the param is present so share links keep working — but the page itself no longer
-// reads it (the homepage's last fips consumer was removed in Block 1; prop dropped in
-// Block 2).
-export default async function Home() {
-  return <FrontDoor />
+export default async function Home({ searchParams }: { searchParams: Promise<{ fips?: string }> }) {
+  const { fips } = await searchParams
+  return <MorningPage fips={fips} path="/" />
 }

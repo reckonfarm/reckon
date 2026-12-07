@@ -1,0 +1,69 @@
+import 'server-only'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { getHayLedger } from '@/lib/hay/queries'
+import { effective } from '@/lib/ledger-effective'
+import { ranchDayStartIso, ranchDayEndIso } from '@/lib/activity'
+import { dayKey, ranchYearStart, todayKey } from '@/lib/jobs/format'
+
+// ─── Your place, in three numbers (Block 51, ruling 2) ───────────────────────
+// What a signed-in person reads first: bales on hand, what was fed yesterday,
+// the last rain reading. Each is the ranch's own record read through the
+// caller's RLS-scoped client and the correction chain (`effective`), and each
+// is null when there is nothing behind it — a ranch that has never counted hay
+// has no on-hand number, a day with no feeding has no "fed yesterday", and
+// neither is ever a zero.
+
+export interface PlaceNumbers {
+  /** Bales on hand, with the day of the count it rests on. Null with no count. */
+  onHand: { bales: number; countedOn: string } | null
+  /** Bales fed on yesterday's ranch day, and how many entries said so. Null when none. */
+  fedYesterday: { bales: number; entries: number } | null
+  /** The newest rain reading anyone recorded. Null when none. */
+  lastRain: { inches: number; ts: string; place: string | null } | null
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+
+export async function getPlaceNumbers(supabase: SupabaseClient, nowMs: number = Date.now()): Promise<PlaceNumbers> {
+  const yesterday = dayKey(new Date(`${todayKey(nowMs)}T12:00:00Z`).getTime() - 86_400_000)
+  const [ledger, fed, rain] = await Promise.all([
+    getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart(nowMs), now: nowMs }).catch(() => null),
+    // Its own read, not the ledger's rows: the ledger is cut at the last count,
+    // so a count made this morning would hide yesterday's feeding.
+    (async () => {
+      try {
+        const { data, error } = await effective(supabase.from('events').select('payload')
+          .eq('type', 'hay_fed').eq('payload->>source', 'manual'))
+          .gte('ts', ranchDayStartIso(yesterday)).lt('ts', ranchDayEndIso(yesterday)).limit(200)
+        if (error) return null
+        const bales = ((data ?? []) as { payload: Record<string, unknown> | null }[]).map(r => num(r.payload?.bales)).filter((b): b is number => b != null && b > 0)
+        return bales.length ? { bales: bales.reduce((s, b) => s + b, 0), entries: bales.length } : null
+      } catch { return null }
+    })(),
+    (async () => {
+      try {
+        const { data, error } = await effective(supabase.from('events').select('ts, payload')
+          .eq('type', 'rain').eq('payload->>source', 'manual'))
+          .order('ts', { ascending: false }).limit(1)
+        if (error) return null
+        const row = ((data ?? []) as { ts: string; payload: Record<string, unknown> | null }[])[0]
+        const inches = row ? num(row.payload?.inches) : null
+        if (!row || inches == null || inches < 0) return null
+        const placeId = str(row.payload?.place_id)
+        let place: string | null = null
+        if (placeId) {
+          const { data: p } = await supabase.from('places').select('name').eq('id', placeId).maybeSingle()
+          place = str((p as { name?: string } | null)?.name)
+        }
+        return { inches, ts: row.ts, place }
+      } catch { return null }
+    })(),
+  ])
+  const oh = ledger?.summary?.onHand ?? null
+  return {
+    onHand: oh ? { bales: oh.bales, countedOn: oh.baseline.asOf } : null,
+    fedYesterday: fed,
+    lastRain: rain,
+  }
+}

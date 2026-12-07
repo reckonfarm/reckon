@@ -51,9 +51,11 @@ import LedgerTabs, { LedgerLoading } from './components/LedgerTabs'
 import RanchMapCard, { RanchMapHold } from './components/RanchMapCard'
 import DeviceAttention from './components/DeviceAttention'
 import { createClient } from '@/lib/supabase-server'
-import { cookies } from 'next/headers'
-import ExampleToday from './components/ExampleToday'
-import { COUNTY_COOKIE } from '@/lib/county-cookie'
+import MorningPage from '@/app/components/morning/MorningPage'
+import MorningCountyControl from '@/app/components/morning/MorningCountyControl'
+import MorningOpen from '@/app/components/morning/MorningOpen'
+import { MorningPublic, MorningPlaceSection } from '@/app/components/morning/sections'
+import { resolvePublicCounty, hasSessionCookie, type ResolvedCounty } from '@/lib/morning/county'
 import { getHomeCountyFips } from '@/lib/concierge-service'
 import { getRanch } from '@/lib/ranch-membership'
 import type { Lot } from '@/lib/herd'
@@ -205,9 +207,6 @@ export async function DashboardShell({
   let member: { id: string } | null = null
   let memberClient: Awaited<ReturnType<typeof createClient>> | null = null
   let homeFipsRead: string | null | undefined   // undefined = not read on this path
-  // Block 49 (R2): signed out, Today is the Dry Creek example ranch — rendered
-  // from the committed fixture, with no ranch table read.
-  let example = false
   if (priv) {
     // A member resolves the county silently from the home county (or the
     // ?fips= they chose to look at). One cookie read.
@@ -218,13 +217,23 @@ export async function DashboardShell({
       memberClient = pre
       if (!fips) { homeFipsRead = await getHomeCountyFips(user.id).catch(() => null); fips = homeFipsRead ?? undefined }
     } else if (route === 'today') {
-      example = true
+      // Block 51 (ruling 2): signed out, Today is the morning page — weather,
+      // cattle and news for the county it works out by itself. (Block 49 put
+      // the Dry Creek example ranch here; it stays on the Ranch tab.)
+      return <MorningPage fips={fips} path="/today" />
     } else {
       // Block 49 (R1): Markets, Weather and Programs are public. Signed out the
       // county is the one asked for, else the one this phone remembers (the
-      // county cookie the picker and "Near me" write); none → the picker.
-      if (!fips) { const remembered = (await cookies()).get(COUNTY_COOKIE)?.value; if (remembered && /^\d{5}$/.test(remembered)) fips = remembered }
+      // county cookie the picker and "Near me" write), else — Block 51, ruling
+      // 1 — the one nearest the network's location; none → the picker.
+      if (!fips) fips = (await resolvePublicCounty())?.county.fips
     }
+  } else if (!fips && !(await hasSessionCookie())) {
+    // Block 51 (ruling 1): a signed-out phone on bare /dashboard ("Check my
+    // county") gets its county the same silent way — the picker and "Select a
+    // county to begin" are only for a phone nothing could be worked out for.
+    // /dashboard?fips= is untouched: a county asked for is the county shown.
+    fips = (await resolvePublicCounty())?.county.fips
   }
   // Block A — TODAY PAINTS THE RANCH FIRST. Nothing outside the ranch's own
   // records is read before this render returns: no national map, no operation
@@ -314,6 +323,15 @@ export async function DashboardShell({
 
   // ── County lookup ────────────────────────────────────────────────────────────
   const selectedCounty: CountyRow | null = countyRes ? (countyRes.data as CountyRow | null) : null
+
+  // Block 51 — the county the three public sections at the top of a signed-in
+  // Today are for. The county in play when there is one (the ranch's home
+  // county, or one asked for); with no home county, the phone's remembered
+  // county or the network's location. It never becomes the page's county:
+  // everything below the three sections is exactly what it was.
+  const morning: ResolvedCounty | null = !(today && user) ? null
+    : selectedCounty ? { county: selectedCounty, source: sp.fips ? 'asked' : 'home', near: null }
+      : await resolvePublicCounty()
 
   // ── Ranch view data (only when a county is selected) ─────────────────────────
   let latest: DroughtReading | null                 = null
@@ -458,7 +476,9 @@ export async function DashboardShell({
 
       {/* No county in the header centre (flow, commit 2): it was a third copy
           of the fact the orientation bar and the selector already carry. */}
-      <SiteHeader />
+      <SiteHeader below={morning ? (
+        <MorningCountyControl name={morning.county.name} state={morning.county.state} near={morning.near} guessed={morning.source === 'ip'} basePath="/today" />
+      ) : null} />
 
       {/* Phase A2 — ONE column. Every element of the page shares this spine: the
           county control, the heading, the tabs, and every section. Nothing on the
@@ -466,6 +486,17 @@ export async function DashboardShell({
       <main className={priv && route === 'today' ? 'mx-auto max-w-[1160px] px-4 py-6 sm:px-5 lg:grid lg:grid-cols-[minmax(0,42rem)_minmax(18rem,1fr)] lg:items-start lg:gap-8' : 'mx-auto max-w-2xl px-4 py-6 sm:px-5'} data-audit="column">
         <ScrollToTop />
         {priv && route === 'today' && user && <LedgerStamp through={through} />}
+        {/* Block 51 (ruling 2) — THE MORNING PAGE, SIGNED IN. The ranch's own three
+            numbers first, then weather, cattle and news; the rest of Today sits
+            below them exactly as it was. Each box holds its height while it
+            streams, so the Repeat button under them does not move. */}
+        {today && user && (
+          <div className="mb-4 space-y-3 lg:col-start-1" data-audit="morning-top">
+            <MorningPlaceSection supabase={supabase} />
+            {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} />}
+            <MorningOpen signedIn />
+          </div>
+        )}
         {/* Block 6B — one short first-visit banner on the public county page; the county data stays first. */}
         {!priv && !user && selectedCounty && <CountyBanner />}
 
@@ -482,9 +513,8 @@ export async function DashboardShell({
             is set: county selection is for the public drought / program /
             weather / market tools, never a gate on the ledger. Same
             self-gating, RLS-scoped components as the county view's Today. */}
-        {example && <ExampleToday />}
-        {priv && route === 'today' && !selectedCounty && !example && (
-          <div className="mb-8 space-y-4">
+        {priv && route === 'today' && !selectedCounty && (
+          <div className="mb-8 space-y-4 lg:col-start-1">
             {/* Block 26: the ranch, first. Its own Suspense — nothing below waits for it. */}
             <Suspense fallback={<RanchMapHold />}><RanchMapCard /></Suspense>
             {/* Block 5E order: live job · since you last checked · quick record · hay on hand (the ledger strip opens on Hay). */}
@@ -507,7 +537,8 @@ export async function DashboardShell({
         )}
 
         {/* Block 49: signed out, Markets and Weather keep the picker at the top — it is how the county changes with no account. */}
-        {(!priv || !selectedCounty || !user) && !example && (
+        {/* Block 51: on Today the county is the header's control; the picker stays here only when no county could be worked out. */}
+        {(!priv || !selectedCounty || !user) && !(today && morning) && (
           <section className="mb-6" aria-label="County">
             <CountySelector selectedCounty={selectedCounty} basePath={priv ? `/${route === 'programs' ? 'weather/programs' : route}` : '/dashboard'} />
           </section>
@@ -525,7 +556,7 @@ export async function DashboardShell({
         {/* ── Ranch view (county selected) ───────────────────────── */}
         {selectedCounty && (
           <>
-          <div className="pb-16 space-y-4">
+          <div className="pb-16 space-y-4 lg:col-start-1">
             <DashboardViewProvider initial={view}>
 
             {/* ── B1: compact orientation bar — WHICH county, before any money or market

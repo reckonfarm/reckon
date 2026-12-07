@@ -34,6 +34,17 @@ const fmtInt = (n: number) => n.toLocaleString('en-US')
 const shortTown = (t: string) => t.replace(/,\s*[A-Z]{2}$/, '')
 const NO_LOCAL_LINE = `No reporting auction within ${DISCOVERY_RADIUS_MI} ${DISTANCE_BASIS} of the county center`
 
+/** The honest line for a read with no sale to report — one set of words, here and on the morning page. */
+export function noSaleLine(result: Exclude<LocalAuctionResult, { status: 'ok' }>): string {
+  if (result.status === 'data_unavailable') return 'Auction data temporarily unavailable — check back shortly.'
+  if (result.status === 'no_coverage') return `${NO_LOCAL_LINE} — Montana barns today, expanding.`
+  return `No recent sale reported at ${result.barnName} (${result.town}) — last sale ${fmtDate(result.lastSale)}. Montana barns run lighter summer schedules.`
+}
+/** Local report · Regional reference · Preferred sale barn — the scope word a sale is named with. */
+export function saleScope(result: { pinned: boolean; beyondHaul: boolean }): string {
+  return result.pinned ? 'Preferred sale barn' : result.beyondHaul ? 'Regional reference' : 'Local report'
+}
+
 export default function ReportedSale({ result, volume = null }: { result: LocalAuctionResult; volume?: VolumeRow[] | null }) {
   if (result.status !== 'ok') {
     // The honest states keep their own words; there is no sale to report on.
@@ -42,9 +53,7 @@ export default function ReportedSale({ result, volume = null }: { result: LocalA
         <h2 id="reported-sale-h" className={`${EYEBROW} !text-ink`}>Reported sale</h2>
         <Card shadow="none" className="mt-2 px-5 py-4">
           <p className="font-dm-sans text-[16px] text-ink" data-audit="reported-sale-none">
-            {result.status === 'data_unavailable' && 'Auction data temporarily unavailable — check back shortly.'}
-            {result.status === 'no_coverage' && `${NO_LOCAL_LINE} — Montana barns today, expanding.`}
-            {result.status === 'no_recent_sale' && `No recent sale reported at ${result.barnName} (${result.town}) — last sale ${fmtDate(result.lastSale)}. Montana barns run lighter summer schedules.`}
+            {noSaleLine(result)}
           </p>
         </Card>
       </section>
@@ -52,9 +61,7 @@ export default function ReportedSale({ result, volume = null }: { result: LocalA
   }
 
   const age = saleAge(shortTown(result.town), result.saleDate)
-  const scope = result.pinned ? 'Preferred sale barn'
-    : result.beyondHaul ? 'Regional reference'
-    : 'Local report'
+  const scope = saleScope(result)
   const fallback = result.beyondHaul && !result.pinned
     ? 'Scope: Regional reference · falls back to National reference'
     : 'Scope: Local report · falls back to Regional reference, then National reference'

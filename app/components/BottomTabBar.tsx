@@ -22,7 +22,7 @@ const stroke = (active: boolean) => ({ width: 22, height: 22, viewBox: '0 0 24 2
 
 const TABS: Tab[] = [
   {
-    href: '/today', label: 'Today', match: p => p === '/today' || p.startsWith('/today?'),
+    href: '/today', label: 'Today', match: p => p === '/today' || p === '/' || p.startsWith('/today?'),   // Block 51: / is the morning page, the same Today
     icon: a => (<svg {...stroke(a)}><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" /><path d="M9.5 21v-6h5v6" /></svg>),
   },
   {

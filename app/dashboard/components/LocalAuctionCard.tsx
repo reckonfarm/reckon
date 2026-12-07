@@ -30,16 +30,18 @@ const fmtInt = (n: number) => n.toLocaleString('en-US')
 // One band line (A5): class and weight left, price and unit right, the sample beneath
 // at meta. "4 head · limited sample" replaces the chip and the sentence; a real range
 // stays a range and says so. The heading carries the unit and the sale date once.
-function BandLine({ cls, b }: { cls: string; b: BandRead }) {
+// `bare` (Block 51): the morning page's heading already says "Feeder steers · $/cwt",
+// so its rows drop the class and the unit and stay on one line at 320.
+export function BandLine({ cls, b, bare = false }: { cls: string; b: BandRead; bare?: boolean }) {
   const thin = isThin(b.head)
   const ev = thin ? thinEvidence(b.priceLow, b.priceHigh, b.avgPrice, b.head) : null
   return (
     <li className="py-2">
       <div className="flex items-baseline justify-between gap-3 font-dm-sans text-[17px]">
-        <span className="text-ink">{cls} {bandLabel(b.band)}</span>
+        <span className="text-ink">{bare ? bandLabel(b.band) : `${cls} ${bandLabel(b.band)}`}</span>
         <span className="shrink-0 tabular-nums">
           <span className="font-semibold text-ink">{ev ? ev.figure : `$${b.avgPrice.toFixed(2)}`}</span>
-          <span className="text-secondary-ink">/cwt</span>
+          {!bare && <span className="text-secondary-ink">/cwt</span>}
           {!thin && b.wowPct != null && b.wowPct !== 0 && (() => {
             const d = marketDelta(b.wowPct! > 0, true)
             return <span className={`ml-2 text-[16px] font-semibold ${d.cls}`}>{d.arrow} {Math.abs(b.wowPct!).toFixed(1)}%</span>

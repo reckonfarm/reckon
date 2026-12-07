@@ -29,6 +29,9 @@ test('dashboard renders for a live county (+ cash-to-hay if triggered)', async (
 
 test('dashboard national view (no fips)', async ({ page, shot }) => {
   await page.goto('/dashboard')
-  await expect(page.getByText('Select a county to begin', { exact: false })).toBeVisible({ timeout: 15_000 })
-  await shot('dashboard — national empty state')
+  // Block 51: a signed-out phone gets its county worked out for it (remembered,
+  // else the network's location); the search box is only for a phone nothing
+  // could be worked out for. Either way the county control is on the page.
+  await expect(page.locator('[data-audit="county-control"]')).toBeVisible({ timeout: 15_000 })
+  await shot('dashboard — no county asked for')
 })

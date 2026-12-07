@@ -4,10 +4,7 @@ import { useState, useRef, useEffect } from 'react'
 import { trackEvent } from '@/lib/analytics'
 import { US_STATE_NAMES } from '@/lib/news-sources'
 import { rememberCounty } from '@/lib/county-cookie'
-
-// County names in the counties table already end in "County" ("Petroleum County"); some
-// do not ("Baltimore city"). Say "County" once, never twice.
-const countyLabel = (name: string) => /\bcounty$/i.test(name.trim()) ? name.trim() : `${name.trim()} County`
+import { countyLabel } from '@/lib/county-label'
 
 export interface County {
   id: number

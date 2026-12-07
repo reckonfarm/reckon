@@ -755,13 +755,14 @@ async function main() {
         record('A4: the header Sign in is a 48 px target', !!signin && signin.height >= 48, `${signin?.height ?? 0}px`)
         await sc.close()
       }
+      // (Block 51: that landing lives at /pilot now; / is the morning page.)
       // ── Phase A3 — the homepage has something to tap: at 390×844 and 1440×900 at least one
       //    interactive element sits fully inside the first viewport, and the example image is
       //    captioned above and placed after the actions. ──
       for (const [w, h] of [[390, 844], [1440, 900]] as const) {
         const lc = await browser.newContext({ baseURL: BASE, viewport: { width: w, height: h }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
         const lp = await lc.newPage()
-        await lp.goto('/', { waitUntil: 'domcontentloaded' })
+        await lp.goto('/pilot', { waitUntil: 'domcontentloaded' })
         await lp.getByText('Check my county').first().waitFor({ timeout: 30_000 }).catch(() => {})
         const fold = await lp.evaluate(`(function(h){
           var els = Array.from(document.querySelectorAll('main a[href], main button')).map(function(el){ var b = el.getBoundingClientRect(); return { text: (el.textContent||'').trim().slice(0,30), top: Math.round(b.top), bottom: Math.round(b.bottom), height: Math.round(b.height) }; });
