@@ -23,7 +23,11 @@ setup('create test users + authenticate (storageState)', async ({ browser }) => 
 
     // Programmatic sign-in via the magic-link callback → sets @supabase/ssr cookies.
     await page.goto(`/auth/callback?token_hash=${tokenHash}&type=magiclink`)
-    await page.waitForURL(u => u.pathname === '/dashboard', { timeout: 30_000 })
+    // Signed in = off the callback page. Where the app sends a person next is
+    // the app's business and has moved twice (/dashboard, then /today, and
+    // /setup for an account with no ranch); a setup that names one landing
+    // times out on a sign-in that worked.
+    await page.waitForURL(u => !u.pathname.startsWith('/auth/callback') && u.pathname !== '/signin', { timeout: 30_000 })
 
     // Give the account a display name so seller pages / threads render a name.
     const res = await context.request.patch('/api/profile', {
