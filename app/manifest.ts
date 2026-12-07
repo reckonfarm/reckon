@@ -4,7 +4,7 @@ import { flagEnabled } from '@/lib/flags'
 // Served at /manifest.webmanifest; Next auto-links it from the document head.
 //
 // Block 48 — the front door. start_url is /start, which sends a launch to Today
-// or Markets by session (R3); id and scope pin the app so a re-install is the
+// (R3; signed out that is the morning page since Block 51); id and scope pin the app so a re-install is the
 // same app. Three shortcuts for a long-press on the home-screen icon, each at a
 // real screen. Two narrow screenshots feed Android's richer install sheet. The
 // maskable icon keeps the mark inside the 80% safe zone so a round or squircle

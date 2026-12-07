@@ -32,11 +32,15 @@ interface Props {
   center?: React.ReactNode
   /** Session 1 (3): what the server knew from the auth cookie, so the first paint is right. */
   signedIn?: boolean
+  /** Block 51: a second row under the lockup — the morning page's county control. */
+  below?: React.ReactNode
 }
 
-export default function SiteHeader({ center, signedIn = false }: Props) {
+export default function SiteHeader({ center, signedIn = false, below }: Props) {
   const pathname = usePathname()
-  const compact = pathname === '/today'
+  // Block 51: the morning page is the front door too, and its header carries
+  // the county; the tagline's line goes to it.
+  const compact = pathname === '/today' || !!below
   const [user, setUser] = useState<User | null>(null)
   // Until the browser has read the session, the server's word stands: a member
   // sees Account from the first byte, never "Sign in" for a beat.
@@ -185,6 +189,7 @@ export default function SiteHeader({ center, signedIn = false }: Props) {
         </div>
 
       </div>
+      {below && <div className="mx-auto max-w-6xl border-t border-forest-green/10 px-4 sm:px-6 lg:px-8" data-audit="header-below">{below}</div>}
     </header>
   )
 }

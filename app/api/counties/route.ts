@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import { createServiceClient } from '@/lib/supabase'
+import { nearestCounty } from '@/lib/morning/county'
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl
@@ -10,20 +11,15 @@ export async function GET(request: NextRequest) {
   const db = createServiceClient()
 
   // Block 49: ?lat=&lon= → the one county nearest that point (the picker's
-  // "Near me"). Counties carry a centroid, not a shape, so this is the closest
-  // centroid inside a two-degree box — right for a ranch, and the picker is
-  // right there if it is not.
+  // "Near me"). The rule is nearestCounty's (lib/morning/county.ts) — the same
+  // one the morning page uses for an IP location.
   if (Number.isFinite(lat) && Number.isFinite(lon) && searchParams.has('lat')) {
-    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return Response.json([])
-    const { data, error } = await db.from('counties').select('id, fips, name, state, lat, lon')
-      .gte('lat', lat - 1).lte('lat', lat + 1).gte('lon', lon - 1.5).lte('lon', lon + 1.5).limit(200)
-    if (error) return Response.json({ error: error.message }, { status: 500 })
-    const rows = (data ?? []) as { id: number; fips: string; name: string; state: string; lat: number | null; lon: number | null }[]
-    const cosLat = Math.cos(lat * Math.PI / 180)
-    const best = rows.filter(r => r.lat != null && r.lon != null)
-      .map(r => ({ r, d: (r.lat! - lat) ** 2 + ((r.lon! - lon) * cosLat) ** 2 }))
-      .sort((a, b) => a.d - b.d)[0]
-    return Response.json(best ? [best.r] : [])
+    try {
+      const best = await nearestCounty(lat, lon, db)
+      return Response.json(best ? [best] : [])
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : 'county read failed' }, { status: 500 })
+    }
   }
 
   // Require at least one filter — never dump all 3 k+ rows to the client

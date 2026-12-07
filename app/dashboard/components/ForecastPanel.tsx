@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { Card } from '@/app/components/ui/Card'
 import WeatherGlyph, { WindGlyph } from './WeatherGlyph'
 import type { LocalForecast, NWSPeriod } from '@/lib/nws'
+import { iconFor, type IconKind } from '@/lib/weather/icon'
 
 // Rain-chance accent — the same water-blue used by the rain-event markers on the
 // rainfall graph, so "chance of rain" reads consistently across the weather view.
@@ -11,19 +12,9 @@ const RAIN_BLUE = '#2563EB'
 const INK = '#20392E'           // --color-ink — the chance is the answer, so it reads at answer weight (12:1)
 const SECONDARY_INK = '#526257' // --color-secondary-ink
 
-// Condition class iconFor() resolves to; WeatherGlyph paints each as a custom brand SVG.
-export type IconKind = 'sun' | 'partly' | 'cloud' | 'rain' | 'snow' | 'storm'
-
-function iconFor(short: string): IconKind {
-  const t = short.toLowerCase()
-  if (/thunder|tstm|storm/.test(t)) return 'storm'
-  if (/snow|flurr|sleet|ice|wintry|blizzard/.test(t)) return 'snow'
-  if (/rain|shower|drizzle/.test(t)) return 'rain'
-  if (/partly|mostly sunny|partly sunny|few clouds/.test(t)) return 'partly'
-  if (/cloud|overcast/.test(t)) return 'cloud'
-  if (/sun|clear|fair/.test(t)) return 'sun'
-  return 'cloud'
-}
+// The condition class and its reader moved to lib/weather/icon.ts (Block 51) so a
+// server component can read the same words; re-exported for WeatherGlyph.
+export type { IconKind }
 
 interface DayRow {
   dateKey:     string
