@@ -69,6 +69,18 @@ const flaky = (name: typeof KNOWN_FLAKES[number], check: string, pass: boolean, 
 // The ranch day, not the UTC day: between 00:00 and 06:00 UTC the two differ, and a count
 // stamped 'tomorrow' would make today's feeding read as before the count (seen 2026-09-07 05:10 UTC).
 const ranchDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' })
+// A wall-clock hour on the ranch's day, in the ranch's zone AS IT STANDS THAT
+// DAY. A fixed "-06:00" is daylight time: from November to March 10:00 written
+// that way is 9:00 on the ranch, and a check that then looks for "10:00" on the
+// page is an hour wrong about a page that is right.
+const ranchAt = (day: string, hour: number): Date => {
+  const hh = String(hour).padStart(2, '0')
+  for (const off of ['-07:00', '-06:00']) {
+    const d = new Date(`${day}T${hh}:00:00${off}`)
+    if (new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Denver', hour: '2-digit', hourCycle: 'h23' }).format(d) === hh) return d
+  }
+  return new Date(`${day}T${hh}:00:00-07:00`)
+}
 let userId = ''
 // Block 14: 069 by capability — a bunch with no weight is accepted only once
 // the migration has run. Probed once on the smoke ranch (its own scratch
@@ -934,8 +946,11 @@ async function main() {
       const registry = readFileSync(resolve(process.cwd(), 'app/dashboard/components/layers.ts'), 'utf8')
       const parked = registry.split(/\nexport const /).filter(b => /inToggle:\s*false,\s*\/\/ PARKED/.test(b)).map(b => (b.match(/label:\s*'([^']+)'/) ?? ['', ''])[1]).filter(Boolean)
       const mapSection = (await page.locator('[data-audit="weather-drought-map"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
-      await page.getByRole('button', { name: /Drought map/ }).first().click().catch(() => {})
-      await page.waitForTimeout(2_500)
+      // The map stands OPEN since Block 44. This tap was written to open a closed
+      // one; on an open one it CLOSES it, and the count of the map further down
+      // then reads 0 on a page whose map works. Tap only a closed one.
+      const mapToggle = page.locator('[data-audit="weather-drought-map"]').getByRole('button', { name: /Drought map/ }).first()
+      if ((await mapToggle.getAttribute('aria-expanded').catch(() => null)) === 'false') { await mapToggle.click().catch(() => {}); await page.waitForTimeout(2_500) }
       const expanded = (await page.locator('[data-audit="weather-drought-map"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
       const named = parked.filter(l => new RegExp(`\\b${l}\\b`, 'i').test(mainText) || new RegExp(`\\b${l}\\b`, 'i').test(expanded))
       record('7-1: the map is named a Drought map, and no visible copy on Weather names a layer the registry has parked', parked.length >= 1 && /Drought map/.test(mapSection) && named.length === 0, `parked in registry: ${parked.join(', ')} · named on the page: ${named.length ? named.join(', ') : 'none'}`)
@@ -3903,7 +3918,7 @@ async function main() {
       page.on('pageerror', e => nav27.push(`pageerror: ${e.message.slice(0, 90)}`))
       try {
       const today = ranchDay()
-      const tenAM = new Date(`${today}T10:00:00-06:00`), fourPM = new Date(`${today}T16:00:00-06:00`)
+      const tenAM = ranchAt(today, 10), fourPM = ranchAt(today, 16)
       // The clock is fixed BEFORE the page opens: a receipt strip remembers when its view
       // opened and calls anything synced before that history, so a view opened at real
       // time and a sync stamped at a frozen 4 PM would never meet (32's third loop).
@@ -3926,7 +3941,7 @@ async function main() {
         `queued made ${madeOnPhone?.toISOString() ?? 'none'} · row made ${r27?.created_at ?? '?'} · happened ${r27?.ts ?? '?'} · arrived ${r27?.ingested_at ?? '?'}${rawSeen()} · page: [${nav27.join(' | ').slice(0, 500)}]`)
 
       // It ORDERS as 10:00: newer than a 09:00 record another hand made and sent at once, older than a 12:00 one.
-      const mk = async (hour: number) => { const id = randomUUID(); const t = new Date(`${today}T${String(hour).padStart(2, '0')}:00:00-06:00`).toISOString(); await admin.from('events').insert({ id, user_id: userIdB, ranch_id: ranchId, type: 'hay_fed', ts: t, created_at: t, schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: hour, herd_lot_id: null, place_id: placeId } }); return id }
+      const mk = async (hour: number) => { const id = randomUUID(); const t = ranchAt(today, hour).toISOString(); await admin.from('events').insert({ id, user_id: userIdB, ranch_id: ranchId, type: 'hay_fed', ts: t, created_at: t, schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: hour, herd_lot_id: null, place_id: placeId } }); return id }
       const nine = await mk(9), noon = await mk(12)
       // The record is paged (50 a page); by now the ranch has more rows than
       // one page, so the three are read across pages in list order.
