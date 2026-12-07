@@ -5007,7 +5007,9 @@ async function main() {
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       await page.waitForTimeout(6_000)
       const stillPending = await page.evaluate(`(() => { try { return (JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]')).filter(i => i.state !== 'synced').length } catch (e) { return -1 } })()`)
-      record('7.1: back online, the kept entry syncs instead of stranding', stillPending === 0, `${stillPending} unsynced left`)
+      // What is left says WHY: its state, how often it was tried, and the words the server (or the phone) gave.
+      const leftOver = await page.evaluate(`(() => { try { return (JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]')).filter(i => i.state !== 'synced').map(i => i.label + ' — ' + i.state + ', tried ' + i.attempts + (i.lastError ? ', "' + i.lastError + '"' : '') + (i.holdUntil ? ', held ' + Math.round((i.holdUntil - Date.now()) / 1000) + ' s more' : '') + ', made ' + Math.round((Date.now() - i.createdAt) / 1000) + ' s ago').join(' | ') } catch (e) { return 'unreadable' } })()`) as string
+      record('7.1: back online, the kept entry syncs instead of stranding', stillPending === 0, `${stillPending} unsynced left${leftOver ? ` · ${leftOver}` : ''}`)
 
       await page.goto('/account', { waitUntil: 'domcontentloaded' })   // Block 6A: Sign out lives on /account
       await page.locator('[data-audit="sign-out"]').click()
