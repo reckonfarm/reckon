@@ -35,6 +35,7 @@ import { createClient } from '@supabase/supabase-js'
 import { chromium, type Page, type BrowserContext } from '@playwright/test'
 import { TEXT_AUDIT, type TextAudit } from './lib/text-audit'
 import { FRESH_DAYS } from '../lib/barn-geo'
+import { resolveDefaultGrazingWindow } from '../lib/grazing-window'
 
 function loadEnv() {
   for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
@@ -811,7 +812,20 @@ async function main() {
         const asOfs = [...b.matchAll(/as of ([A-Z][a-z]{2,8}\.? \d{1,2}, \d{4})/g)].map(m => m[1])
         const future = asOfs.filter(d => Date.parse(d) > todayMs)
         record(`2.6D ${name}: no displayed "as of" date is in the future`, asOfs.length > 0 && future.length === 0, future.length ? `FUTURE: ${future.join(', ')}` : `${asOfs.length} as-of dates, latest ${asOfs.sort((x, y) => Date.parse(x) - Date.parse(y)).slice(-1)[0]}`)
-        if (fips === '48375') record('2.6D Potter TX: a grazing period that has not begun says so', /hasn’t started|hasn't started/.test(b) && !/No D2\+ drought trigger/.test(b), (b.match(/grazing period[^.]*\./i) ?? [''])[0].slice(0, 120))
+        if (fips === '48375') {
+          // Potter County's period runs Nov 1 – Jun 1. Written on Sep 6 this
+          // check expected "hasn't started" as a fixed fact, and went red the day
+          // the period began. It reads the same window the page is built on and
+          // expects the line that is TRUE today: before the start, "hasn't
+          // started" and no trigger claim; from the start on, a status and never
+          // "hasn't started".
+          const gw = resolveDefaultGrazingWindow('48375')
+          const begun = new Date().toISOString().slice(0, 10) >= gw.startDate
+          const says = /hasn’t started|hasn't started/.test(b)
+          const line = (b.match(/(The LFP grazing period[^.]*\.|No D2\+ drought trigger[^.]*\.)/i) ?? [''])[0].slice(0, 120)
+          record(begun ? `2.6D Potter TX: its grazing period began ${gw.startDate}, so the card gives a status and does not say it hasn't started` : '2.6D Potter TX: a grazing period that has not begun says so',
+            begun ? !says && /LFP status/i.test(b) && line !== '' : says && !/No D2\+ drought trigger/.test(b), `window ${gw.startDate} – ${gw.endDate} · "${line}"`)
+        }
         await pp.close()
       }
     } finally {

@@ -69,6 +69,18 @@ const flaky = (name: typeof KNOWN_FLAKES[number], check: string, pass: boolean, 
 // The ranch day, not the UTC day: between 00:00 and 06:00 UTC the two differ, and a count
 // stamped 'tomorrow' would make today's feeding read as before the count (seen 2026-09-07 05:10 UTC).
 const ranchDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' })
+// A wall-clock hour on the ranch's day, in the ranch's zone AS IT STANDS THAT
+// DAY. A fixed "-06:00" is daylight time: from November to March 10:00 written
+// that way is 9:00 on the ranch, and a check that then looks for "10:00" on the
+// page is an hour wrong about a page that is right.
+const ranchAt = (day: string, hour: number): Date => {
+  const hh = String(hour).padStart(2, '0')
+  for (const off of ['-07:00', '-06:00']) {
+    const d = new Date(`${day}T${hh}:00:00${off}`)
+    if (new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Denver', hour: '2-digit', hourCycle: 'h23' }).format(d) === hh) return d
+  }
+  return new Date(`${day}T${hh}:00:00-07:00`)
+}
 let userId = ''
 // Block 14: 069 by capability — a bunch with no weight is accepted only once
 // the migration has run. Probed once on the smoke ranch (its own scratch
@@ -407,9 +419,19 @@ async function main() {
     // that only shows after certain sections, without the whole loop. A run
     // with ONLY set is a PARTIAL and says so on its summary line.
     const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null
+    // What a section leaves unsent on the phone, named the moment it changes. A
+    // later section that counts the outbox (7.1) or looks for what covers an
+    // Undo (23) reads the whole phone, so a red there may belong to a section
+    // long before it — and a count alone never said which.
+    let leftWas = ''
+    const leftBehind = async (name: string) => {
+      const left = await page.evaluate(`(() => { try { return (JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]')).filter(i => i.state !== 'synced').map(i => i.label + ' — ' + i.state + ', tried ' + i.attempts + (i.lastError ? ', "' + i.lastError + '"' : '') + ', type ' + (i.body && i.body.type)).join(' | ') } catch (e) { return '' } })()`).catch(() => '') as string
+      if (left !== leftWas) console.log(`NOTE  unsent on the phone after "${name.slice(0, 60)}": ${left || 'nothing'}`)
+      leftWas = left
+    }
     const section = async (name: string, body: () => Promise<void>) => {
       if (only && !only.test(name)) return
-      try { await body() } catch (e) {
+      try { await body(); await leftBehind(name) } catch (e) {
         // The first line names the verb; the 'waiting for' line names the locator — both, or a timeout says nothing.
         const lines = (e instanceof Error ? e.message : String(e)).split('\n').map(l => l.trim()).filter(Boolean)
         // The verb, the locator, and WHAT STOOD IN THE WAY: an element that intercepts pointer events is the line that names the culprit.
@@ -924,8 +946,11 @@ async function main() {
       const registry = readFileSync(resolve(process.cwd(), 'app/dashboard/components/layers.ts'), 'utf8')
       const parked = registry.split(/\nexport const /).filter(b => /inToggle:\s*false,\s*\/\/ PARKED/.test(b)).map(b => (b.match(/label:\s*'([^']+)'/) ?? ['', ''])[1]).filter(Boolean)
       const mapSection = (await page.locator('[data-audit="weather-drought-map"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
-      await page.getByRole('button', { name: /Drought map/ }).first().click().catch(() => {})
-      await page.waitForTimeout(2_500)
+      // The map stands OPEN since Block 44. This tap was written to open a closed
+      // one; on an open one it CLOSES it, and the count of the map further down
+      // then reads 0 on a page whose map works. Tap only a closed one.
+      const mapToggle = page.locator('[data-audit="weather-drought-map"]').getByRole('button', { name: /Drought map/ }).first()
+      if ((await mapToggle.getAttribute('aria-expanded').catch(() => null)) === 'false') { await mapToggle.click().catch(() => {}); await page.waitForTimeout(2_500) }
       const expanded = (await page.locator('[data-audit="weather-drought-map"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
       const named = parked.filter(l => new RegExp(`\\b${l}\\b`, 'i').test(mainText) || new RegExp(`\\b${l}\\b`, 'i').test(expanded))
       record('7-1: the map is named a Drought map, and no visible copy on Weather names a layer the registry has parked', parked.length >= 1 && /Drought map/.test(mapSection) && named.length === 0, `parked in registry: ${parked.join(', ')} · named on the page: ${named.length ? named.join(', ') : 'none'}`)
@@ -3893,7 +3918,7 @@ async function main() {
       page.on('pageerror', e => nav27.push(`pageerror: ${e.message.slice(0, 90)}`))
       try {
       const today = ranchDay()
-      const tenAM = new Date(`${today}T10:00:00-06:00`), fourPM = new Date(`${today}T16:00:00-06:00`)
+      const tenAM = ranchAt(today, 10), fourPM = ranchAt(today, 16)
       // The clock is fixed BEFORE the page opens: a receipt strip remembers when its view
       // opened and calls anything synced before that history, so a view opened at real
       // time and a sync stamped at a frozen 4 PM would never meet (32's third loop).
@@ -3916,7 +3941,7 @@ async function main() {
         `queued made ${madeOnPhone?.toISOString() ?? 'none'} · row made ${r27?.created_at ?? '?'} · happened ${r27?.ts ?? '?'} · arrived ${r27?.ingested_at ?? '?'}${rawSeen()} · page: [${nav27.join(' | ').slice(0, 500)}]`)
 
       // It ORDERS as 10:00: newer than a 09:00 record another hand made and sent at once, older than a 12:00 one.
-      const mk = async (hour: number) => { const id = randomUUID(); const t = new Date(`${today}T${String(hour).padStart(2, '0')}:00:00-06:00`).toISOString(); await admin.from('events').insert({ id, user_id: userIdB, ranch_id: ranchId, type: 'hay_fed', ts: t, created_at: t, schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: hour, herd_lot_id: null, place_id: placeId } }); return id }
+      const mk = async (hour: number) => { const id = randomUUID(); const t = ranchAt(today, hour).toISOString(); await admin.from('events').insert({ id, user_id: userIdB, ranch_id: ranchId, type: 'hay_fed', ts: t, created_at: t, schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: hour, herd_lot_id: null, place_id: placeId } }); return id }
       const nine = await mk(9), noon = await mk(12)
       // The record is paged (50 a page); by now the ranch has more rows than
       // one page, so the three are read across pages in list order.
@@ -4457,19 +4482,22 @@ async function main() {
               const box = document.querySelector('[data-audit="save-receipt"][data-compact="true"]')
               const balance = box?.querySelector('[data-audit="receipt-balance"]') as HTMLElement | null
               const undo = document.querySelector('[data-audit="take-back"], [data-audit="undo-this"]') as HTMLElement | null
-              if (!box || !balance) return { line: '', px: 0, extras: -1, undoReachable: false, undoInView: false, pill: 1 }
+              if (!box || !balance) return { line: '', px: 0, extras: -1, undoReachable: false, undoInView: false, pill: 1, over: 'no receipt' }
               const cs = getComputedStyle(balance)
               const extras = box.querySelectorAll('[data-audit="receipt-label"], [data-audit="receipt-detail"], [data-audit="receipt-open-entry"]').length
-              let undoReachable = false, undoInView = false
+              let undoReachable = false, undoInView = false, over = 'no Undo on the page'
               if (undo) {
                 const u = undo.getBoundingClientRect()
                 undoInView = u.top >= 0 && u.bottom <= window.innerHeight && u.width > 0
                 const at = document.elementFromPoint(u.left + u.width / 2, u.top + u.height / 2)
                 undoReachable = !!at && undo.contains(at)
+                // WHAT is on top of it, by name — "false" alone never said whether a person is blocked or the check is.
+                const named = at ? (at.closest('[data-audit]') as HTMLElement | null) : null
+                over = undoReachable ? '' : `Undo at ${Math.round(u.left)},${Math.round(u.top)} ${Math.round(u.width)}×${Math.round(u.height)} · on top: ${at ? `<${at.tagName.toLowerCase()}> in ${named ? named.getAttribute('data-audit') : 'no named box'} "${(at.textContent ?? '').trim().slice(0, 30)}"` : 'nothing'}`
               }
-              return { line: (balance.textContent ?? '').trim(), px: parseFloat(cs.fontSize), extras, undoReachable, undoInView, pill: document.querySelectorAll('[data-audit="record-fab"]').length }
+              return { line: (balance.textContent ?? '').trim(), px: parseFloat(cs.fontSize), extras, undoReachable, undoInView, over, pill: document.querySelectorAll('[data-audit="record-fab"]').length }
             })
-            seen.push(`${width}px: "${shape.line}" ${shape.px}px · extras ${shape.extras} · undo reachable ${shape.undoReachable}/in view ${shape.undoInView}`)
+            seen.push(`${width}px: "${shape.line}" ${shape.px}px · extras ${shape.extras} · undo reachable ${shape.undoReachable}/in view ${shape.undoInView}${shape.over ? ` · ${shape.over}` : ''}`)
             if (!/^220 → 198, 22 to /.test(shape.line) || shape.px < 20 || shape.extras !== 0 || !shape.undoReachable || !shape.undoInView) ok = false
             const { data: made } = await admin.from('herd_lots').select('id').eq('ranch_id', ranchId).like('name', `${PREFIX} 23 off ${width}%`)
             for (const m of (made ?? []) as { id: string }[]) await admin.from('herd_lots').delete().eq('id', m.id)
@@ -5007,7 +5035,9 @@ async function main() {
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       await page.waitForTimeout(6_000)
       const stillPending = await page.evaluate(`(() => { try { return (JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]')).filter(i => i.state !== 'synced').length } catch (e) { return -1 } })()`)
-      record('7.1: back online, the kept entry syncs instead of stranding', stillPending === 0, `${stillPending} unsynced left`)
+      // What is left says WHY: its state, how often it was tried, and the words the server (or the phone) gave.
+      const leftOver = await page.evaluate(`(() => { try { return (JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]')).filter(i => i.state !== 'synced').map(i => i.label + ' — ' + i.state + ', tried ' + i.attempts + (i.lastError ? ', "' + i.lastError + '"' : '') + (i.holdUntil ? ', held ' + Math.round((i.holdUntil - Date.now()) / 1000) + ' s more' : '') + ', made ' + Math.round((Date.now() - i.createdAt) / 1000) + ' s ago').join(' | ') } catch (e) { return 'unreadable' } })()`) as string
+      record('7.1: back online, the kept entry syncs instead of stranding', stillPending === 0, `${stillPending} unsynced left${leftOver ? ` · ${leftOver}` : ''}`)
 
       await page.goto('/account', { waitUntil: 'domcontentloaded' })   // Block 6A: Sign out lives on /account
       await page.locator('[data-audit="sign-out"]').click()
