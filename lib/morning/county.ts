@@ -3,6 +3,7 @@ import { cookies, headers } from 'next/headers'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase'
 import { COUNTY_COOKIE } from '@/lib/county-cookie'
+import { heldCounties } from '@/lib/morning/held'
 
 // ─── Which county, without asking (Block 51, ruling 1) ───────────────────────
 // The page never asks where a person is. The county is resolved on the server,
@@ -27,29 +28,37 @@ const FIPS = /^\d{5}$/
 
 export async function countyByFips(fips: string, db: SupabaseClient = createServiceClient()): Promise<CountyRow | null> {
   if (!FIPS.test(fips)) return null
+  // The held list first (Block 51b); a direct read only when there is no list to ask.
+  try { return (await heldCounties()).find(c => c.fips === fips) ?? null } catch { /* fall through */ }
   try {
     const { data } = await db.from('counties').select(COLS).eq('fips', fips).maybeSingle()
     return (data as CountyRow | null) ?? null
   } catch { return null }
 }
 
-/**
- * The county whose centre is nearest a point. Counties carry a centroid, not a
- * shape, so this is the closest centroid inside a two-degree box — right for a
- * ranch, and the picker is one tap away when it is not. Throws on a failed read
- * (the picker's route says so); callers that guess catch it.
- */
-export async function nearestCounty(lat: number, lon: number, db: SupabaseClient = createServiceClient()): Promise<CountyRow | null> {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
-  const { data, error } = await db.from('counties').select(COLS)
-    .gte('lat', lat - 1).lte('lat', lat + 1).gte('lon', lon - 1.5).lte('lon', lon + 1.5).limit(200)
-  if (error) throw new Error(error.message)
-  const rows = (data ?? []) as CountyRow[]
+function closest(rows: CountyRow[], lat: number, lon: number): CountyRow | null {
   const cosLat = Math.cos(lat * Math.PI / 180)
-  const best = rows.filter(r => r.lat != null && r.lon != null)
+  const best = rows.filter(r => r.lat != null && r.lon != null && Math.abs(r.lat - lat) <= 1 && Math.abs(r.lon - lon) <= 1.5)
     .map(r => ({ r, d: (r.lat! - lat) ** 2 + ((r.lon! - lon) * cosLat) ** 2 }))
     .sort((a, b) => a.d - b.d)[0]
   return best ? best.r : null
+}
+
+/**
+ * The county whose centre is nearest a point. Counties carry a centroid, not a
+ * shape, so this is the closest centroid inside a two-degree box — right for a
+ * ranch, and the picker is one tap away when it is not. Asked of the held
+ * county list (Block 51b), so the point itself never keys a shared copy; a
+ * direct read stands behind it. Throws on a failed read (the picker's route
+ * says so); callers that guess catch it.
+ */
+export async function nearestCounty(lat: number, lon: number, db: SupabaseClient = createServiceClient()): Promise<CountyRow | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
+  try { return closest(await heldCounties(), lat, lon) } catch { /* fall through to the direct read */ }
+  const { data, error } = await db.from('counties').select(COLS)
+    .gte('lat', lat - 1).lte('lat', lat + 1).gte('lon', lon - 1.5).lte('lon', lon + 1.5).limit(200)
+  if (error) throw new Error(error.message)
+  return closest((data ?? []) as CountyRow[], lat, lon)
 }
 
 /** The county this phone remembers, if the cookie holds one. */

@@ -5,13 +5,11 @@ import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import WeatherGlyph from '@/app/dashboard/components/WeatherGlyph'
 import { BandLine } from '@/app/dashboard/components/LocalAuctionCard'
 import { noSaleLine, saleScope } from '@/app/dashboard/components/ReportedSale'
-import { getLocalForecast, getHourlyForecast } from '@/lib/nws'
 import { getRecentRain } from '@/lib/weather/recent-rain'
 import { readMorningWeather } from '@/lib/weather/morning'
-import { getLocalAuctionRead, type LocalAuctionResult } from '@/lib/local-auction-service'
+import type { LocalAuctionResult } from '@/lib/local-auction-service'
+import { heldForecast, heldSale, heldNews, heldAge, HOLD as HELD_FOR } from '@/lib/morning/held'
 import { reportUrl, saleAge } from '@/lib/market-scope'
-import { gatherNews } from '@/lib/news-read'
-import { selectHeadlines } from '@/lib/news-rank'
 import { getPlaceNumbers } from '@/lib/morning/place'
 import { fmtDay } from '@/lib/jobs/format'
 import type { CountyRow } from '@/lib/morning/county'
@@ -23,6 +21,11 @@ import type { CountyRow } from '@/lib/morning/county'
 // slow source holds only its own box, and each read is raced against a
 // deadline so a hung source becomes its honest line instead of a box that
 // outlives the page.
+//
+// Block 51b: the three public reads come from a copy held per county and
+// shared by every visitor (lib/morning/held.ts). A copy older than it should
+// ever be says how old it is, beside the number's own as-of. The place numbers
+// are the ranch's and are read fresh, every time, through its own client.
 //
 // Nothing here explains itself. A number, the word that names it, and the day
 // it is good through when that changes what it means.
@@ -46,12 +49,12 @@ const GO = '-my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-
 // ── Weather ──────────────────────────────────────────────────────────────────
 async function MorningWeather({ county, href }: { county: CountyRow; href: string }) {
   const { lat, lon } = county
-  const [forecast, hours, rain] = lat == null || lon == null ? [null, null, null] : await Promise.all([
-    within(getLocalForecast(lat, lon), null),
-    within(getHourlyForecast(lat, lon), null),
+  const [held, rain] = lat == null || lon == null ? [null, null] : await Promise.all([
+    within(heldForecast(county.fips, lat, lon), null),
     within(getRecentRain(county.fips, lat, lon), null),
   ])
-  const w = readMorningWeather(forecast, hours)
+  const w = readMorningWeather(held?.value.forecast ?? null, held?.value.hours ?? null)
+  const old = held ? heldAge(held.readAt, HELD_FOR.forecast) : null
   const any = w.now != null || w.high != null || w.low != null || w.days.length > 0
   return (
     <section aria-labelledby="morning-weather-h" data-audit="morning-weather" data-source={any ? 'nws' : 'none'}>
@@ -95,9 +98,9 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
         ) : (
           <p className="mt-2 font-dm-sans text-[17px] text-ink" data-audit="morning-rain" data-source="none">Rain totals are not available right now.</p>
         )}
-        {(rain || w.now) && (
+        {(rain || w.now || old) && (
           <p className="mt-1 font-dm-sans text-[14px] text-secondary-ink" data-audit="morning-asof">
-            {rain && <>Rain through {dayWord(rain.through)}</>}{rain && w.now && ' · '}{w.now && <>NWS forecast, {w.now.hour} hour</>}
+            {rain && <>Rain through {dayWord(rain.through)}</>}{rain && w.now && ' · '}{w.now && <>NWS forecast, {w.now.hour} hour</>}{old && <span data-audit="morning-weather-age"> · {old}</span>}
           </p>
         )}
       </Card>
@@ -113,7 +116,9 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
 // BandLine, so a thin band looks thin here exactly as it does there.
 const NO_SALE: LocalAuctionResult = { status: 'data_unavailable' }
 async function MorningCattle({ county, href }: { county: CountyRow; href: string }) {
-  const result = await within(getLocalAuctionRead(county.fips), NO_SALE)
+  const held = await within(heldSale(county.fips), null)
+  const result = held?.value ?? NO_SALE
+  const old = held ? heldAge(held.readAt, HELD_FOR.sale) : null
   const age = result.status === 'ok' ? saleAge(shortTown(result.town), result.saleDate) : null
   return (
     <section aria-labelledby="morning-cattle-h" data-audit="morning-cattle" data-status={result.status}>
@@ -130,7 +135,7 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
               {result.barnName} · {dayWord(result.saleDate)}
             </p>
             <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="morning-sale-facts">
-              ~{result.miles} mi · {saleScope(result)}{' · '}
+              ~{result.miles} mi · {saleScope(result)}{old && <span data-audit="morning-sale-read"> · {old}</span>}{' · '}
               <a href={reportUrl(result.slugId)} target="_blank" rel="noopener noreferrer"
                 aria-label={`USDA AMS report ${result.slugId} — opens in a new tab`}
                 className="-my-3 inline-flex min-h-[48px] items-center font-semibold text-forest-green underline underline-offset-2" data-audit="report-link">
@@ -157,15 +162,16 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
 // ── News ─────────────────────────────────────────────────────────────────────
 // Three headlines: headline, source, link. Nothing else.
 async function MorningNews({ county }: { county: CountyRow }) {
-  const news = await within(gatherNews(county.state ? county.state.toUpperCase() : null), { items: [], sources: [], error: true })
-  const items = selectHeadlines(news.items, 3)
+  const held = await within(heldNews(county.state), null)
+  const items = held?.value ?? []
+  const old = held ? heldAge(held.readAt, HELD_FOR.news) : null
   return (
     <section aria-labelledby="morning-news-h" data-audit="morning-news" data-count={items.length}>
       <Card shadow="none" className={`${HOLD.news} px-4 py-3`}>
         <h2 id="morning-news-h" className={HEAD}>News</h2>
         {items.length === 0 ? (
           <p className="mt-2 font-dm-sans text-[17px] text-ink" data-audit="morning-news-none">
-            {news.error ? 'Headlines are not available right now.' : 'No cattle-country headlines right now.'}
+            {held ? 'No cattle-country headlines right now.' : 'Headlines are not available right now.'}
           </p>
         ) : (
           <ul className="mt-1 divide-y divide-forest-green/10">
@@ -179,6 +185,7 @@ async function MorningNews({ county }: { county: CountyRow }) {
             ))}
           </ul>
         )}
+        {old && <p className="font-dm-sans text-[14px] text-secondary-ink" data-audit="morning-news-age">Headlines {old}</p>}
       </Card>
     </section>
   )

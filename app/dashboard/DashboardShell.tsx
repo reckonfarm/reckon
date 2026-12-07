@@ -491,7 +491,7 @@ export async function DashboardShell({
             below them exactly as it was. Each box holds its height while it
             streams, so the Repeat button under them does not move. */}
         {today && user && (
-          <div className="mb-4 space-y-3 lg:col-start-1" data-audit="morning-top">
+          <div className="mb-4 space-y-3 lg:col-start-1" data-audit="morning-top" data-county-source={morning?.source ?? 'none'}>
             <MorningPlaceSection supabase={supabase} />
             {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} />}
             <MorningOpen signedIn />
@@ -787,9 +787,15 @@ export async function DashboardShell({
                         reserved floor keeps the page still when the card
                         arrives; 15b's reason for cutting it (it pushed the
                         ranch down the page) cannot recur from the bottom. */}
-                    <div className="mt-8 min-h-[360px]" data-audit="today-headlines">
-                      <TodayHeadlines fips={selectedCounty.fips} />
-                    </div>
+                    {/* Block 51b (ruling 2): news once. Signed-in Today carries the
+                        three headlines in the News section near the top, so this
+                        card stands only where that section does not — the public
+                        county page. */}
+                    {!morning && (
+                      <div className="mt-8 min-h-[360px]" data-audit="today-headlines">
+                        <TodayHeadlines fips={selectedCounty.fips} />
+                      </div>
+                    )}
                   </>
                 ) }),
                 ...(view === 'jobs'
