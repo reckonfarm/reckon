@@ -24,7 +24,7 @@ import { useSession } from '@/lib/sign-in-sheet'
 // one you cannot reach. Hidden while a sheet is open, so it never covers a
 // form control or the keyboard. Desktop keeps the header's Record.
 
-const HIDDEN_ON = ['/signin', '/auth', '/invite', '/terms', '/privacy']
+const HIDDEN_ON = ['/signin', '/auth', '/invite', '/terms', '/privacy', '/setup']   // /setup: no ranch yet, so nothing to record on (Block 53)
 
 export default function RecordFab() {
   const pathname = usePathname()

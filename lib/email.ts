@@ -94,6 +94,10 @@ export async function sendMessageNotification(params: MessageNotificationParams)
 
 export interface SomethingWrongParams {
   from: string | null
+  // Looked up on the server from the signed-in person's own membership —
+  // never taken from the phone. Null when they are signed out or on no ranch.
+  ranchName: string | null
+  role: string | null
   words: string
   pagePath: string | null
   url: string | null
@@ -103,14 +107,14 @@ export interface SomethingWrongParams {
   standalone: boolean
 }
 
-export async function sendSomethingWrong(p: SomethingWrongParams): Promise<void> {
-  if (emailsDisabled()) return
-  const apiKey = process.env.RESEND_API_KEY
-  if (!apiKey) throw new Error('RESEND_API_KEY is not set')
-  const resend = new Resend(apiKey)
+// What goes to PK, as words. Pure, so the route can hand back the subject it
+// actually gave the provider and a check can read that instead of this file.
+export function somethingWrongEmail(p: SomethingWrongParams): { subject: string; body: string } {
   const when = new Date().toLocaleString('en-US', { timeZone: 'America/Denver', dateStyle: 'medium', timeStyle: 'short' })
+  const said = `${p.words.slice(0, 60).replace(/\s+/g, ' ')}${p.words.length > 60 ? '…' : ''}`
   const body = [
     `${p.from ?? 'Someone not signed in'} says something's wrong on ${p.pagePath ?? 'a page'} — ${when} (ranch time).`,
+    `Ranch: ${p.ranchName ? `${p.ranchName}${p.role ? ` · ${p.role}` : ''}` : p.from ? 'not on a ranch yet' : 'not signed in'}`,
     '',
     `“${p.words}”`,
     '',
@@ -120,14 +124,27 @@ export async function sendSomethingWrong(p: SomethingWrongParams): Promise<void>
     '— What the screen said —',
     p.screenText || '(nothing painted, or the sheet was all there was)',
   ].join('\n')
-  const { error } = await resend.emails.send({
+  return { subject: `[Dryline feedback] ${p.ranchName ? `${p.ranchName} — ` : ''}${said}`, body }
+}
+
+// Answers with the provider's own id for the mail and the subject it was given;
+// null when mail is switched off in this environment. Throws when the provider
+// refuses — the caller decides that a refused mail never fails the save.
+export async function sendSomethingWrong(p: SomethingWrongParams): Promise<{ id: string; subject: string } | null> {
+  if (emailsDisabled()) return null
+  const apiKey = process.env.RESEND_API_KEY
+  if (!apiKey) throw new Error('RESEND_API_KEY is not set')
+  const resend = new Resend(apiKey)
+  const { subject, body } = somethingWrongEmail(p)
+  const { data, error } = await resend.emails.send({
     from: 'Dryline Alerts <alerts@dryline.farm>',
     to: 'pk@dryline.farm',
     replyTo: p.from ?? undefined,
-    subject: `Something's wrong: ${p.words.slice(0, 60).replace(/\s+/g, ' ')}${p.words.length > 60 ? '…' : ''}`,
+    subject,
     text: body,
   })
   if (error) throw new Error(`Resend error: ${error.message}`)
+  return { id: data?.id ?? '', subject }
 }
 
 // ─── Demand routing (buyer want → opted-in seller) ────────────────────────────

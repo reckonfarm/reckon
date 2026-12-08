@@ -20,6 +20,8 @@ export interface PlaceNumbers {
   fedYesterday: { bales: number; entries: number } | null
   /** The newest rain reading anyone recorded. Null when none. */
   lastRain: { inches: number; ts: string; place: string | null } | null
+  /** Block 53: true only when the ranch is KNOWN to have no record of any kind. A read that fails is false — never claim an empty ranch on a hiccup. */
+  nothingYet: boolean
 }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -27,7 +29,7 @@ const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 
 export async function getPlaceNumbers(supabase: SupabaseClient, nowMs: number = Date.now()): Promise<PlaceNumbers> {
   const yesterday = dayKey(new Date(`${todayKey(nowMs)}T12:00:00Z`).getTime() - 86_400_000)
-  const [ledger, fed, rain] = await Promise.all([
+  const [ledger, fed, rain, nothingYet] = await Promise.all([
     getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart(nowMs), now: nowMs }).catch(() => null),
     // Its own read, not the ledger's rows: the ledger is cut at the last count,
     // so a count made this morning would hide yesterday's feeding.
@@ -59,11 +61,18 @@ export async function getPlaceNumbers(supabase: SupabaseClient, nowMs: number = 
         return { inches, ts: row.ts, place }
       } catch { return null }
     })(),
+    (async () => {
+      try {
+        const { count, error } = await supabase.from('events').select('id', { count: 'exact', head: true }).limit(1)
+        return !error && count === 0
+      } catch { return false }
+    })(),
   ])
   const oh = ledger?.summary?.onHand ?? null
   return {
     onHand: oh ? { bales: oh.bales, countedOn: oh.baseline.asOf } : null,
     fedYesterday: fed,
     lastRain: rain,
+    nothingYet,
   }
 }

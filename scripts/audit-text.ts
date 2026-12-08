@@ -19,7 +19,7 @@ const BASE = process.env.BASE ?? 'https://www.dryline.farm'
 const BYPASS = BASE.includes('vercel.app') ? process.env.VERCEL_BYPASS : undefined
 const WIDTHS = [320, 375, 390, 430]
 const SURFACES: [string, string, string[]][] = [
-  ['landing', '/', ['Example ranch', 'Check county', 'Join the winter pilot']],
+  ['landing', '/pilot', ['Example ranch', 'Try it', 'Check your county']],
   ['today', '/dashboard?fips=30069', ['U.S. Drought Monitor', 'FIPS', 'Next USDA deadline', 'as of']],
   ['weather', '/dashboard?fips=30069&view=weather', ['7-day', 'NWS', 'National Weather Service', 'as of']],
   ['markets', '/dashboard?fips=30069&view=markets', ['Report', 'head reported', 'sale']],

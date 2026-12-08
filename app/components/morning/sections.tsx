@@ -194,9 +194,20 @@ async function MorningNews({ county }: { county: CountyRow }) {
 // ── Your place (signed in) ───────────────────────────────────────────────────
 // Bales on hand, what was fed yesterday, the last rain reading — each only when
 // the record has something behind it. A ranch with none of the three has no
-// section at all.
+// section at all — unless it has no record of any kind, which says so once.
 async function MorningPlace({ supabase }: { supabase: SupabaseClient }) {
-  const n = await within(getPlaceNumbers(supabase), { onHand: null, fedYesterday: null, lastRain: null })
+  const n = await within(getPlaceNumbers(supabase), { onHand: null, fedYesterday: null, lastRain: null, nothingYet: false })
+  // Block 53: a ranch with nothing on the record at all — the first Today a new
+  // person sees — says so and offers the one control that starts it.
+  if (!n.onHand && !n.fedYesterday && !n.lastRain && n.nothingYet) return (
+    <section aria-labelledby="morning-place-h" data-audit="morning-place-empty">
+      <Card shadow="none" className="px-4 py-3">
+        <h2 id="morning-place-h" className={HEAD}>Your place</h2>
+        <p className="mt-1 font-dm-sans text-[17px] text-ink">Nothing recorded yet.</p>
+        <a href="/today?record=hay_fed" className="mt-3 inline-flex min-h-[56px] w-full items-center justify-center rounded-lg bg-forest-green px-4 font-dm-sans text-[17px] font-semibold text-cream" data-audit="place-first-record">Record a feeding</a>
+      </Card>
+    </section>
+  )
   if (!n.onHand && !n.fedYesterday && !n.lastRain) return null
   const bales = (b: number) => `${b.toLocaleString('en-US')} ${b === 1 ? 'bale' : 'bales'}`
   return (
