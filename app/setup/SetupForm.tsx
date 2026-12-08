@@ -32,6 +32,8 @@ export default function SetupForm() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
+    // Block 53: never a greyed button — an empty name is refused in words.
+    if (!name.trim()) { setError('Give the ranch a name first.'); return }
     setBusy(true); setError(null)
     try {
       const res = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, county_fips: county?.fips ?? null }) })
@@ -46,7 +48,7 @@ export default function SetupForm() {
   return (
     <form onSubmit={submit} className="mt-6 flex flex-col gap-5" data-audit="setup-form">
       <label className="block font-dm-sans text-[16px] font-medium text-ink">Ranch name
-        <Input value={name} onChange={e => setName(e.target.value)} maxLength={RANCH_NAME_MAX} autoFocus placeholder="Dry Creek Ranch" data-audit="setup-name" />
+        <Input value={name} onChange={e => { setName(e.target.value); if (error) setError(null) }} maxLength={RANCH_NAME_MAX} autoFocus placeholder="Dry Creek Ranch" data-audit="setup-name" />
       </label>
       <div className="relative">
         <label className="block font-dm-sans text-[16px] font-medium text-ink">County
@@ -70,7 +72,7 @@ export default function SetupForm() {
         )}
       </div>
       {error && <p role="alert" className="font-dm-sans text-[16px] font-semibold text-rust" data-audit="setup-error">{error}</p>}
-      <button type="submit" disabled={busy || !name.trim()} className="min-h-[56px] w-full rounded-lg bg-forest-green px-4 font-dm-sans text-[17px] font-semibold text-cream disabled:opacity-50" data-audit="setup-save">
+      <button type="submit" disabled={busy} className="min-h-[56px] w-full rounded-lg bg-forest-green px-4 font-dm-sans text-[17px] font-semibold text-cream disabled:opacity-50" data-audit="setup-save">
         {busy ? 'Setting up…' : 'Set up my ranch'}
       </button>
     </form>

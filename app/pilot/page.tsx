@@ -1,10 +1,9 @@
 import type { Metadata } from 'next'
 import FrontDoor from '@/app/components/FrontDoor'
 
-// ─── /pilot — the ranch record's pitch (Block 51, ruling 2) ───────────────────
-// What used to be the home page, unchanged: the Fraunces hero, the two actions,
-// the example ledger screen, the winter-pilot ask. The home page is the morning
-// page now; this is one tap from it ("Keep your own record").
+// ─── /pilot — what the ranch record is (Block 53, ruling 2) ───────────────────
+// One tap from the morning page ("Keep your own record"): three lines, the
+// price line, one Try it button, the county link, one example screen.
 
 export const dynamic = 'force-dynamic'
 
@@ -12,9 +11,9 @@ export const metadata: Metadata = {
   title: {
     absolute: 'Dryline — Your ranch, on the record.',
   },
-  description: "A shared feeding record for your ranch — log the feed from your phone, see what's left, and leave the next person a clear handoff. Works with no signal and no hardware.",
+  description: 'The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see. Works with no signal. Nothing to buy.',
 }
 
-export default async function Pilot() {
+export default function Pilot() {
   return <FrontDoor />
 }

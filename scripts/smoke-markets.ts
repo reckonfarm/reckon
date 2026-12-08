@@ -764,7 +764,7 @@ async function main() {
         const lc = await browser.newContext({ baseURL: BASE, viewport: { width: w, height: h }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
         const lp = await lc.newPage()
         await lp.goto('/pilot', { waitUntil: 'domcontentloaded' })
-        await lp.getByText('Check my county').first().waitFor({ timeout: 30_000 }).catch(() => {})
+        await lp.getByText('Try it').first().waitFor({ timeout: 30_000 }).catch(() => {})
         const fold = await lp.evaluate(`(function(h){
           var els = Array.from(document.querySelectorAll('main a[href], main button')).map(function(el){ var b = el.getBoundingClientRect(); return { text: (el.textContent||'').trim().slice(0,30), top: Math.round(b.top), bottom: Math.round(b.bottom), height: Math.round(b.height) }; });
           var inFold = els.filter(function(e){ return e.height > 0 && e.top >= 0 && e.bottom <= h; });
@@ -772,7 +772,7 @@ async function main() {
           var actions = document.querySelector('[data-audit="landing-actions"]');
           return { inFold: inFold, imgTop: img ? Math.round(img.getBoundingClientRect().top + window.scrollY) : null, capTop: cap ? Math.round(cap.getBoundingClientRect().top + window.scrollY) : null, actionsBottom: actions ? Math.round(actions.getBoundingClientRect().bottom + window.scrollY) : null };
         })(${h})`) as { inFold: { text: string; height: number }[]; imgTop: number | null; capTop: number | null; actionsBottom: number | null }
-        record(`A3 ${w}×${h}: a real action sits fully inside the first viewport`, fold.inFold.some(e => /Check my county|Try the ranch record/.test(e.text) && e.height >= 48), fold.inFold.map(e => `${e.text} ${e.height}px`).join(' | ') || 'nothing interactive above the fold')
+        record(`A3 ${w}×${h}: a real action sits fully inside the first viewport`, fold.inFold.some(e => /^Try it$/.test(e.text) && e.height >= 48), fold.inFold.map(e => `${e.text} ${e.height}px`).join(' | ') || 'nothing interactive above the fold')
         if (w === 390) record('A3: the example image is captioned above and comes after the actions', fold.imgTop != null && fold.capTop != null && fold.actionsBottom != null && fold.capTop < fold.imgTop && fold.actionsBottom <= fold.capTop, `actions end ${fold.actionsBottom} · caption ${fold.capTop} · image ${fold.imgTop}`)
         await lc.close()
       }

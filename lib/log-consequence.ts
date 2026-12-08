@@ -62,7 +62,7 @@ export async function consequenceFor(
         } else if (type === 'hay_inventory') {
           lines.push(`${bales(n)} on hand as of ${ranchDay(String(payload.as_of ?? ''))}`)
         } else if (fed) {
-          lines.push(`${fed.bales.toLocaleString()} bales fed over ${plural(fed.days, 'day')} this season — no stack count yet, so no "remaining"`)
+          lines.push(`${bales(fed.bales)} fed over ${plural(fed.days, 'day')} this season — no stack count yet, so no "remaining"`)
         }
         const r = runOutLine(runOut)
         if (r) lines.push(r)

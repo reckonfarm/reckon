@@ -37,7 +37,7 @@ export default async function CattlePage() {
         <p className={EYEBROW}>Ranch · Cattle</p>
         <h1 className="mt-1 type-page-heading text-ink">Cattle</h1>
         <p className="mt-1 font-dm-sans text-[16px] text-secondary-ink">
-          What you&rsquo;re running, by lot. Values and comparisons are on <Link href="/markets" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Markets</Link>.
+          What you&rsquo;re running, by bunch. Values and comparisons are on <Link href="/markets" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Markets</Link>.
         </p>
         <HerdForm initialLots={lots} lastWork={lastWork} where={where} purposeSupported={purposeSupported} followed={followed} />
       </main>

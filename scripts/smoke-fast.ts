@@ -32,8 +32,8 @@
 //  14. THE RECORD FEED SHORTCUT OPENS THE FEED SHEET (?record=hay_fed).
 //  15. THE MORNING PAGE IS THE FRONT DOOR (Block 51): a fresh signed-out phone
 //      on /start sees a temperature and a cattle price with no tap, never
-//      "Select a county to begin"; / is the same page and /pilot the old
-//      landing; no sideways scroll at 320 and 390; the whole response in under
+//      "Select a county to begin"; / is the same page and /pilot says what
+//      the record is with one Try it button (Block 53); no sideways scroll at 320 and 390; the whole response in under
 //      0.9 s (51b: the public reads are held per county).
 //  16. SIGNED IN, YOUR PLACE IS FIRST ON TODAY and shows bales on hand — read
 //      on the Test Ranch, which has a count behind it. Read-only.
@@ -184,20 +184,49 @@ async function main() {
       record('the header says Account from the first byte on every private screen — never Sign in for a beat', wrong.length === 0, wrong.length ? wrong.join(' · ') : '/ranch?tab=ground /today /account')
     }
 
-    // 2c — Session 1 (1): something's wrong — one tap, any screen, and PK gets
-    // the screen and the words. The flag is in the header; the sheet takes the
-    // words; Send lands a row with the page it came from. The email is proved
-    // by the route's code and PK's inbox, not by a suite that would mail him.
+    // 2c — Block 53 (ruling 1): something's wrong — one tap, any screen, and
+    // the words actually reach PK. Sent as the Test Ranch's HAND, so the mail
+    // has a ranch and a role to carry. The flag is in the header; the sheet
+    // takes the words; Send lands a row with the page it came from, and the
+    // route answers with what became of the mail: the provider's own id and
+    // the subject it was handed. Mail switched off on BASE is a GAP, named —
+    // the send could not be proven end to end. One mail to PK per run.
     {
-      await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
-      await page.locator('header [data-audit="something-wrong"]').click()
-      await page.locator('[data-audit="something-wrong-words"]').fill('SMOKE-FAST: the count is off by one')
-      await page.locator('[data-audit="something-wrong-send"]').click()
-      const sent = await page.locator('[data-audit="something-wrong-sent"]').waitFor({ timeout: 15_000 }).then(() => true).catch(() => false)
-      const { data: rows } = await admin.from('feedback').select('id, message, page_path, user_id').eq('user_id', userId).order('created_at', { ascending: false }).limit(1)
-      const row = rows?.[0] ?? null
-      record('something\'s wrong: one tap in the header, the words, Send — "Sent" on screen and the row carries the page', sent && !!row && row.page_path === '/ranch/cattle' && /off by one/.test(row.message ?? ''), `sent ${sent} · row ${row ? `page ${row.page_path} · "${row.message}"` : 'none'}`)
-      if (row) await admin.from('feedback').delete().eq('id', row.id)
+      const fc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+      const fp = await fc.newPage()
+      const HAND = 'kiehl.preston+testhand@gmail.com'
+      const fl = await admin.auth.admin.generateLink({ type: 'magiclink', email: HAND })
+      const handId = fl.data?.user?.id ?? null
+      await fp.goto(`/auth/callback?token_hash=${fl.data?.properties?.hashed_token}&type=magiclink&next=/ranch/cattle`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await fp.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+      await fp.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
+      const ranch = ((await fp.locator('[data-audit="header-ranch"]').first().waitFor({ timeout: 25_000 }).then(() => fp.locator('[data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').trim()
+      const { data: mem } = handId ? await admin.from('ranch_members').select('role, ranches(name)').eq('user_id', handId).order('created_at', { ascending: true }).limit(1).maybeSingle() : { data: null }
+      const rel = (mem?.ranches ?? null) as { name?: string } | { name?: string }[] | null
+      const ranchName = ((Array.isArray(rel) ? rel[0]?.name : rel?.name) ?? '').trim()
+      const words = `SMOKE-FAST ${Date.now()}: the count is off by one`
+      if (!/Test Ranch/i.test(ranch) || !handId || !ranchName) {
+        record('53 (ruling 1): the flag, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject', false, `could not confirm the Test Ranch's hand (header says "${ranch}", membership ranch "${ranchName}") — nothing sent`)
+      } else {
+        await fp.locator('header [data-audit="something-wrong"]').click().catch(() => {})
+        await fp.locator('[data-audit="something-wrong-words"]').fill(words).catch(() => {})
+        const answered = fp.waitForResponse(r => new URL(r.url()).pathname === '/api/feedback' && r.request().method() === 'POST', { timeout: 20_000 }).catch(() => null)
+        await fp.locator('[data-audit="something-wrong-send"]').click().catch(() => {})
+        const res = await answered
+        const json = (res ? await res.json().catch(() => null) : null) as { ok?: boolean; mail?: { state?: string; id?: string; subject?: string } } | null
+        const sent = await fp.locator('[data-audit="something-wrong-sent"]').waitFor({ timeout: 15_000 }).then(() => true).catch(() => false)
+        const { data: rows } = await admin.from('feedback').select('id, message, page_path').eq('user_id', handId).eq('message', words).limit(1)
+        const row = rows?.[0] ?? null
+        const kept = sent && json?.ok === true && !!row && row.page_path === '/ranch/cattle'
+        const mail = json?.mail ?? {}
+        const subjectOk = (mail.subject ?? '').startsWith(`[Dryline feedback] ${ranchName} — `) && /off by one/.test(mail.subject ?? '')
+        const off = mail.state === 'off'
+        record('53 (ruling 1): the flag, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject',
+          kept && (off || (mail.state === 'sent' && !!mail.id && subjectOk)),
+          `"Sent" on screen ${sent} · route ${res?.status() ?? 'no answer'} · row ${row ? `page ${row.page_path}` : 'none'} · mail ${mail.state ?? 'not reported'}${mail.id ? ` · provider id ${mail.id}` : ''}${mail.subject ? ` · subject "${mail.subject}"` : ''} · role on the ranch: ${mem?.role ?? '?'}${off ? ' · GAP: mail is switched off on this BASE (EMAILS_DISABLED) — the row is proven, the send is NOT proven end to end' : ''}`)
+        if (row) await admin.from('feedback').delete().eq('id', row.id)
+      }
+      await fc.close()
     }
 
     // 2d — Session 1 (2), moved by Block 48 (R3): the home-screen walkthrough
@@ -478,11 +507,46 @@ async function main() {
       await p.locator('[data-audit="morning-own-record"] a').click().catch(() => {})
       await p.waitForURL(u => u.pathname === '/pilot', { timeout: 15_000 }).catch(() => {})
       const pilotPath = new URL(p.url()).pathname
-      const pilotH1 = ((await p.locator('main h1').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
-      const pilotActions = await p.locator('[data-audit="landing-actions"] a').count()
-      record('/ signed out is the morning page, and "Keep your own record" opens the old landing at /pilot',
-        homeMorning && homeTemp && pilotPath === '/pilot' && /Know what got fed/.test(pilotH1) && pilotActions === 2,
-        `/ morning ${homeMorning}, temperature ${homeTemp} · ${pilotPath}: "${pilotH1.slice(0, 50)}" · ${pilotActions} actions`)
+      // Block 53 (ruling 2): /pilot says what it is, with one button. Read as
+      // painted: the headline, the three lines, the price line word for word,
+      // ONE button to sign-up, one quiet link to the county page, one picture —
+      // and none of what was deleted.
+      const pilotH1 = ((await p.locator('main h1').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+      const pilotText = ((await p.locator('main').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+      const links = await p.evaluate(`(function(){ return Array.from(document.querySelectorAll('main a[href], main button')).map(function(a){ var b = a.getBoundingClientRect(); return { text: (a.innerText||'').replace(/\\s+/g,' ').trim(), href: a.getAttribute('href') || '', h: Math.round(b.height), bottom: Math.round(b.bottom) }; }); })()`) as { text: string; href: string; h: number; bottom: number }[]
+      const imgs = await p.locator('main img').count()
+      const PRICE = "Free while we're getting started. One flat price per ranch after that — never per head."
+      const LINES = ['The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see.', 'Works with no signal. Sends itself when you get back to service.', 'Nothing goes on your cows. Nothing to buy.']
+      const straight = (t: string) => t.replace(/[‘’]/g, "'")
+      const pf: string[] = []
+      if (pilotPath !== '/pilot') pf.push(`landed on ${pilotPath}`)
+      if (straight(pilotH1) !== 'Your ranch, on the record.') pf.push(`headline "${pilotH1.slice(0, 50)}"`)
+      for (const l of LINES) if (!straight(pilotText).includes(l)) pf.push(`missing line "${l.slice(0, 32)}…"`)
+      if (!straight(pilotText).includes(PRICE)) pf.push('the price line is not there word for word')
+      const tryIt = links.filter(l => l.text === 'Try it')
+      if (tryIt.length !== 1 || tryIt[0].href !== '/signin?mode=signup' || tryIt[0].h < 48 || tryIt[0].bottom > 844) pf.push(`Try it: ${tryIt.map(l => `${l.href} ${l.h}px bottom ${l.bottom}`).join(', ') || 'not painted'}`)
+      const county = links.filter(l => straight(l.text) === "Check your county's drought and programs")
+      if (county.length !== 1 || !county[0].href.startsWith('/dashboard')) pf.push(`county link: ${county.map(l => l.href).join(', ') || 'not painted'}`)
+      if (links.length !== 2) pf.push(`${links.length} controls on the page, not two (${links.map(l => l.text).join(' | ')})`)
+      if (imgs !== 1) pf.push(`${imgs} pictures`)
+      await p.waitForTimeout(1_500)   // the pill waits for the session to be known
+      const pill = await p.locator('[data-audit="record-fab"]').count()
+      if (pill) pf.push('the Record pill floats over the page — a second button')
+      const gone = ['winter pilot', 'Billing', 'What works today', 'built yet', 'latest reference', 'Join the'].filter(w => new RegExp(w, 'i').test(pilotText))
+      if (gone.length) pf.push(`still says: ${gone.join(', ')}`)
+      record('/ signed out is the morning page, and "Keep your own record" opens /pilot: what it is in three lines, the price line, one Try it button to sign-up inside the first screen, one county link',
+        homeMorning && homeTemp && pf.length === 0,
+        `/ morning ${homeMorning}, temperature ${homeTemp} · ${pf.length ? pf.join(' · ') : `${pilotPath}: "${pilotH1}" · Try it → ${tryIt[0]?.href} ${tryIt[0]?.h}px · ${links.length} controls · ${imgs} picture`}`)
+      // Try it opens the form already on "Create your account"; the county
+      // banner's button goes to the same sign-up.
+      await p.getByRole('link', { name: 'Try it', exact: true }).click().catch(() => {})
+      await p.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 }).catch(() => {})
+      const create = await p.getByText('Create your account').first().waitFor({ timeout: 15_000 }).then(() => true).catch(() => false)
+      await p.evaluate("(function(){ try { localStorage.removeItem('dryline_county_banner_seen') } catch (e) {} })()").catch(() => {})
+      await p.goto('/dashboard?fips=30027', { waitUntil: 'domcontentloaded' }).catch(() => {})
+      const banner = await p.locator('[data-audit="banner-start"]').first().waitFor({ timeout: 20_000 }).then(() => p.locator('[data-audit="banner-start"]').first().getAttribute('href')).catch(() => null)
+      record('Try it opens sign-up on "Create your account", and the county banner\'s "Start your ranch record" goes to the same sign-up',
+        create && banner === '/signin?mode=signup', `Create your account ${create} · banner → ${banner ?? 'not painted'}`)
       await c.close()
 
       // No sideways scroll at 320 and 390, and the weather block and the first

@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server'
-import { createClient } from '@/lib/supabase-server'
+import { sessionUser } from '@/lib/auth-user'
 import { createServiceClient } from '@/lib/supabase'
 import { sendSomethingWrong } from '@/lib/email'
 
@@ -8,12 +8,29 @@ type Sentiment = (typeof SENTIMENTS)[number]
 
 const MESSAGE_MAX = 2000
 
-// Optional auth: capture user_id if a session exists, but never reject anon.
-async function getOptionalUser(): Promise<{ id: string; email: string | null } | null> {
+// Optional auth: capture who it is if a session exists, but never reject anon.
+// The ranch and the person's role on it come from their OWN membership row,
+// read under RLS on their own client — the phone is never asked which ranch.
+interface Sender { id: string; email: string | null; ranchName: string | null; role: string | null }
+async function getOptionalSender(request: Request): Promise<Sender | null> {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    return user ? { id: user.id, email: user.email ?? null } : null
+    const s = await sessionUser(request)
+    if (!s) return null
+    const who: Sender = { id: s.user.id, email: s.user.email ?? null, ranchName: null, role: null }
+    const { data } = await s.supabase
+      .from('ranch_members')
+      .select('role, ranches(name)')
+      .eq('user_id', s.user.id)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+    if (data) {
+      const rel = data.ranches as { name?: unknown } | { name?: unknown }[] | null
+      const raw = Array.isArray(rel) ? rel[0]?.name : rel?.name
+      who.ranchName = typeof raw === 'string' && raw.trim() ? raw.trim() : null
+      who.role = typeof data.role === 'string' ? data.role : null
+    }
+    return who
   } catch {
     return null
   }
@@ -54,7 +71,7 @@ export async function POST(request: NextRequest) {
   const screen_text = typeof body.screen_text === 'string' ? body.screen_text.slice(0, 4000) : ''
   const screen_width = typeof body.screen_width === 'number' ? body.screen_width : null
   const standalone = body.standalone === true
-  const user = await getOptionalUser()
+  const user = await getOptionalSender(request)
   const user_id = user?.id ?? null
 
   const db = createServiceClient()
@@ -71,12 +88,21 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'Could not save feedback' }, { status: 500 })
   }
 
-  return Response.json({ ok: true })
-
-  // The same minute, by email — the words first, then the screen. A mail that
-  // fails is logged and never fails the send: the row is already kept.
+  // The same minute, by email — the words first, then the screen. The row is
+  // already kept, so a mail that fails is logged and reported, and never fails
+  // the send. `mail` says what became of it: 'sent' carries the provider's own
+  // id and the subject it was given; 'off' is an environment with mail switched
+  // off; 'failed' is a provider that refused; 'none' is a tap with no words.
+  let mail: { state: 'sent' | 'off' | 'failed' | 'none'; id?: string; subject?: string } = { state: 'none' }
   if (message) {
-    await sendSomethingWrong({ from: user?.email ?? null, words: message, pagePath: page_path, url, screenText: screen_text, userAgent: user_agent, screenWidth: screen_width, standalone })
-      .catch(e => console.error('[feedback] email failed:', e instanceof Error ? e.message : e))
+    try {
+      const r = await sendSomethingWrong({ from: user?.email ?? null, ranchName: user?.ranchName ?? null, role: user?.role ?? null, words: message, pagePath: page_path, url, screenText: screen_text, userAgent: user_agent, screenWidth: screen_width, standalone })
+      mail = r ? { state: 'sent', id: r.id, subject: r.subject } : { state: 'off' }
+    } catch (e) {
+      console.error('[feedback] email failed:', e instanceof Error ? e.message : e)
+      mail = { state: 'failed' }
+    }
   }
+
+  return Response.json({ ok: true, mail })
 }
