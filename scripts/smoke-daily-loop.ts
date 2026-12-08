@@ -52,6 +52,10 @@ const EMAIL = 'smoke-daily-loop@dryline.farm'
 const EMAIL_B = 'smoke-daily-loop-b@dryline.farm'
 const PREFIX = 'SMOKE-DAILY-LOOP'
 const HOME_FIPS = '30069'
+// Block 52 — where what left Today lives. The ranch map (its sheet, its changes, its
+// weather strip) leads Ranch › Ground; "since you last checked" leads Ranch › The record.
+const GROUND = '/ranch?tab=ground'
+const SINCE = '/ranch?tab=record'
 
 const admin = createClient(URL_, SERVICE, { auth: { autoRefreshToken: false, persistSession: false } })
 const results: { check: string; pass: boolean; detail: string; skip?: boolean }[] = []
@@ -506,15 +510,18 @@ async function main() {
     // "news below all of the work": still nothing above the ranch's own business,
     // which is what 7.7 was protecting.
     await section('Block 11 (11.12): the receipt leads with the balance', async () => {
-      // Document order (Block 6A: on desktop the strips sit in a right column, so y is not the order; the DOM is).
+      // Block 52 — signed-in Today is five things. Document order: your place, the
+      // repeat feeding under it, weather, cattle, news — and the news exactly once,
+      // in the public sections. The since-card, the ledger tabs and the old
+      // Headlines card are not on the page: they are under Ranch (their own checks).
+      await page.locator('[data-audit="morning-news"]').waitFor({ timeout: 25_000 }).catch(() => {})
       const pos = async (sel: string) => await page.locator(sel).first().evaluate(el => { let n = 0; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT); while (w.nextNode()) { n++; if (w.currentNode === el) return n } return -1 }).catch(() => NaN)
-      const ySince = await pos('text=Recorded since you checked'), yRepeat = await pos('text=/Repeat (last|a) feeding/'), yTabs = await pos('[role="tablist"][aria-label="Ledgers"]')
-      const activeTab = (await page.locator('[role="tablist"][aria-label="Ledgers"] [role="tab"][aria-selected="true"]').innerText().catch(() => '')).trim()
-      // Block 16 (ruling 1): headlines are BACK on Today — and the order 7.7
-      // protects is unchanged, because they sit below everything: the ranch's
-      // own business, the ledgers, the strips, then the headlines, last.
-      const yHead = await pos('[data-audit="today-headlines"]')
-      record('7.7 + 16: Today order — since you checked · repeat last · hay (open on Hay) · headlines LAST', ySince < yRepeat && yRepeat < yTabs && yTabs < yHead && (await page.locator('[data-audit="news-hook"]').count()) === 1 && activeTab === 'Hay', `order: since ${Math.round(ySince)} · repeat ${Math.round(yRepeat)} · ledgers ${Math.round(yTabs)} · news ${Math.round(0)} · active tab "${activeTab}"`)
+      const yPlace = await pos('[data-audit="morning-place"]'), yRepeat = await pos('[data-audit="repeat-row"]'), yWeather = await pos('[data-audit="morning-weather"]'), yCattle = await pos('[data-audit="morning-cattle"]'), yNews = await pos('[data-audit="morning-news"]')
+      const newsOnce = await page.locator('[data-audit="morning-news"]').count()
+      const left = { since: await page.getByText('Recorded since you checked').count(), ledgers: await page.locator('[role="tablist"][aria-label="Ledgers"]').count(), headlines: await page.locator('[data-audit="today-headlines"], [data-audit="news-hook"]').count(), map: await page.locator('[data-audit="ranch-map"]').count() }
+      record('7.7 + 16 → 52: Today order — your place · repeat feeding · weather · cattle · news, the news once; no since-card, no ledger tabs, no Headlines card, no map',
+        yPlace < yRepeat && yRepeat < yWeather && yWeather < yCattle && yCattle < yNews && newsOnce === 1 && left.since === 0 && left.ledgers === 0 && left.headlines === 0 && left.map === 0,
+        `order: place ${Math.round(yPlace)} · repeat ${Math.round(yRepeat)} · weather ${Math.round(yWeather)} · cattle ${Math.round(yCattle)} · news ${Math.round(yNews)} · News sections ${newsOnce} · still on Today: since ${left.since}, ledgers ${left.ledgers}, headlines ${left.headlines}, map ${left.map}`)
       const body7 = (await page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ')
       // The drought designation is checked by its own panels, not by the words
       // "U.S. Drought Monitor" — Block 16 gives those words to the Thursday
@@ -732,10 +739,13 @@ async function main() {
       skip('2E: since-you-were-here for member B', `migration 044 not applied (${colErr.message.slice(0, 60)})`)
       await ctxB.close()
     } else {
+      // Block 52: the card is on Ranch › The record. Read where it is, or zero rows proves nothing.
+      await page.goto(SINCE, { waitUntil: 'domcontentloaded' })
+      const cardA = await page.locator('[data-audit="ranch-since"] [data-audit="since-row"], [data-audit="ranch-since"] [data-audit="since-empty"]').first().waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
       const ownRows = await page.locator('[data-audit="since-row"]').count()
-      record('2E: A does not see A\'s own entries as news', ownRows === 0, `since rows on A's Today: ${ownRows}`)
+      record('2E: A does not see A\'s own entries as news', cardA && ownRows === 0, cardA ? `since rows on A's Ranch › The record: ${ownRows}` : 'the since-card did not paint on Ranch › The record — nothing read')
       if (process.env.DEBUG_2E) console.log(`   [2E debug] ${new Date().toISOString()} before goto, B last_seen_at =`, JSON.stringify((await admin.from('ranch_members').select('last_seen_at').eq('user_id', userIdB).maybeSingle()).data))
-      await pageB.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await pageB.goto(SINCE, { waitUntil: 'domcontentloaded' })
       await pageB.getByText('Recorded since you checked').waitFor({ timeout: 20_000 }).catch(() => {})
       if (process.env.DEBUG_2E) console.log('   [2E debug] after goto, B last_seen_at =', JSON.stringify((await admin.from('ranch_members').select('last_seen_at').eq('user_id', userIdB).maybeSingle()).data), '· since block present:', await pageB.getByText(/Since (yesterday|you last checked)/i).count())
       const blockB = (await pageB.getByText('Recorded since you checked').locator('xpath=ancestor::div[1]').innerText().catch(() => '')).replace(/\s+/g, ' ')
@@ -765,7 +775,7 @@ async function main() {
       await pageB.locator('[data-audit="activity-list"]').first().waitFor({ timeout: 30_000 }).catch(() => {})
       const listed = await pageB.locator('[data-audit="activity-row"]').count()
       record('5A: the place\'s N entries opens the place\'s activity listing all N', claimed > 0 && listed === claimed && /place=/.test(pageB.url()), `${claimed} claimed · ${listed} listed · ${pageB.url().replace(BASE, '')}`)
-      await pageB.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await pageB.goto(SINCE, { waitUntil: 'domcontentloaded' })
       await pageB.getByText('Recorded since you checked').waitFor({ timeout: 20_000 }).catch(() => {})
       // 6H: the review boundary is an ACTION. Six seconds on the page mark nothing; Reviewed does.
       await pageB.waitForTimeout(6_000)
@@ -782,7 +792,7 @@ async function main() {
       }
       await pageB.locator('[data-audit="mark-reviewed"]').click()
       await pageB.waitForTimeout(1_500)
-      await pageB.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await pageB.goto(SINCE, { waitUntil: 'domcontentloaded' })
       await pageB.locator('[data-audit="since-empty"]').waitFor({ timeout: 20_000 }).catch(() => {})
       const afterRows = await pageB.locator('[data-audit="since-row"]').count()
       const quiet = await pageB.getByText('No new crew entries since your last review').count()
@@ -793,7 +803,7 @@ async function main() {
       const { error: sixErr } = await admin.from('events').insert(six)
       if (sixErr) skip('6H: pagination cannot mark unseen entries', sixErr.message)
       else {
-        await pageB.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await pageB.goto(SINCE, { waitUntil: 'domcontentloaded' })
         await pageB.getByText('Recorded since you checked').waitFor({ timeout: 20_000 }).catch(() => {})
         const shown = await pageB.locator('[data-audit="since-row"]').count()
         const btnOnCard = await pageB.locator('[data-audit="mark-reviewed"]').count()
@@ -806,10 +816,10 @@ async function main() {
         const btnOnList = await pageB.locator('[data-audit="mark-reviewed"]').count()
         await pageB.locator('[data-audit="mark-reviewed"]').click().catch(() => {})
         await pageB.waitForTimeout(1_500)
-        await pageB.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await pageB.goto(SINCE, { waitUntil: 'domcontentloaded' })
         await pageB.locator('[data-audit="since-empty"]').waitFor({ timeout: 20_000 }).catch(() => {})
         const quiet2 = await pageB.getByText('No new crew entries since your last review').count()
-        record('6H: the full list carries Reviewed once all six are in front of the person, and Today is quiet after it', listed === 6 && btnOnList === 1 && quiet2 === 1, `listed ${listed} · Reviewed on list ${btnOnList} · quiet after ${quiet2}`)
+        record('6H: the full list carries Reviewed once all six are in front of the person, and the card is quiet after it', listed === 6 && btnOnList === 1 && quiet2 === 1, `listed ${listed} · Reviewed on list ${btnOnList} · quiet after ${quiet2}`)
       }
       // Gate 3 — acknowledgment never removes access: the record still lists A's feeding.
       await pageB.goto('/ranch/activity', { waitUntil: 'domcontentloaded' })
@@ -918,7 +928,9 @@ async function main() {
     // ── Block 6A (9): the copy queue, as rendered ──
     await section('Block 6A (9): the copy queue, as rendered', async () => {
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[role="tablist"][aria-label="Ledgers"]').waitFor({ timeout: 20_000 }).catch(() => {})
+      // Block 52: the Jobs this season · Hay tab strip left Today with the cards under it
+      // (Hay is Ranch › Hay, the season's totals Ranch › Work). What Today still says: the repeat buttons.
+      await page.locator('[data-audit="repeat-row"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
       const tabs = await page.locator('[role="tablist"][aria-label="Ledgers"] [role="tab"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
       const repeatButtons = await page.locator('button').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(t => /^Record \d+ bales? now$/.test(t) || t === 'Adjust first'))
       await page.goto(`/weather?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
@@ -931,7 +943,7 @@ async function main() {
       await page.getByText('Display name', { exact: true }).waitFor({ timeout: 20_000 }).catch(() => {})   // the profile form paints after its fetch
       const nameHint = await page.getByText('Display name', { exact: true }).count()   // Block 46: the field's label alone; its hint sentence is gone
       const buyers = await page.getByText(/How buyers see you|Tell buyers/).count()
-      record('6A/12.13: copy queue rendered — Jobs this season · Hay tabs (the Activity tab went in 12.13); Record N bales now / Adjust first; County drought; the display-name hint; no buyer copy', tabs.join(' | ') === 'Jobs this season | Hay' && repeatButtons.length === 2 && countyDrought === 1 && latestReading === 0 && nameHint === 1 && buyers === 0, `tabs [${tabs.join(' | ')}] · repeat [${repeatButtons.join(' | ')}] · County drought ${countyDrought} · Latest Reading ${latestReading} · hint ${nameHint} · buyer copy ${buyers}`)
+      record('6A/12.13 → 52: copy queue rendered — no ledger tab strip on Today (Block 52); Record N bales now / Adjust first; County drought; the display-name hint; no buyer copy', tabs.length === 0 && repeatButtons.length === 2 && countyDrought === 1 && latestReading === 0 && nameHint === 1 && buyers === 0, `tabs [${tabs.join(' | ')}] · repeat [${repeatButtons.join(' | ')}] · County drought ${countyDrought} · Latest Reading ${latestReading} · hint ${nameHint} · buyer copy ${buyers}`)
     })
 
     // ── Block 6 (6K): weather copy — no "County County"; the rainfall line says what it is; the Drought Monitor's two dates named apart ──
@@ -1877,10 +1889,10 @@ async function main() {
     // what another hand recorded while it slept, without a tap.
     await section('Block 32: one hay number', async () => {
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('#ledger-hay').waitFor({ timeout: 20_000 }).catch(() => {})
+      await page.locator('[data-audit="place-on-hand"]').waitFor({ timeout: 20_000 }).catch(() => {})
       // Sign-aware: a negative on hand paints with a minus (either glyph) and must read as one.
       const onHandOf = (s: string) => { const m = s.match(/(-|−)?(\d[\d,]*) bales? on hand/); return m ? (m[1] ? -1 : 1) * parseInt(m[2].replace(/,/g, ''), 10) : null }
-      const tile = async () => onHandOf((await page.locator('#ledger-hay').innerText().catch(() => '')).replace(/\s+/g, ' '))
+      const tile = async () => onHandOf((await page.locator('[data-audit="place-on-hand"]').innerText().catch(() => '')).replace(/\s+/g, ' '))
       const route = async () => { const r = await page.request.get('/api/ranch/hay-on-hand'); return ((await r.json().catch(() => ({}))) as { bales?: number | null }).bales ?? null }
       const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' })
       // Activity is read over the wire (a fresh render), never by navigating the page under test.
@@ -1985,9 +1997,9 @@ async function main() {
       }
       record('33: from Cattle — hold the bunch, Feed, the number, Record: three taps, and each of three bunches in a row is fed where THAT bunch is, not where the last feeding was', cattleOk, cattle.join(' | '))
 
-      // From Today: the place's sheet → the bunch's Feed → number → Record. Same three taps.
+      // From the map (Ranch › Ground since Block 52): the place's sheet → the bunch's Feed → number → Record. Same three taps.
       const t2 = trio[1]
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${t2.placeId}"]`).waitFor({ timeout: 20_000 }).catch(() => {})
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${t2.placeId}"]`).evaluate(el => (el as HTMLButtonElement).click()).catch(() => {})   // tap 1
       const feedBtn = page.locator(`[data-audit="ranch-map-sheet"] [data-audit="sheet-feed"][data-lot="${t2.lotId}"]`)
@@ -2051,8 +2063,8 @@ async function main() {
         await box.press('Enter')                                                                              // Done
       }
 
-      // Hay on hand, on Today.
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      // Hay on hand — the number that is its own control is on Ranch › Hay (Block 52).
+      await page.goto('/ranch/hay', { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="hay-on-hand"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
       const url37 = page.url()
       const wasOnHand = (await page.locator('[data-audit="hay-on-hand"]').first().innerText().catch(() => '')).replace(/,/g, '')
@@ -2132,7 +2144,7 @@ async function main() {
       await tryHold('Activity', '/ranch/activity', '[data-audit="activity-row"]')
       await tryHold('Cattle', '/ranch/cattle', '[data-audit="lot-row"]')
       await tryHold('Places', '/ranch/places', '[data-audit="place-rows"] li', async () => { await page.locator('[data-audit="place-group-open"]').first().click({ timeout: 10_000 }).catch(() => {}) })
-      await tryHold('Hay ledger', `/today?fips=${HOME_FIPS}`, '[data-audit="hay-line"]', async () => { await page.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 10_000 }).catch(() => {}) })
+      await tryHold('Hay ledger', '/ranch/hay', '[data-audit="hay-line"]', async () => { await page.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 10_000 }).catch(() => {}) })
       record('37: long-press a row in Activity, Cattle, Places and the hay ledger — Fix and Delete, one gesture everywhere', holdsOk, holds.join(' | '))
     })
 
@@ -2175,7 +2187,7 @@ async function main() {
       await trySwipe('Activity', '/ranch/activity', '[data-audit="activity-row"]')
       await trySwipe('Cattle', '/ranch/cattle', '[data-audit="lot-row"]')
       await trySwipe('Places', '/ranch/places', '[data-audit="place-rows"] li', async () => { await page.locator('[data-audit="place-group-open"]').first().click({ timeout: 10_000 }).catch(() => {}) })
-      await trySwipe('Hay ledger', `/today?fips=${HOME_FIPS}`, '[data-audit="hay-line"]', async () => { await page.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 10_000 }).catch(() => {}) })
+      await trySwipe('Hay ledger', '/ranch/hay', '[data-audit="hay-line"]', async () => { await page.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 10_000 }).catch(() => {}) })
       await trySwipe('Devices', '/ranch/devices', '[data-audit="device-card"]')
       record('S3: swipe left on a row in Activity, Cattle, Places, the hay ledger and Devices — Fix and Delete stand in the row, a tap closes it, and the hold still works', swipesOk, swipes.join(' | '))
       // People: your own row has a note instead of Fix and Delete — the swipe opens the sheet that says so.
@@ -2294,7 +2306,7 @@ async function main() {
       // Standing in the pasture they are going into.
       await page.context().grantPermissions(['geolocation'], { origin: BASE }).catch(() => {})
       await page.context().setGeolocation({ latitude: 46.91, longitude: -110.19, accuracy: 5 })
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })   // Block 52: the map is on Ranch › Ground
       await page.locator('[data-audit="map-locate"]').waitFor({ timeout: 20_000 }).catch(() => {})
       await page.locator('[data-audit="map-locate"]').click({ timeout: 10_000 }).catch(() => {})                       // tap 1: Locate
       const sheetHere = await page.locator('[data-audit="ranch-map-sheet"] [data-audit="sheet-here"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
@@ -2390,33 +2402,33 @@ async function main() {
     // ── Block 16 — headlines back on Today, last; the Thursday alert in USDM's words ──
     await section('Block 16 — headlines back on Today, last; the Thursday alert in USDM\'s words', async () => {
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="news-list"], [data-audit="news-error"], [data-audit="news-empty"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
-      const ledgers = await page.locator('[role="tablist"][aria-label="Ledgers"]').count()
-      const rows = page.locator('[data-audit="news-row"]')
+      // Block 51b / 52: the headlines on signed-in Today are the News section — three,
+      // once, the last thing on the page. The Headlines card this check used to read
+      // stands only on the public county page now. Headline and source, a link out,
+      // no image; nothing painted after it.
+      await page.locator('[data-audit="morning-news"]').waitFor({ timeout: 25_000 }).catch(() => {})
+      const rows = page.locator('[data-audit="morning-news-row"]')
       const nRows = await rows.count()
-      const listState = await page.locator('[data-audit="news-error"]').count() ? 'unavailable' : await page.locator('[data-audit="news-empty"]').count() ? 'empty' : `${nRows} headlines`
-      // Headline only: no image, no summary paragraph, no source logo anywhere in a row.
+      const listState = nRows ? `${nRows} headlines` : ((await page.locator('[data-audit="morning-news-none"]').innerText().catch(() => '')) ?? '').trim() || 'no News section'
       const rowShape = nRows === 0 ? { imgs: 0, lines: 0 } : await rows.evaluateAll(els => ({
         imgs: els.reduce((n, e) => n + e.querySelectorAll('img, svg, picture').length, 0),
-        lines: Math.max(...els.map(e => (e.textContent ?? '').trim().split('\n').filter(Boolean).length)),
+        lines: Math.max(...els.map(e => e.querySelectorAll('span').length)),
       }))
       const linksOut = nRows === 0 ? true : await rows.evaluateAll(els => els.every(e => {
         const a = e as HTMLAnchorElement
         return a.tagName === 'A' && /^https?:\/\//.test(a.href) && !a.href.includes(location.host) && a.target === '_blank'
       }))
-      const tall = await page.locator('[data-audit="today-headlines"]').evaluate(e => e.getBoundingClientRect().height).catch(() => 0)
-      // LAST means last in Today's own panel: nothing painted sits after it.
-      // Measured off the panel's children, never a word search — the other
-      // views stay mounted and hidden, and a hidden box has no height.
-      const below = await page.evaluate(() => {
-        const h = document.querySelector('[data-audit="today-headlines"]')
-        if (!h?.parentElement) return -1
-        const painted = Array.from(h.parentElement.children).filter(e => e.getBoundingClientRect().height > 0)
-        return painted.length - 1 - painted.indexOf(h)
-      })
-      record('16 (ruling 1): headlines are back on Today as the last section — headline only, no images or summaries, and every one links out to its source',
-        (await page.locator('[data-audit="news-hook"]').count()) === 1 && ledgers === 1 && rowShape.imgs === 0 && rowShape.lines <= 2 && linksOut && below === 0 && tall > 0,
-        `${listState} · images ${rowShape.imgs} · max lines per row ${rowShape.lines} · links out ${linksOut} · sections below ${below}`)
+      const sections = await page.locator('[data-audit="morning-news"]').count()
+      const oldCard = await page.locator('[data-audit="today-headlines"], [data-audit="news-hook"]').count()
+      // LAST: no painted section sits after it in Today's column.
+      const below = await page.evaluate(`(function(){
+        var h = document.querySelector('[data-audit="morning-news"]'); if (!h) return -1;
+        var bottom = h.getBoundingClientRect().bottom;
+        return Array.from(document.querySelectorAll('main section, main [data-audit]')).filter(function(e){ var r = e.getBoundingClientRect(); return r.height > 0 && r.top >= bottom && !h.contains(e) }).length;
+      })()`) as number
+      record('16 (ruling 1) → 52: the headlines are on Today once, in the News section, last — at most three, headline and source, no images, every one a link out — and no Headlines card',
+        sections === 1 && oldCard === 0 && nRows <= 3 && rowShape.imgs === 0 && rowShape.lines <= 2 && linksOut && below === 0,
+        `${listState} · News sections ${sections} · old Headlines card ${oldCard} · images ${rowShape.imgs} · lines per row ${rowShape.lines} · links out ${linksOut} · sections below ${below}`)
 
       // Ruling 2 — the Thursday alert, as a person reads it. A real alert event
       // on the smoke ranch, in the shape lib/alert-service writes today.
@@ -3120,9 +3132,12 @@ async function main() {
       // numbers, sunrise and sunset computed from the ranch's coordinates; one line
       // under the map saying what is live now.
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="weather-strip"]').waitFor({ timeout: 25_000 }).catch(() => {})
+      await page.locator('[data-audit="morning-top"]').waitFor({ timeout: 25_000 }).catch(() => {})
       const addPlace = await page.getByRole('link', { name: /Add a place/ }).count()
       const explains = await page.locator('[data-audit="since-note"], [data-audit="repeat-preview"]').count()
+      // Block 52: the map, its one line and the weather strip are on Ranch › Ground.
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
+      await page.locator('[data-audit="weather-strip"]').waitFor({ timeout: 25_000 }).catch(() => {})
       const strip = await page.locator('[data-audit="weather-strip"]').count()
       const cells = await page.locator('[data-audit^="weather-"]:not([data-audit="weather-strip"]):not([data-audit="weather-reads"]):not([data-audit="weather-programs"])').evaluateAll(els => els.map(e => `${e.getAttribute('data-audit')!.replace('weather-', '')}=${(e.textContent ?? '').trim()}`))
       const sunrise = cells.find(c => c.startsWith('sunrise='))?.slice(8) ?? '', sunset = cells.find(c => c.startsWith('sunset='))?.slice(7) ?? ''
@@ -3566,7 +3581,7 @@ async function main() {
     // since that move, and the move itself. Kill the network: Today still paints
     // and the polygons still draw. The shapes are painted on a CANVAS, so the
     // paint is read off the canvas — never off a prop that says it was drawn.
-    await section('Block 26 — the ranch map on Today', async () => {
+    await section('Block 26 — the ranch map on Ranch › Ground', async () => {
       const lot26 = randomUUID(), LOT26 = `${PREFIX} 26 heifers`
       await admin.from('herd_lots').insert({ id: lot26, ranch_id: ranchId, class: 'heifers', name: LOT26, head_count: 220, avg_weight: 700, weight_unit: 'lb', created_by: userId, updated_by: userId })
       await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'head_count_set', ts: new Date().toISOString(), schema_version: 1, payload: { lot_id: lot26, reason: 'created', source: 'manual', head_after: 220, head_before: null, schema_version: 1 } })
@@ -3619,7 +3634,7 @@ async function main() {
       const labelOn = async () => ((await page.locator('[data-audit="ranch-map"] .leaflet-tooltip.dryline-place-label').allInnerTexts().catch(() => [])) ?? []).map(t => t.replace(/\s+/g, ' ').trim())
       const rgbToHex = (rgb: string) => { const m = rgb.match(/\d+/g) ?? []; return '#' + m.slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('') }
 
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="ranch-map"] .leaflet-overlay-pane canvas').first().waitFor({ timeout: 25_000 }).catch(() => {})
       await page.waitForTimeout(1500)
       await frame(p26.id)
@@ -3634,7 +3649,7 @@ async function main() {
       // it has to come back empty, or the read proves nothing.
       const ringEmpty = [[-110.06, 46.91], [-110.04, 46.91], [-110.04, 46.9], [-110.06, 46.9], [-110.06, 46.91]]
       const { data: pEmpty } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} 26 empty pasture`, kind: 'pasture', geometry: { type: 'Polygon', coordinates: [ringEmpty] }, acres: 410 }).select('id').single()
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="ranch-map"] .leaflet-overlay-pane canvas').first().waitFor({ timeout: 25_000 }).catch(() => {})
       await frame(pEmpty!.id)
       const control = await outline(swatch, ringEmpty)
@@ -3643,11 +3658,15 @@ async function main() {
         control.edges >= 4 && control.hit === 0 && controlLabels.length === 0, `edges ${control.edges} · in the bunch's colour ${control.hit} (want 0) · labels on it ${controlLabels.length}`)
       const mapBox = await page.locator('[data-audit="ranch-map"] .leaflet-container').boundingBox().catch(() => null)
       const mapWords = ((await page.locator('[data-audit="ranch-map"] .leaflet-container').evaluate(el => Array.from(el.querySelectorAll('p')).map(p => (p as HTMLElement).innerText).join(' | ')).catch(() => '')) ?? '').trim()
-      const firstOnToday = await page.evaluate(() => { const m = document.querySelector('[data-audit="ranch-map"]'); const col = document.querySelector('main'); if (!m || !col) return false; return m.getBoundingClientRect().top - col.getBoundingClientRect().top < 260 })
+      // Block 52: the map left Today for Ranch › Ground, where it leads the panel. Today's
+      // own response is read over the wire — it must not carry the map at all.
+      const firstOnGround = await page.evaluate(`(function(){ var m = document.querySelector('[data-audit="ranch-map"]'); var panel = document.querySelector('[data-audit="ranch-tab-ground"]'); if (!m || !panel) return false; return m.getBoundingClientRect().top - panel.getBoundingClientRect().top < 40 })()`) as boolean
+      const todayHtml = await (await page.request.get('/today')).text().catch(() => '')
+      const offToday = /data-audit="morning-top"/.test(todayHtml) && !/data-audit="ranch-map/.test(todayHtml)
       const label26 = labels.find(t => t.includes(LOT26)) ?? ''
-      record('26/26c: the map is first on Today at about 40% of the screen; the occupied pasture has a steady outline in its bunch\'s colour (read off the canvas at its edge) and a label inside — head · bunch name; one pill of two controls and nothing else floating; no other words on the map',
-        moved26.status() === 201 && firstOnToday && !!mapBox && mapBox.height > 844 * 0.3 && mapBox.height < 844 * 0.5 && paint.edges >= 4 && paint.hit / paint.edges >= 0.6 && label26 === `220 · ${LOT26}` && pillButtons === 2 && floating === 0 && mapWords === '',
-        `move ${moved26.status()} · first ${firstOnToday} · map ${mapBox ? Math.round(mapBox.height) : '?'}px · colour ${swatch} · edge ${paint.hit} of ${paint.edges} in it · label "${label26}" · pill ${pillButtons} · floating ${floating} · words "${mapWords}"`)
+      record('26/26c → 52: the map leads Ranch › Ground at about 40% of the screen and is not on Today; the occupied pasture has a steady outline in its bunch\'s colour (read off the canvas at its edge) and a label inside — head · bunch name; one pill of two controls and nothing else floating; no other words on the map',
+        moved26.status() === 201 && firstOnGround && offToday && !!mapBox && mapBox.height > 844 * 0.3 && mapBox.height < 844 * 0.5 && paint.edges >= 4 && paint.hit / paint.edges >= 0.6 && label26 === `220 · ${LOT26}` && pillButtons === 2 && floating === 0 && mapWords === '',
+        `move ${moved26.status()} · leads Ground ${firstOnGround} · off Today ${offToday} · map ${mapBox ? Math.round(mapBox.height) : '?'}px · colour ${swatch} · edge ${paint.hit} of ${paint.edges} in it · label "${label26}" · pill ${pillButtons} · floating ${floating} · words "${mapWords}"`)
 
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${p26.id}"]`).evaluate(el => (el as HTMLButtonElement).click())
       const sheet = page.locator('[data-audit="ranch-map-sheet"]')
@@ -3679,7 +3698,7 @@ async function main() {
         `[${seenStates.join(' → ')}] · rows ${(seenRows ?? []).length} · by me ${seenRow?.user_id === userId} · at the pasture ${seenRow?.payload.place_id === p26.id} · place ${placeBefore30 === placeAfter30 ? 'unchanged' : `${placeBefore30} → ${placeAfter30}`} · moves ${movesBefore30} → ${movesAfter30}${rawSeen()}`)
       // The sheet now reads it — and a NEWER feeding at the place does not become the sighting.
       const fedLater = await page.request.post('/api/log', { data: { id: randomUUID(), type: 'hay_fed', bales: 2, herd_lot_id: lot26, place_id: p26.id } })
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="ranch-map"] .leaflet-overlay-pane canvas').first().waitFor({ timeout: 25_000 }).catch(() => {})
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${p26.id}"]`).evaluate(el => (el as HTMLButtonElement).click())
       await sheet.waitFor({ timeout: 8_000 }).catch(() => {})
@@ -3712,7 +3731,7 @@ async function main() {
       const lotU = randomUUID(), LOTU = `${PREFIX} 26c unplaced`
       await admin.from('herd_lots').insert({ id: lotU, ranch_id: ranchId, class: 'cows', name: LOTU, head_count: 15, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId })
       await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'head_count_set', ts: new Date().toISOString(), schema_version: 1, payload: { lot_id: lotU, reason: 'created', source: 'manual', head_after: 15, head_before: null, schema_version: 1 } })
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       const unplacedChip = page.locator(`[data-audit="ranch-map-unplaced-bunch"][data-lot="${lotU}"]`)
       const listed = await unplacedChip.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
       await unplacedChip.click().catch(() => {})
@@ -3736,8 +3755,8 @@ async function main() {
 
       // Kill the tiles (the network the map needs): Today still paints, the polygons still draw, the tap still works.
       await page.route(/ibasemaps-api\.arcgis\.com|tile\.openstreetmap\.org/, r => r.abort())
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      const ledgersUp = await page.locator('main [role="tablist"][aria-label="Ledgers"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
+      const ledgersUp = await page.locator('[data-audit="ranch-tabs"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)   // Block 52: the page the map is on is Ranch
       await page.locator('[data-audit="ranch-map"] .leaflet-overlay-pane canvas').first().waitFor({ timeout: 25_000 }).catch(() => {})
       await page.waitForTimeout(2500)
       const tilesShown = await page.locator('[data-audit="ranch-map"] img.leaflet-tile-loaded').count()
@@ -3745,8 +3764,8 @@ async function main() {
       const paintOff = await outline(swatch, ring26)
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${p26.id}"]`).evaluate(el => (el as HTMLButtonElement).click()).catch(() => {})
       const tapOff = await sheet.waitFor({ timeout: 8_000 }).then(() => true).catch(() => false)
-      record('26 (ruling 4): with every tile refused, Today still paints, the polygons still draw on plain ground, and a tap still opens the place',
-        ledgersUp && tilesShown === 0 && paintOff.edges >= 4 && paintOff.hit / paintOff.edges >= 0.6 && tapOff, `Today ${ledgersUp} · tiles ${tilesShown} · edge ${paintOff.hit} of ${paintOff.edges} in the bunch's colour · tap ${tapOff}`)
+      record('26 (ruling 4): with every tile refused, Ranch still paints, the polygons still draw on plain ground, and a tap still opens the place',
+        ledgersUp && tilesShown === 0 && paintOff.edges >= 4 && paintOff.hit / paintOff.edges >= 0.6 && tapOff, `Ranch ${ledgersUp} · tiles ${tilesShown} · edge ${paintOff.hit} of ${paintOff.edges} in the bunch's colour · tap ${tapOff}`)
       await page.unroute(/ibasemaps-api\.arcgis\.com|tile\.openstreetmap\.org/)
 
       // ── Block 29: "N changes" steps the map through what B recorded ───────────
@@ -3766,11 +3785,16 @@ async function main() {
         const f = await pb.request.post('/api/log', { data: { id: randomUUID(), type: 'hay_fed', bales: 3, place_id: p26.id } })
         if (m.status() !== 201 || f.status() !== 201) throw new Error(`B could not record: move ${m.status()} feed ${f.status()}`)
       } finally { await ctxB26.close().catch(() => {}) }
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       const stepper = page.locator('[data-audit="changes-stepper"]')
       await stepper.waitFor({ timeout: 25_000 }).catch(() => {})
       const summary = ((await page.locator('[data-audit="changes-summary"]').innerText().catch(() => '')) ?? '').trim()
+      // Block 52: the card is on The record, the stepper on Ground — the same page, two tabs. Read the card on its tab, then come back.
+      await page.locator('[data-audit="ranch-tile"][data-tile="record"]').click({ timeout: 8_000 }).catch(() => {})
+      await page.locator('[data-audit="ranch-since"] [data-audit="since-row"], [data-audit="ranch-since"] [data-audit="since-empty"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
       const sinceRows = await page.locator('[data-audit="since-row"]').count()
+      await page.locator('[data-audit="ranch-tile"][data-tile="ground"]').click({ timeout: 8_000 }).catch(() => {})
+      await stepper.waitFor({ timeout: 25_000 }).catch(() => {})
       // Step until the move is the current change.
       let stepped = 0, onMove = false, madeText = '', whoLine = ''
       for (let i = 0; i < 6 && !onMove; i++) {
@@ -3802,9 +3826,11 @@ async function main() {
       await page.locator('[data-audit="changes-next"]').click({ timeout: 5_000 }).catch(() => {})
       await page.waitForTimeout(600)
       const unplacedBefore = await page.locator('[data-audit="ranch-map-unplaced-bunch"][data-problem="unplaced"]').count()
-      await page.locator('[data-audit="changes-stepper"] [data-audit="mark-reviewed"], [data-audit="mark-reviewed"]').first().click({ timeout: 8_000 }).catch(() => {})
+      // Reviewed is on the since-card (6H), which is on The record.
+      await page.locator('[data-audit="ranch-tile"][data-tile="record"]').click({ timeout: 8_000 }).catch(() => {})
+      await page.locator('[data-audit="ranch-since"] [data-audit="mark-reviewed"]').first().click({ timeout: 8_000 }).catch(() => {})
       await page.waitForTimeout(1500)
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="ranch-map"]').waitFor({ timeout: 20_000 }).catch(() => {})
       const stepperAfter = await page.locator('[data-audit="changes-stepper"]').count()
       const unplacedAfter = await page.locator('[data-audit="ranch-map-unplaced-bunch"][data-problem="unplaced"]').count()
@@ -3828,35 +3854,40 @@ async function main() {
       const tA = performance.now()
       const resA = await fetch(`${BASE}/today`, { headers, redirect: 'manual' })
       const firstByte = performance.now() - tA
-      let html = '', columnAt = -1, mapAt = -1, stripAt = -1
+      let html = '', columnAt = -1, mapAt = -1
       const reader = resA.body!.getReader(); const dec = new TextDecoder()
       while (true) {
         const { value, done } = await reader.read(); if (done) break
         html += dec.decode(value, { stream: true }); const t = performance.now() - tA
         if (columnAt < 0 && /data-audit="column"/.test(html)) columnAt = t
-        if (mapAt < 0 && /data-audit="ranch-map"/.test(html)) mapAt = t
-        if (stripAt < 0 && /data-audit="weather-strip"/.test(html)) stripAt = t
+        if (mapAt < 0 && /data-audit="morning-place"|data-audit="repeat-row"/.test(html)) mapAt = t   // Block 52: the ranch's own numbers are what Today paints first; the map is on Ground
       }
       const doneAt = performance.now() - tA
       // Identity: a 200 that is OUR shell (the column marker), not a sign-in page or a Vercel error.
       const ours = resA.status === 200 && columnAt > 0 && !/\/signin/.test(resA.headers.get('location') ?? '')
       record('A1: Today\'s first byte waits on nothing outside the ranch — under 1 s, and the ranch\'s column within 1 s of it',
         ours && firstByte < 1000 && columnAt - firstByte < 1000,
-        `${ours ? 'our shell' : `NOT our shell (status ${resA.status})`} · first byte ${firstByte.toFixed(0)} ms · column +${(columnAt - firstByte).toFixed(0)} ms · map at ${mapAt.toFixed(0)} ms · strip at ${stripAt.toFixed(0)} ms · done ${doneAt.toFixed(0)} ms`)
+        `${ours ? 'our shell' : `NOT our shell (status ${resA.status})`} · first byte ${firstByte.toFixed(0)} ms · column +${(columnAt - firstByte).toFixed(0)} ms · the ranch's numbers at ${mapAt.toFixed(0)} ms · done ${doneAt.toFixed(0)} ms`)
       // A2 — the map's boundary and the strip's are two boundaries. React streams
       // each resolved boundary as its own hidden segment; the map cannot have
       // waited for the forecast if the forecast arrives in a segment of its own.
-      const segs = html.split(/<div hidden id="S:([0-9a-z]+)">/)   // React numbers boundaries in base 36 — S:c is a segment too
+      // Block 52: read on Ranch › Ground, where the map and its strip are.
+      const resG = await fetch(`${BASE}${GROUND}`, { headers, redirect: 'manual' })
+      const htmlG = resG.status === 200 ? await resG.text() : ''
+      const oursG = /data-audit="ranch-view"/.test(htmlG)
+      const segs = htmlG.split(/<div hidden id="S:([0-9a-z]+)">/)   // React numbers boundaries in base 36 — S:c is a segment too
       const segOf = (re: RegExp) => { for (let i = 2; i < segs.length; i += 2) if (re.test(segs[i])) return segs[i - 1]; return null }
       const mapSeg = segOf(/data-audit="ranch-map"[\s>]/), stripSeg = segOf(/data-audit="weather-strip"[\s>]/), holdSeg = segOf(/data-audit="weather-strip-hold"[\s>]/)
       record('A2: the weather strip streams in its own boundary — the map never waits for NWS',
-        ours && mapSeg !== null && stripSeg !== null && mapSeg !== stripSeg && holdSeg === mapSeg,
-        `map segment ${mapSeg} · strip segment ${stripSeg} · the strip\'s held space arrives with the map: ${holdSeg === mapSeg}`)
+        oursG && mapSeg !== null && stripSeg !== null && mapSeg !== stripSeg && holdSeg === mapSeg,
+        `${oursG ? 'Ranch › Ground' : `NOT the Ranch page (status ${resG.status}) — nothing read`} · map segment ${mapSeg} · strip segment ${stripSeg} · the strip\'s held space arrives with the map: ${holdSeg === mapSeg}`)
       // A3 — painted: the first byte under a second on a settled worker, the map
       // there to tap, and the strip standing in exactly the space that was held
       // for it, forecast or not — a dead NWS leaves its dashes, never a gap and
       // never a jump. Sunrise and sunset are computed, so they stand regardless.
       await page.goto('/today', { waitUntil: 'domcontentloaded' })
+      const todayTtfb = await page.evaluate(`(function(){ var n = performance.getEntriesByType('navigation')[0] || {}; return n.responseStart || 0 })()`) as number
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })   // Block 52: the map and its strip
       await page.locator('[data-audit="ranch-map"]').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {})
       await page.locator('[data-audit="weather-strip"]').waitFor({ timeout: 30_000 }).catch(() => {})
       // Evaluated as a STRING: under tsx a function here arrives with esbuild's __name helper, which the page does not have.
@@ -3872,9 +3903,9 @@ async function main() {
       const stripStands = Math.abs(painted.strip - HOLD) <= 1.5
       const forecastReads = painted.source === 'nws' ? /\d/.test(painted.high) && /\d/.test(painted.rain) : painted.high === '—' && painted.rain === '—'
       const sunStands = /\d:\d\d/.test(painted.sunrise) && /\d:\d\d/.test(painted.sunset)
-      record('A3: painted — first byte under 1 s, the ranch map there, the strip standing in its held space with its forecast or its dashes, sunrise and sunset regardless',
-        painted.ttfb < 1000 && painted.map && stripStands && forecastReads && sunStands,
-        `first byte ${painted.ttfb.toFixed(0)} ms · map ${painted.map} · strip ${painted.strip.toFixed(1)} px vs held ${HOLD} · forecast ${painted.source} (high ${painted.high || '∅'} · rain ${painted.rain || '∅'}) · sun ${painted.sunrise}–${painted.sunset} · worker ${painted.worker ? 'in control' : 'not in control'}`)
+      record('A3: painted — Today\'s first byte under 1 s; on Ranch › Ground the ranch map there, the strip standing in its held space with its forecast or its dashes, sunrise and sunset regardless',
+        todayTtfb > 0 && todayTtfb < 1000 && painted.map && stripStands && forecastReads && sunStands,
+        `Today's first byte ${todayTtfb.toFixed(0)} ms · map ${painted.map} · strip ${painted.strip.toFixed(1)} px vs held ${HOLD} · forecast ${painted.source} (high ${painted.high || '∅'} · rain ${painted.rain || '∅'}) · sun ${painted.sunrise}–${painted.sunset} · worker ${painted.worker ? 'in control' : 'not in control'}`)
       // A4 — PK's ruling: the offline cache never blocks the first paint. A
       // fresh browser installs the worker on its first page; the NEXT
       // navigation is the one the browser holds until the worker has activated,
@@ -3924,7 +3955,7 @@ async function main() {
       // time and a sync stamped at a frozen 4 PM would never meet (32's third loop).
       await page.clock.setFixedTime(tenAM)
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('#ledger-hay').waitFor({ timeout: 20_000 }).catch(() => {})
+      await page.locator('[data-audit="morning-top"]').waitFor({ timeout: 20_000 }).catch(() => {})
       await ctx27.setOffline(true)
       await logFeed(page, 7)
       const off27 = await watchStates(page, 'Sent', 4_000, 'Fed 7 bales')
@@ -3983,7 +4014,7 @@ async function main() {
       const ctxB29 = await browser.newContext({ baseURL: BASE, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
       try {
         const pb = await signIn(ctxB29, EMAIL_B)
-        await pb.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await pb.goto(SINCE, { waitUntil: 'domcontentloaded' })   // Block 52: the since-card is on Ranch › The record
         const sawIt = await pb.locator('[data-audit="since-row"]').filter({ hasText: 'fed 11 bales' }).waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
         // What Reviewed sends: the newest made-at it was shown.
         let sent: string | null = null
@@ -4009,7 +4040,7 @@ async function main() {
         const where29 = `${pb.url().replace(BASE, '')} · Reviewed buttons ${await pb.locator('[data-audit="mark-reviewed"]').count()} · rows ${await pb.locator('li[data-id]').count()} · next links ${await pb.locator('a[href*="cursor="]').count()} · last-page note ${await pb.locator('[data-audit="review-on-last-page"]').count()}${why29 ? ` · click: ${why29}` : ''}`
         await pb.waitForTimeout(1500)
         await pb.unroute('**/api/seen')
-        await pb.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await pb.goto(SINCE, { waitUntil: 'domcontentloaded' })   // Block 52: the since-card is on Ranch › The record
         await pb.locator('[data-audit="since-empty"], [data-audit="since-row"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
         const rowsAfter = await pb.locator('[data-audit="since-row"]').count()
         const quiet = await pb.locator('[data-audit="since-empty"]').count()
@@ -4241,11 +4272,17 @@ async function main() {
         groundLanded === '/ranch?tab=ground' && devLanded === '/ranch?tab=ground' && groundOn && onGround.map >= 1 && onGround.rows >= 1 && onGround.capture >= 1 && onGround.devices === 1 && onGround.links === 0,
         `/ranch/places → ${groundLanded} · /ranch/devices → ${devLanded} · Ground open ${groundOn} · map ${onGround.map} · groups ${onGround.rows} · capture ${onGround.capture} · devices ${onGround.devices} · second-page links ${onGround.links}`)
       // Reviewed: where 6H put it — the Since card when every entry is on it, the last page of View all when not — and nowhere else.
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="ranch-map"], [data-audit="since-empty"], [data-audit="since-view-all"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
+      // Block 52: the card is on Ranch › The record and the stepper on Ranch › Ground; Today has neither.
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
+      await page.locator('[data-audit="ranch-map"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
       const inStepper = await page.locator('[data-audit="changes-stepper"] [data-audit="mark-reviewed"]').count()
+      await page.goto(SINCE, { waitUntil: 'domcontentloaded' })
+      await page.locator('[data-audit="ranch-since"] [data-audit="since-empty"], [data-audit="ranch-since"] [data-audit="since-row"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
+      const onRecord = await page.locator('[data-audit="mark-reviewed"]').count()
+      await page.goto('/today', { waitUntil: 'domcontentloaded' })
+      await page.locator('[data-audit="morning-top"]').waitFor({ timeout: 20_000 }).catch(() => {})
       const onToday = await page.locator('[data-audit="mark-reviewed"]').count()
-      record('3b: Reviewed is where 6H put it and nowhere else — never inside the map\'s change stepper, at most one on Today', inStepper === 0 && onToday <= 1, `in the stepper ${inStepper} · on Today ${onToday}`)
+      record('3b: Reviewed is where 6H put it and nowhere else — never inside the map\'s change stepper, at most one on Ranch › The record, none on Today', inStepper === 0 && onRecord <= 1 && onToday === 0, `in the stepper ${inStepper} · on The record ${onRecord} · on Today ${onToday}`)
     })
 
     // ── Session 3c — six controls that say what they do by doing it ──────────

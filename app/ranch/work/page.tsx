@@ -9,6 +9,8 @@ import { listWork, type WorkKind } from '@/lib/jobs/work'
 import { fmtDay, fmtTime, fmtDuration, dayKey } from '@/lib/jobs/format'
 import InProgressBadge from '@/app/jobs/InProgressBadge'
 import ExampleBanner from '@/app/components/ExampleBanner'
+import { Suspense } from 'react'
+import SeasonTotals from '@/app/dashboard/components/SeasonTotals'
 
 // ─── Ranch → Work (Block 6 · 6J) ──────────────────────────────────────────────
 // A section under Ranch, not a fifth tab: the machines' sessions this season
@@ -43,6 +45,9 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
         <p className={EYEBROW}>Ranch</p>
         <h1 className="mt-1 type-page-heading text-ink">Work</h1>
         <p className="mt-1 font-dm-sans text-[16px] text-secondary-ink">Sessions a Scout observed on a machine this season — cutting and baling — each opening its own record. Work recorded by hand is under <Link href="/ranch/activity" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Activity</Link>.</p>
+
+        {/* Block 52: the season's totals, from Today — bales, acres, hours. Nothing for a ranch with no sessions. */}
+        {user && <Suspense fallback={null}><div className="mt-4 empty:hidden" data-audit="work-season"><SeasonTotals /></div></Suspense>}
 
         <nav aria-label="Kind" className="mt-4 flex flex-wrap gap-2" data-audit="work-filters">
           {KINDS.map(k => (

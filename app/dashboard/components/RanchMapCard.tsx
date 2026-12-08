@@ -6,8 +6,8 @@ import RanchMapClient from './RanchMapClient'
 import WeatherStrip from './WeatherStrip'
 import { entriesToday } from '@/lib/activity'
 
-// ─── Block 26: the ranch map at the top of Today ─────────────────────────────
-// A server component inside its own Suspense: Today never waits for it. A
+// ─── Block 26: the ranch map (on Ranch › Ground since Block 52) ──────────────
+// A server component inside its own Suspense: the page never waits for it. A
 // ranch with no places renders nothing here — there is no picture to draw, and
 // an empty map is not information.
 export default async function RanchMapCard() {
@@ -28,7 +28,7 @@ export default async function RanchMapCard() {
   )
 }
 
-/** The space the map will take, held while it loads, so Today does not jump when it arrives. */
+/** The space the map will take, held while it loads, so the page does not jump when it arrives. */
 export function RanchMapHold() {
   return <div className="mb-6 h-[40vh] min-h-[240px] rounded-xl border border-forest-green/10 bg-cream" aria-hidden data-audit="ranch-map-hold" />
 }

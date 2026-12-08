@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Fraunces, DM_Sans } from "next/font/google";
 import "./globals.css";
 import BottomTabBar from '@/app/components/BottomTabBar'
+import TabOpen from '@/app/components/TabOpen'
 import InAppBrowserBanner from '@/app/components/InAppBrowserBanner'
 import InstallNudge from '@/app/components/InstallNudge'
 import SignInSheet from '@/app/components/SignInSheet'
@@ -99,6 +100,8 @@ export default function RootLayout({
         <Suspense fallback={null}><InstallNudge /></Suspense>
         <SiteFooter />
         <BottomTabBar />
+        {/* Block 52: one tab_open event per page view under a tab. */}
+        <TabOpen />
         <Analytics />
         <SpeedInsights />
       </body>

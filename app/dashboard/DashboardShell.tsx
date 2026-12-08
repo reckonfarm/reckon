@@ -38,18 +38,13 @@ import { Heading } from '@/app/components/ui/Heading'
 import ScrollToTop from './components/ScrollToTop'
 import CountyBanner from '@/app/components/CountyBanner'
 import JobsView, { JobsViewSkeleton } from './components/JobsView'
-import { LiveJobCard, TodayJobs } from './components/RanchNow'
+import { LiveJobCard } from './components/RanchNow'
+import MoneyLine from './components/MoneyLine'
 // The operation's own cards — moved here from /home (shell pass, commit 3).
 import LogIt from './components/LogIt'
 import RepeatLastFeeding from './components/RepeatLastFeeding'
 import ProgramAlertsAsync from './components/ProgramAlertsAsync'
 import { cropsToStringArray } from '@/lib/program-alerts'
-import SinceYouWereHere from './components/SinceYouWereHere'
-import SeasonTotals from './components/SeasonTotals'
-import HayInventoryCard from './components/HayInventoryCard'
-import LedgerTabs, { LedgerLoading } from './components/LedgerTabs'
-import RanchMapCard, { RanchMapHold } from './components/RanchMapCard'
-import DeviceAttention from './components/DeviceAttention'
 import { createClient } from '@/lib/supabase-server'
 import MorningPage from '@/app/components/morning/MorningPage'
 import MorningCountyControl from '@/app/components/morning/MorningCountyControl'
@@ -483,16 +478,32 @@ export async function DashboardShell({
       {/* Phase A2 — ONE column. Every element of the page shares this spine: the
           county control, the heading, the tabs, and every section. Nothing on the
           page is wider; an element that needs more width is the wrong element. */}
-      <main className={priv && route === 'today' ? 'mx-auto max-w-[1160px] px-4 py-6 sm:px-5 lg:grid lg:grid-cols-[minmax(0,42rem)_minmax(18rem,1fr)] lg:items-start lg:gap-8' : 'mx-auto max-w-2xl px-4 py-6 sm:px-5'} data-audit="column">
+      <main className="mx-auto max-w-2xl px-4 py-6 sm:px-5" data-audit="column">
         <ScrollToTop />
         {priv && route === 'today' && user && <LedgerStamp through={through} />}
-        {/* Block 51 (ruling 2) — THE MORNING PAGE, SIGNED IN. The ranch's own three
-            numbers first, then weather, cattle and news; the rest of Today sits
-            below them exactly as it was. Each box holds its height while it
-            streams, so the Repeat button under them does not move. */}
+        {/* Block 52 — SIGNED-IN TODAY IS FIVE THINGS: your place with the repeat
+            feeding under it, weather, cattle, news, and Record (the pill; its
+            save strip stays in the flow under the repeat). Above them, only what
+            is true this minute: a machine working, and one line for money that
+            needs action. Neither holds space — most mornings neither is there.
+            Everything else Today used to carry is under Ranch or Weather ›
+            Programs. Each box holds its height while it streams, so the Repeat
+            button does not move. */}
         {today && user && (
           <div className="mb-4 space-y-3 lg:col-start-1" data-audit="morning-top" data-county-source={morning?.source ?? 'none'}>
+            <h1 className="sr-only">Today</h1>
+            <Suspense fallback={null}><LiveJobCard /></Suspense>
+            {selectedCounty && (
+              <Suspense fallback={null}>
+                <MoneyLine countyId={selectedCounty.id} fips={selectedCounty.fips} countyName={selectedCounty.name} userId={user.id} />
+              </Suspense>
+            )}
             <MorningPlaceSection supabase={supabase} />
+            {/* The floor is measured (Block 7.7): a repeat card renders 232 px at 390 and 253 at 320. */}
+            <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>
+              <RepeatLastFeeding />
+            </Suspense>
+            <LogIt sheet={false} />
             {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} />}
             <MorningOpen signedIn />
           </div>
@@ -508,34 +519,6 @@ export async function DashboardShell({
                dependency: a signed-in person with NO county (bare /dashboard,
                no home county) still needs a way to one, so it stays here for
                them too, above the EmptyState that points at it. */}
-        {/* ── The private ledger, county or not (Block 2, pilot blocker) ──
-            A member of a ranch logs from here whether or not a home county
-            is set: county selection is for the public drought / program /
-            weather / market tools, never a gate on the ledger. Same
-            self-gating, RLS-scoped components as the county view's Today. */}
-        {priv && route === 'today' && !selectedCounty && (
-          <div className="mb-8 space-y-4 lg:col-start-1">
-            {/* Block 26: the ranch, first. Its own Suspense — nothing below waits for it. */}
-            <Suspense fallback={<RanchMapHold />}><RanchMapCard /></Suspense>
-            {/* Block 5E order: live job · since you last checked · quick record · hay on hand (the ledger strip opens on Hay). */}
-            <Suspense fallback={null}>
-              <LiveJobCard />
-            </Suspense>
-            <Suspense fallback={null}>
-              <SinceYouWereHere />
-            </Suspense>
-            <Suspense fallback={null}>
-              <RepeatLastFeeding />
-            </Suspense>
-            <LogIt sheet={false} />
-            <div id="ledgers" />
-            <LedgerTabs
-              season={<Suspense fallback={<LedgerLoading />}><SeasonTotals heading={false} /></Suspense>}
-              hay={<Suspense fallback={<LedgerLoading />}><HayInventoryCard heading={false} /></Suspense>}
-            />
-          </div>
-        )}
-
         {/* Block 49: signed out, Markets and Weather keep the picker at the top — it is how the county changes with no account. */}
         {/* Block 51: on Today the county is the header's control; the picker stays here only when no county could be worked out. */}
         {(!priv || !selectedCounty || !user) && !(today && morning) && (
@@ -554,7 +537,9 @@ export async function DashboardShell({
         )}
 
         {/* ── Ranch view (county selected) ───────────────────────── */}
-        {selectedCounty && (
+        {/* Block 52: signed-in Today ends with the news. The county body below is the public
+            county page's, and Markets', Weather's and Programs'. */}
+        {selectedCounty && !today && (
           <>
           <div className="pb-16 space-y-4 lg:col-start-1">
             <DashboardViewProvider initial={view}>
@@ -575,27 +560,7 @@ export async function DashboardShell({
                   is; the header says so on every page in the app already.
                   Signed out is untouched: the county page's only heading is
                   here, and so is the Share that the public funnel runs on. */}
-              {priv && route !== 'today' && (ranchName || !user) ? null : priv && ranchName ? (
-                // A named outfit is the subject (flow, commit 2); the secondary
-                // line is the OPERATION's county — the home county, the one the
-                // landing and the bottom anchor resolve to — not whichever county
-                // is in view (layout, commit 2; the old line read "Home base ·"
-                // and showed the county in view, which was wrong whenever they
-                // differed). A different county in view is named after it; no
-                // home county yet says so. Same h1 slot and size.
-                <div className="min-w-0">
-                  {/* /markets owns its h1 ("Markets · {area}", Block 6B); the ranch stays in the header. */}
-                  {route === 'markets' || route === 'weather' ? <p className="font-fraunces text-lg font-semibold leading-snug text-ink">{ranchName}</p> : <Heading level={1} className="!text-lg !leading-snug">{ranchName}</Heading>}
-                  <p className="font-dm-sans text-[14px] text-secondary-ink" data-testid="operation-line">
-                    {homeCounty
-                      ? `Operation · ${homeCounty.name}, ${homeCounty.state}`
-                      : 'Operation · No home county set'}
-                    {(!homeCounty || homeCounty.fips !== selectedCounty.fips) && (
-                      <> · Viewing {selectedCounty.name}, {selectedCounty.state}</>
-                    )}
-                  </p>
-                </div>
-              ) : (
+              {priv && (ranchName || !user) ? null : (
                 <Heading level={1} className="!text-lg !leading-snug">
                   {selectedCounty.name}, {selectedCounty.state}
                 </Heading>
@@ -660,142 +625,44 @@ export async function DashboardShell({
               params={viewParams}
               order={VIEW_ORDER}
               eager={{
-                ...(priv && route !== 'today' ? {} : { news: (
+                ...(priv ? {} : { news: (
                   <>
-                    {/* ── Today, reordered (Block 5E). Signed in, Today is a WORKING surface:
-                          1. a machine working right now (and today's finished sessions)
-                          2. what needs attention — LFP when loud, a deadline when loud, the quiet program row
-                          3. recorded since you last checked
-                          4. quick record — repeat last, Log it
-                          5. hay on hand and runway — the ledger strip, opening on Hay (This season · Recently logged one tap away)
-                          6. condition strips — drought chip + today's forecast, then the 7-day carousel
-                          7. no news feed (ruled Aug 9; the headlines stay on the signed-out county page only)
-                        Same self-gating components; every card that has nothing to say renders nothing. */}
-                    {priv && route === 'today' && (
-                      <>
-                        {/* Block 26: the ranch, first. Its own Suspense — nothing below waits for it. */}
-                        <Suspense fallback={<RanchMapHold />}><RanchMapCard /></Suspense>
-                        {/* 2. Live job — conditional behaviour untouched; it renders
-                            nothing unless a machine is working. Nothing is reserved for
-                            it, because reserving space for a card that is usually absent
-                            would put a permanent hole at the top of Today. */}
-                        <Suspense fallback={null}>
-                          <LiveJobCard />
-                        </Suspense>
-                        <Suspense fallback={null}>
-                          <TodayJobs />
-                        </Suspense>
-                      </>
-                    )}
-
-                    {/* 2. Needs attention. Block 7.7/7.8: the LFP card, the drought
-                        designation and the deadline cards are NOT on Today any more —
-                        they live in Weather → Programs, because none of them is
-                        something the ranch does today. They still lead the PUBLIC county
-                        page, which is a drought-and-program tool and the signed-out
-                        funnel depends on them; this block only ever reached county and
-                        today, so `route !== 'today'` leaves the public page untouched. */}
-                    {route !== 'today' && (
-                      <>
-                        <Suspense fallback={<LfpAlertSkeleton />}>
-                          <LfpCardAsync
-                            dataPromise={lfpPromise}
-                            priorYearPromise={priorYearPromise}
-                            countyName={selectedCounty.name}
-                            fips={selectedCounty.fips}
-                          />
-                        </Suspense>
-                        {isDeadlineLoud(deadlineResult) && (
-                          <DeadlineCountdownCard result={deadlineResult} countyName={selectedCounty.name} />
-                        )}
-                      </>
-                    )}
-                    {/* "Check device" — only when a device has a known cadence and missed it (Block 6A). */}
-                    {priv && route === 'today' && (
-                      <Suspense fallback={null}>
-                        <DeviceAttention />
-                      </Suspense>
-                    )}
-                    {!(priv && route === 'today') && (
-                      <DeadlineQuietRow
+                    {/* The public county page (Block 52: signed-in Today left this
+                        body — it is the five things at the top of the shell, and
+                        the cards it used to carry are under Ranch and Weather ›
+                        Programs). A drought-and-program tool, and the signed-out
+                        funnel depends on these leading it. */}
+                    <Suspense fallback={<LfpAlertSkeleton />}>
+                      <LfpCardAsync
+                        dataPromise={lfpPromise}
+                        priorYearPromise={priorYearPromise}
                         countyName={selectedCounty.name}
-                        quietDeadline={isDeadlineLoud(deadlineResult) ? null : deadlineResult}
+                        fips={selectedCounty.fips}
                       />
+                    </Suspense>
+                    {isDeadlineLoud(deadlineResult) && (
+                      <DeadlineCountdownCard result={deadlineResult} countyName={selectedCounty.name} />
                     )}
+                    <DeadlineQuietRow
+                      countyName={selectedCounty.name}
+                      quietDeadline={isDeadlineLoud(deadlineResult) ? null : deadlineResult}
+                    />
 
-                    {priv && route === 'today' && (
-                      <>
-                        {/* 3. Changed — program news only when something actually
-                            changed, dismissible per person and per change. */}
-                        {user && (
-                          <Suspense fallback={null}>
-                            <ProgramAlertsAsync countyId={selectedCounty.id} fips={selectedCounty.fips} countyName={selectedCounty.name} userId={user.id} />
-                          </Suspense>
-                        )}
-                        {/* 4. Needs attention — only real state, nothing when there is none. */}
-                        {/* 4. Recorded since you checked (Block 2E / 5F / 6A): 3–5 rows + View all N updates; the quiet line when nothing is new.
+                    {/* Condition strips — drought chip + today's forecast, then the 7-day carousel. */}
+                    <ConditionsStrip reading={latest} fips={selectedCounty.fips} />
+                    <div>
+                      <p className={`${EYEBROW} mb-3`}>7-day forecast</p>
+                      <Suspense fallback={<ForecastPanelSkeleton />}>
+                        <ForecastPanelAsync dataPromise={forecastPromise} />
+                      </Suspense>
+                    </div>
 
-                            Block 7.7 — RESERVED HEIGHT, not `fallback={null}`. These two
-                            stream in, and an empty fallback meant the Repeat-feeding
-                            button climbed the page as each one landed: measured CLS 0.855
-                            on Today at 320px. A thumb already travelling toward "Record 13
-                            bales now" can arrive somewhere else.
-
-                            The floors are MEASURED, not guessed: a populated
-                            since-you-checked card renders 397px at 390 and 378 at 320, and
-                            the repeat card 232 and 253. A floor cannot be exact for both a
-                            populated and a quiet state, so it is set for the populated one
-                            — the state a working ranch is in most mornings, and the only
-                            state where the button below it is worth mis-tapping. */}
-                        <Suspense fallback={<div className="min-h-[360px]" aria-hidden />}>
-                          <SinceYouWereHere />
-                        </Suspense>
-                        {/* 5. Quick record — repeat last (Block 2B), then Log it. */}
-                        <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>
-                          <RepeatLastFeeding />
-                        </Suspense>
-                        <LogIt sheet={false} />
-                        {/* Block 39: no Add a place card — Record is the only way in. */}
-                        {/* 5. Hay on hand and runway — the ledger strip opens on Hay; This season and
-                            Recently logged stay one tap away (views2, commit 4). */}
-                        <div id="ledgers" />
-                        <LedgerTabs
-                          season={<Suspense fallback={<LedgerLoading />}><SeasonTotals heading={false} /></Suspense>}
-                          hay={<Suspense fallback={<LedgerLoading />}><HayInventoryCard heading={false} /></Suspense>}
-                        />
-                      </>
-                    )}
-
-                    {/* 6. Condition strips — drought chip + today's forecast (B2′), then the 7-day
-                        carousel (Today only since layout commit 3). Signed out this is the top of
-                        the county page after the loud cards. */}
-                    {!(priv && route === 'today') && (
-                      <>
-                        <ConditionsStrip reading={latest} fips={selectedCounty.fips} />
-                        <div>
-                          <p className={`${EYEBROW} mb-3`}>7-day forecast</p>
-                          <Suspense fallback={<ForecastPanelSkeleton />}>
-                            <ForecastPanelAsync dataPromise={forecastPromise} />
-                          </Suspense>
-                        </div>
-                      </>
-                    )}
-
-                    {/* Block 16 (ruling 1): headlines are back on Today as the
-                        LAST section, below the strips — headline-only, a tap
-                        opens the source. Nothing sits beneath this, so the
-                        reserved floor keeps the page still when the card
-                        arrives; 15b's reason for cutting it (it pushed the
-                        ranch down the page) cannot recur from the bottom. */}
-                    {/* Block 51b (ruling 2): news once. Signed-in Today carries the
-                        three headlines in the News section near the top, so this
-                        card stands only where that section does not — the public
-                        county page. */}
-                    {!morning && (
-                      <div className="mt-8 min-h-[360px]" data-audit="today-headlines">
-                        <TodayHeadlines fips={selectedCounty.fips} />
-                      </div>
-                    )}
+                    {/* Block 16 (ruling 1) / 51b (ruling 2): the headlines card, last,
+                        on the public county page only. Signed-in Today carries its
+                        three headlines in the News section. */}
+                    <div className="mt-8 min-h-[360px]" data-audit="today-headlines">
+                      <TodayHeadlines fips={selectedCounty.fips} />
+                    </div>
                   </>
                 ) }),
                 ...(view === 'jobs'
@@ -821,6 +688,13 @@ export async function DashboardShell({
                           only={route === 'programs' ? 'programs' : null}
                           programs={route === 'weather' || route === 'programs' ? (
                             <>
+                              {/* Block 52: the change alerts left Today for here — the cards, each
+                                  with its Seen it. Today keeps one line that links to this page. */}
+                              {route === 'programs' && user && (
+                                <Suspense fallback={null}>
+                                  <ProgramAlertsAsync countyId={selectedCounty.id} fips={selectedCounty.fips} countyName={selectedCounty.name} userId={user.id} link={false} />
+                                </Suspense>
+                              )}
                               <Suspense fallback={<LfpAlertSkeleton />}>
                                 <LfpCardAsync
                                   dataPromise={lfpPromise}
