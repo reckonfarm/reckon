@@ -529,6 +529,9 @@ async function main() {
       if (county.length !== 1 || !county[0].href.startsWith('/dashboard')) pf.push(`county link: ${county.map(l => l.href).join(', ') || 'not painted'}`)
       if (links.length !== 2) pf.push(`${links.length} controls on the page, not two (${links.map(l => l.text).join(' | ')})`)
       if (imgs !== 1) pf.push(`${imgs} pictures`)
+      await p.waitForTimeout(1_500)   // the pill waits for the session to be known
+      const pill = await p.locator('[data-audit="record-fab"]').count()
+      if (pill) pf.push('the Record pill floats over the page — a second button')
       const gone = ['winter pilot', 'Billing', 'What works today', 'built yet', 'latest reference', 'Join the'].filter(w => new RegExp(w, 'i').test(pilotText))
       if (gone.length) pf.push(`still says: ${gone.join(', ')}`)
       record('/ signed out is the morning page, and "Keep your own record" opens /pilot: what it is in three lines, the price line, one Try it button to sign-up inside the first screen, one county link',
