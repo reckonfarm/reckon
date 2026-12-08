@@ -206,7 +206,7 @@ async function MorningPlace({ supabase }: { supabase: SupabaseClient }) {
         <ul className="mt-1 font-dm-sans text-[17px] leading-snug text-ink">
           {n.onHand && (
             <li className="py-1" data-audit="place-on-hand">
-              <a href="#ledgers" className="-my-2 inline-flex min-h-[48px] flex-wrap items-center gap-x-2">
+              <a href="/ranch/hay" className="-my-2 inline-flex min-h-[48px] flex-wrap items-center gap-x-2" data-audit="place-on-hand-link">
                 <span><span className="font-semibold tabular-nums">{bales(n.onHand.bales)}</span> on hand</span>
                 <span className="text-[14px] text-secondary-ink">counted {dayWord(n.onHand.countedOn)}</span>
               </a>

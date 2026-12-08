@@ -430,6 +430,11 @@ export async function WeatherViewBody({
         <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="programs-intro">
           FSA makes the final determination on every one of these.
         </p>
+        {/* Block 52: the cards themselves. Block 44 put them first on Weather and
+            took them off this page, which left the door marked "Drought, LFP and
+            PRF" opening on neither. Today's one money line lands here, so the
+            LFP card, the deadlines and any change not yet marked seen are here. */}
+        <div className="space-y-4" data-audit="programs-cards">{programs}</div>
         <section aria-labelledby="programs-lrp-h" className="space-y-2">
           <h2 id="programs-lrp-h" className={`${EYEBROW} !text-ink`}>Price protection</h2>
           <Link href="/markets" className="flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-rule bg-surface px-4 py-3 hover:bg-forest-green/[0.03]" data-audit="programs-lrp-link">

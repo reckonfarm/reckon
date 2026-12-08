@@ -39,6 +39,12 @@
 //      on the Test Ranch, which has a count behind it. Read-only.
 //  17. SIGNED IN, THE HEADLINES ARE ON TODAY ONCE (Block 51b) — the News
 //      section, and no second Headlines card under it.
+//  18. TODAY IS FIVE THINGS AND NOTHING IS WALLED OFF (Block 52). As the Test
+//      Ranch's owner, read-only: Today carries none of the cards that left it
+//      and at most one money line; at 390 the place, the weather and the first
+//      cattle row are within one screen of scrolling; and every section that
+//      left is reached from the Ranch or Weather tab in two taps or fewer and
+//      paints content there. What the Test Ranch cannot show is named a GAP.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -143,9 +149,9 @@ async function main() {
 
     // 2 — every screen paints its own landmark, not just a 200
     const screens: [string, string][] = [
-      // Today has no heading, and its headlines need a home county this
-      // fixture ranch does not have. The ledger tabs are on Today either way.
-      ['/today', 'main [role="tablist"][aria-label="Ledgers"]'],
+      // Block 52: Today's landmark is its own top — your place, weather, cattle,
+      // news. (The ledger tabs it used to be read by are under Ranch now.)
+      ['/today', 'main [data-audit="morning-top"]'],
       ['/ranch/cattle', '[data-audit="lot-row"]'],
       ['/ranch/places', '[data-audit="place-row"], #places-unplaced, [data-audit="capture-choose"]'],
       ['/ranch/activity', 'main h1, [data-audit="activity-row"]'],
@@ -213,7 +219,7 @@ async function main() {
       await ios.addCookies(await ctx.cookies())
       const ip = await ios.newPage()
       await ip.goto('/today', { waitUntil: 'domcontentloaded' })
-      await ip.locator('main [role="tablist"][aria-label="Ledgers"]').waitFor({ timeout: 15_000 }).catch(() => {})
+      await ip.locator('main [data-audit="morning-top"]').waitFor({ timeout: 15_000 }).catch(() => {})
       const onToday = await ip.locator('[data-audit="install-line"]').count()
       await ip.goto('/account', { waitUntil: 'domcontentloaded' })
       const landed = new URL(ip.url()).pathname
@@ -250,7 +256,7 @@ async function main() {
         const names = (m.shortcuts ?? []).map(x => x.name)
         if (names.join('|') !== 'Record feed|Count cattle|Markets') faults.push(`shortcuts ${names.join(', ') || 'none'}`)
         // Each shortcut's own landmark, as painted: the tally has no header.
-        const landmark: Record<string, RegExp> = { 'Record feed': /aria-label="Ledgers"/, 'Count cattle': /Count at a gate/, 'Markets': />Markets</ }
+        const landmark: Record<string, RegExp> = { 'Record feed': /data-audit="morning-top"/, 'Count cattle': /Count at a gate/, 'Markets': />Markets</ }
         for (const sc of m.shortcuts ?? []) {
           const r = await fetch(`${BASE}${sc.url}`, { headers: { cookie, ...bypass }, redirect: 'follow' })
           const html = r.ok ? await r.text() : ''
@@ -287,7 +293,7 @@ async function main() {
       if (opts.standalone) await c.addInitScript("Object.defineProperty(navigator,'standalone',{get:function(){return true}})")
       const p = await c.newPage()
       await p.goto('/today', { waitUntil: 'domcontentloaded' })
-      await p.locator('main [role="tablist"][aria-label="Ledgers"]').waitFor({ timeout: 15_000 }).catch(() => {})
+      await p.locator('main [data-audit="morning-top"]').waitFor({ timeout: 15_000 }).catch(() => {})
       const shown = await p.locator('[data-audit="install-nudge"]').waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)
       const text = shown ? ((await p.locator('[data-audit="install-nudge"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ') : ''
       const steps = shown ? await p.locator('[data-audit="install-nudge-steps"] li').count() : 0
@@ -385,7 +391,7 @@ async function main() {
     {
       const faults: string[] = []
       // This fixture ranch has no home county, so Markets and Weather are read on a county asked for.
-      for (const [path, landmark] of [['/today', 'main [role="tablist"][aria-label="Ledgers"]'], ['/ranch', '[data-audit="ranch-cattle"]'], ['/markets?fips=30069', '[data-audit="markets-title"]'], ['/weather?fips=30069', '[data-audit="weather-title"]']] as const) {
+      for (const [path, landmark] of [['/today', 'main [data-audit="morning-top"]'], ['/ranch', '[data-audit="ranch-cattle"]'], ['/markets?fips=30069', '[data-audit="markets-title"]'], ['/weather?fips=30069', '[data-audit="weather-title"]']] as const) {
         await page.goto(path, { waitUntil: 'domcontentloaded' })
         const ok = await page.locator(landmark).first().waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
         const example = await page.locator('[data-audit="example-banner"], [data-audit="example-today"], [data-audit^="locked-"], [data-audit="sign-in-gate"]').count()
@@ -535,11 +541,11 @@ async function main() {
       await tp.locator('[data-audit="morning-place"]').waitFor({ timeout: 25_000 }).catch(() => {})
       const first = await tp.evaluate(`(function(){ var s = document.querySelector('main section'); return s ? s.getAttribute('data-audit') : null; })()`) as string | null
       const onHand = ((await tp.locator('[data-audit="place-on-hand"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
-      const below = await tp.locator('main [role="tablist"][aria-label="Ledgers"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
+      await tp.locator('[data-audit="morning-news"]').waitFor({ timeout: 25_000 }).catch(() => {})   // the three stream in; count them once the last has landed
       const publicBoxes = await tp.locator('[data-audit="morning-weather"], [data-audit="morning-cattle"], [data-audit="morning-news"]').count()
-      record('signed in on the Test Ranch, Your place is the first section on Today and shows bales on hand, with weather, cattle, news and the rest of Today below it',
-        /Test Ranch/i.test(ranch) && first === 'morning-place' && /^[\d,]+ bales? on hand/.test(onHand) && publicBoxes === 3 && below,
-        /Test Ranch/i.test(ranch) ? `first section ${first} · "${onHand.slice(0, 50)}" · public sections ${publicBoxes} · ledgers below ${below}` : `could not confirm the Test Ranch (header says "${ranch}") — nothing read`)
+      record('signed in on the Test Ranch, Your place is the first section on Today and shows bales on hand, with weather, cattle and news below it',
+        /Test Ranch/i.test(ranch) && first === 'morning-place' && /^[\d,]+ bales? on hand/.test(onHand) && publicBoxes === 3,
+        /Test Ranch/i.test(ranch) ? `first section ${first} · "${onHand.slice(0, 50)}" · public sections ${publicBoxes}` : `could not confirm the Test Ranch (header says "${ranch}") — nothing read`)
       // 17 — Block 51b (ruling 2): news once. Identity first: this Today must be
       // on the ranch's HOME county (the header control's source), or the check
       // is not looking at the case it is about.
@@ -553,6 +559,157 @@ async function main() {
         /Test Ranch/i.test(ranch) && src === 'home' && newsTop === 1 && newsOld === 0,
         /Test Ranch/i.test(ranch) && src === 'home' ? `News section ${newsTop} · old Headlines card ${newsOld}` : `could not confirm a signed-in Today on a home county (ranch "${ranch}", county by ${src}) — nothing read`)
       await tc.close()
+    }
+
+    // 18 — Block 52: Today is five things, and nothing that left it is walled
+    // off. Read as the Test Ranch's OWNER, and nothing is written. Identity
+    // first on every page: the header names the Test Ranch, and each read says
+    // which page it landed on. A tap is a real click on the control a person
+    // would use; the count of taps starts on the tab itself.
+    {
+      const oc = await anon()
+      const op = await oc.newPage()
+      const ol = await admin.auth.admin.generateLink({ type: 'magiclink', email: 'kiehl.preston+testranch@gmail.com' })
+      const ownerId = ol.data?.user?.id ?? ''
+      await op.goto(`/auth/callback?token_hash=${ol.data?.properties?.hashed_token}&type=magiclink&next=/today`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await op.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+      await op.goto('/today', { waitUntil: 'domcontentloaded' })
+      const ranch = ((await op.locator('[data-audit="header-ranch"]').first().waitFor({ timeout: 25_000 }).then(() => op.locator('[data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').trim()
+      const isTest = /Test Ranch/i.test(ranch)
+      const cant = `could not confirm the Test Ranch's owner (header says "${ranch}") — nothing read`
+      const text = async (sel: string) => ((await op.locator(sel).first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+      const at = () => new URL(op.url()).pathname + new URL(op.url()).search
+      // What the database says this ranch has, so an absent door is told from a missing one.
+      const { data: mem } = await admin.from('ranch_members').select('ranch_id').eq('user_id', ownerId).limit(1)
+      const testRanchId = (mem?.[0] as { ranch_id?: string } | undefined)?.ranch_id ?? ''
+      const { count: jobCount } = testRanchId ? await admin.from('jobs').select('id', { count: 'exact', head: true }).eq('ranch_id', testRanchId) : { count: null }
+
+      // (a) Today itself: the five things, none of what left, at most one money line.
+      await op.locator('[data-audit="morning-place"]').waitFor({ timeout: 25_000 }).catch(() => {})
+      await op.locator('[data-audit="morning-news"]').waitFor({ timeout: 25_000 }).catch(() => {})
+      await op.locator('[data-audit="morning-prices"] li, [data-audit="morning-cattle-none"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
+      await op.waitForTimeout(1_500)   // the cards that left streamed in late; give one that should not exist time to appear
+      const order = await op.evaluate(`(function(){
+        var y = function(sel){ var e = document.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().top + window.scrollY) : -1 };
+        return { place: y('[data-audit="morning-place"]'), repeat: y('[data-audit="repeat-row"]'), weather: y('[data-audit="morning-weather"]'), cattle: y('[data-audit="morning-cattle"]'), news: y('[data-audit="morning-news"]') };
+      })()`) as { place: number; repeat: number; weather: number; cattle: number; news: number }
+      const gone: Record<string, number> = {
+        map: await op.locator('[data-audit="ranch-map"], [data-audit="ranch-map-hold"]').count(),
+        'weather strip': await op.locator('[data-audit="weather-strip"], [data-audit="weather-strip-hold"]').count(),
+        'since you checked': await op.locator('[data-audit="since-row"], [data-audit="since-empty"]').count(),
+        'ledger tabs': await op.locator('main [role="tablist"][aria-label="Ledgers"]').count(),
+        'hay card': await op.locator('[data-audit="hay-details"]').count(),
+        'program cards': await op.locator('[data-audit="program-alerts"]').count(),
+        'device card': await op.locator('[data-audit="needs-attention-devices"]').count(),
+        'headlines card': await op.locator('[data-audit="today-headlines"]').count(),
+        'operation line': await op.locator('[data-testid="operation-line"]').count(),
+      }
+      const stillThere = Object.entries(gone).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`)
+      const moneyLines = await op.locator('[data-audit="today-money-line"]').count()
+      const moneyText = moneyLines ? await text('[data-audit="today-money-line"]') : ''
+      const moneyKind = moneyLines ? await op.locator('[data-audit="today-money-line"]').first().getAttribute('data-kind') : null
+      const fab = await op.locator('[data-audit="record-fab"]').count()
+      const inOrder = order.place >= 0 && order.weather > order.place && order.cattle > order.weather && order.news > order.cattle && (order.repeat < 0 || (order.repeat > order.place && order.repeat < order.weather))
+      record('52 (ruling 1): signed-in Today is your place, the repeat feeding under it, weather, cattle, news and Record — none of the cards that left, and at most one money line',
+        isTest && at() === '/today' && inOrder && stillThere.length === 0 && moneyLines <= 1 && fab === 1,
+        isTest ? `page ${at()} · place y=${order.place} · repeat y=${order.repeat < 0 ? 'none (no feeding to repeat)' : order.repeat} · weather y=${order.weather} · cattle y=${order.cattle} · news y=${order.news} · Record pill ${fab} · still on Today: ${stillThere.join(', ') || 'nothing'} · money line ${moneyLines ? `"${moneyText.slice(0, 70)}"` : 'none (nothing due inside 30 days, no change unseen)'}` : cant)
+
+      // (b) One screen: at 390 × 844 the place, the weather and the first cattle
+      // row all end within one screenful of scrolling — the bottom of the second
+      // screen, above the tab bar.
+      const fold = await op.evaluate(`(function(){
+        var b = function(sel){ var e = document.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().bottom + window.scrollY) : null };
+        var bar = document.querySelector('[data-audit="bottom-bar"]');
+        var visible = bar ? Math.round(bar.getBoundingClientRect().top) : window.innerHeight;
+        return { width: window.innerWidth, visible: visible, place: b('[data-audit="morning-place"]'), weather: b('[data-audit="morning-weather"]'), row: b('[data-audit="morning-prices"] li'), cattle: b('[data-audit="morning-cattle"]') };
+      })()`) as { width: number; visible: number; place: number | null; weather: number | null; row: number | null; cattle: number | null }
+      const limit = fold.visible * 2
+      const saleRow = fold.row ?? fold.cattle   // no sale to report is the cattle section's own honest line
+      record('52 (ruling 2): at 390, signed-in Today shows the place, the weather and the first cattle row within one screen of scrolling',
+        isTest && fold.width === 390 && fold.place != null && fold.weather != null && saleRow != null && fold.place <= limit && fold.weather <= limit && saleRow <= limit,
+        isTest ? `width ${fold.width} · one screen is ${fold.visible}px above the tab bar, so the limit is ${limit} · place ends ${fold.place} · weather ends ${fold.weather} · ${fold.row != null ? 'first cattle row' : 'cattle section (no sale row to read)'} ends ${saleRow}` : cant)
+
+      // (c) Reachability. Each entry: where it starts, the taps, what must be painted.
+      const reach: string[] = [], walled: string[] = [], gaps: string[] = []
+      const tap = async (sel: string) => { const l = op.locator(sel).first(); await l.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}); return l.click({ timeout: 8_000 }).then(() => true).catch(() => false) }
+      const shown = (sel: string, ms = 20_000) => op.locator(sel).first().waitFor({ state: 'visible', timeout: ms }).then(() => true).catch(() => false)
+      const startRanch = async () => { await op.goto('/ranch', { waitUntil: 'domcontentloaded' }); return shown('[data-audit="ranch-tabs"]') }
+
+      // Hay card ← Today's bales number (1 tap), and ← Ranch › hay number › Hay (2 taps).
+      await op.goto('/today', { waitUntil: 'domcontentloaded' })
+      const t1 = await tap('[data-audit="place-on-hand-link"]')
+      await op.waitForURL(u => u.pathname === '/ranch/hay', { timeout: 15_000 }).catch(() => {})
+      await shown('[data-audit="hay-details"]')
+      const hayFromToday = await text('main')
+      if (t1 && at() === '/ranch/hay' && /[\d,]+\s+bales? on hand/.test(hayFromToday)) reach.push('hay ← Today\'s bales number, 1 tap'); else walled.push(`hay from Today's bales number: tap ${t1}, landed ${at()}, "${hayFromToday.slice(0, 50)}"`)
+      if (await startRanch()) {
+        const a = await tap('[data-audit="ranch-number-hay-open"]'), b = await tap('[data-audit="ranch-number-hay-link"]')
+        await op.waitForURL(u => u.pathname === '/ranch/hay', { timeout: 15_000 }).catch(() => {})
+        await shown('[data-audit="hay-details"]')
+        const hay = await text('main')
+        if (a && b && at() === '/ranch/hay' && /[\d,]+\s+bales? on hand/.test(hay)) reach.push('hay ← Ranch › bales number › Hay, 2 taps'); else walled.push(`hay from Ranch: taps ${a}/${b}, landed ${at()}, "${hay.slice(0, 50)}"`)
+      } else walled.push('Ranch did not paint its tabs')
+
+      // The map, its one line and the day's weather strip ← Ranch › Ground (1 tap).
+      if (await startRanch()) {
+        const a = await tap('[data-audit="ranch-tile"][data-tile="ground"]')
+        const map = await shown('[data-audit="ranch-map"]', 30_000)
+        const line = await text('[data-audit="ranch-map-line"]')
+        const drawn = await op.locator('[data-audit="ranch-map-places"] button').count()
+        const painted = drawn === 0 ? true : await shown('[data-audit="ranch-map"] .leaflet-container', 30_000)
+        if (a && map && /\d+ bunch(es)? placed/.test(line) && painted) reach.push(`map ← Ranch › Ground, 1 tap ("${line}", ${drawn} drawn)`); else walled.push(`map on Ranch › Ground: tap ${a}, map ${map}, line "${line}", ${drawn} drawn, painted ${painted}`)
+        const strip = await shown('[data-audit="weather-strip"]', 30_000)
+        const high = await text('[data-audit="weather-high"]')
+        if (strip && high) reach.push(`weather strip ← Ranch › Ground, 1 tap (high ${high})`); else walled.push(`weather strip on Ranch › Ground: ${strip}, high "${high}"`)
+      }
+
+      // Since you last checked, and the doors to Hay and machine work ← Ranch › The record (1 tap).
+      if (await startRanch()) {
+        const a = await tap('[data-audit="ranch-tile"][data-tile="record"]')
+        const since = await shown('[data-audit="ranch-since"] [data-audit="since-row"], [data-audit="ranch-since"] [data-audit="since-empty"]')
+        const sinceText = await text('[data-audit="ranch-since"]')
+        if (a && since && /Recorded since you checked/i.test(sinceText)) reach.push('since you last checked ← Ranch › The record, 1 tap'); else walled.push(`since you checked on Ranch › The record: tap ${a}, card ${since}, "${sinceText.slice(0, 50)}"`)
+        const recorded = await op.locator('[data-audit="ranch-record-list"], [data-audit="ranch-quiet"]').count()
+        if (recorded > 0) reach.push('recently recorded ← Ranch › The record, 1 tap'); else walled.push('the record list is not on Ranch › The record')
+        const hayDoor = await op.locator('[data-audit="ranch-hay-link"]').count()
+        if (hayDoor !== 1) walled.push(`the Hay door on Ranch › The record: ${hayDoor}`)
+        // Jobs and season totals: only for a ranch with sessions behind them.
+        const workDoor = await op.locator('[data-audit="ranch-work-link"]').count()
+        if ((jobCount ?? 0) > 0) {
+          const b = await tap('[data-audit="ranch-work-link"]')
+          await op.waitForURL(u => u.pathname === '/ranch/work' || u.search.includes('source=machine'), { timeout: 15_000 }).catch(() => {})
+          const body = await shown('[data-audit="work-list"], [data-audit="machine-activity"]')
+          const season = await text('[data-audit="work-season"]')
+          if (workDoor === 1 && b && body) reach.push(`jobs ← Ranch › The record › Machine work, 2 taps (${at()}${season ? `, season "${season.slice(0, 40)}"` : ''})`); else walled.push(`machine work from Ranch: door ${workDoor}, tap ${b}, landed ${at()}, list ${body}`)
+        } else if (jobCount === 0) {
+          if (workDoor !== 0) walled.push(`a Machine work door (${workDoor}) on a ranch with no sessions`)
+          gaps.push('today\'s jobs and season totals: the Test Ranch has no machine sessions, so there is nothing to reach and its Ranch shows no door — not read here')
+        } else gaps.push('could not count the Test Ranch\'s machine sessions — jobs not read')
+      }
+
+      // Device attention: on Ranch, and only when a device missed a known check-in.
+      await startRanch()
+      const deviceCards = await op.locator('[data-audit="needs-attention-devices"]').count()
+      gaps.push(`device attention: no device type has a check-in cadence yet, so no card can exist anywhere (Ranch shows ${deviceCards}) — not read here`)
+
+      // Drought, LFP, deadlines, program changes ← Weather › Programs (1 tap).
+      await op.goto('/weather', { waitUntil: 'domcontentloaded' })
+      const wTitle = await shown('[data-audit="weather-title"]', 25_000)
+      const a = await tap('[data-audit="programs-link"]')
+      await op.waitForURL(u => u.pathname === '/weather/programs', { timeout: 15_000 }).catch(() => {})
+      const pTitle = await shown('[data-audit="programs-title"]', 25_000)
+      await op.waitForTimeout(2_500)   // the LFP card streams
+      const cards = await text('[data-audit="programs-cards"]')
+      const changeCards = await op.locator('[data-audit="programs-cards"] [data-audit="program-alerts"]').count()
+      if (wTitle && a && pTitle && at().startsWith('/weather/programs') && /LFP|drought|D[0-4]/i.test(cards) && cards.length > 40) reach.push(`drought, LFP and deadlines ← Weather › Programs, 1 tap (${cards.length} characters of cards)`); else walled.push(`programs: Weather ${wTitle}, tap ${a}, landed ${at()}, title ${pTitle}, cards "${cards.slice(0, 60)}"`)
+      // A change the Today line names must be on the page the line opens.
+      if (moneyKind && moneyKind !== 'deadline' && changeCards === 0) walled.push(`Today's line says "${moneyText.slice(0, 50)}" and Programs has no change card`)
+      if (!moneyLines) gaps.push('the money line and the program change cards: nothing is due inside 30 days and no change is unseen on the Test Ranch today — neither painted, not read here')
+
+      record('52 (ruling 2): every section that left Today is reached from the Ranch or Weather tab in two taps or fewer and paints content there',
+        isTest && walled.length === 0 && reach.length >= 6,
+        isTest ? `${walled.length ? `WALLED OFF: ${walled.join(' · ')} · ` : ''}reached: ${reach.join(' · ')}${gaps.length ? ` · GAP: ${gaps.join(' · ')}` : ''}` : cant)
+      await oc.close()
     }
 
     // 14 — Block 49 (fold-in 1): the Record feed shortcut opens the feed sheet itself.

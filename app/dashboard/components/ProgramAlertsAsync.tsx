@@ -13,15 +13,20 @@ import ProgramAlerts from './ProgramAlerts'
 // byte. None of them is the ranch's own record. They are read here, inside the
 // boundary the shell puts around this component, and the stack above paints
 // without them. Nothing to say renders nothing, as before.
-export default async function ProgramAlertsAsync({ countyId, fips, countyName, userId }: {
-  countyId: number; fips: string; countyName: string; userId: string
+//
+// Block 52: the cards left Today for Weather › Programs (`link={false}` there —
+// a card on Programs does not link to Programs). Today keeps one line
+// (MoneyLine), which makes this same read.
+export default async function ProgramAlertsAsync({ countyId, fips, countyName, userId, link = true }: {
+  countyId: number; fips: string; countyName: string; userId: string; link?: boolean
 }) {
-  const alerts = await read(countyId, fips, countyName, userId).catch(() => null)
-  if (!alerts) return null
-  return <ProgramAlerts alerts={alerts} />
+  const res = await readProgramAlerts(countyId, fips, countyName, userId).catch(() => null)
+  if (!res) return null
+  return <ProgramAlerts alerts={res.alerts} link={link} />
 }
 
-async function read(countyId: number, fips: string, countyName: string, userId: string) {
+/** The alerts this person has not dismissed, and the deadlines they were built from. */
+export async function readProgramAlerts(countyId: number, fips: string, countyName: string, userId: string) {
   const supabase = await createClient()
   const db = createServiceClient()
   const [{ data: readings }, { data: tiers }, profileResult] = await Promise.all([
@@ -42,5 +47,5 @@ async function read(countyId: number, fips: string, countyName: string, userId: 
     priorLfpTier: t[1]?.max_tier ?? null,
     deadlines,
   })
-  return all.filter(a => !seen.has(a.key))
+  return { alerts: all.filter(a => !seen.has(a.key)), deadlines }
 }
