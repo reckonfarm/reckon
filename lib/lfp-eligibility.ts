@@ -133,6 +133,13 @@ async function fetchConsecutiveRunsLive(
       cache: 'no-store',
       signal: controller.signal,
     })
+  } catch (err) {
+    // Our own 8 s bound firing is an expected outcome, named as what it is — not
+    // a bare "This operation was aborted".
+    if (controller.signal.aborted) {
+      throw new Error(`USDM consecutive-weeks read timed out after ${USDM_TIMEOUT_MS} ms (dx=${dx} minWeeks=${minimumWeeks})`)
+    }
+    throw err
   } finally {
     clearTimeout(timeout)
   }
@@ -171,13 +178,23 @@ async function fetchConsecutiveRunsLive(
     .filter(r => r.consecutiveWeeks > 0)
 }
 
-// USDM consecutive-weeks is cached per (county, dx, minweeks, grazing window) and —
-// critically — per USDM RELEASE DATE. The release-date key is the real guarantee: the
-// moment a new weekly USDM reading lands in our drought_data, the key changes and the
-// cache busts, so an eligibility number is NEVER computed against a prior week's
-// reading. The 6h revalidate is only a floor. On fetch failure the inner function
-// THROWS (non-2xx / timeout) → unstable_cache caches nothing → the caller degrades to
-// "temporarily unavailable"; a failure is never cached as success.
+// USDM consecutive-weeks is HELD per (county, dx, minweeks, grazing window) and per USDM
+// RELEASE DATE. The release-date key is the whole guarantee: the moment a new weekly
+// reading lands in our drought_data the key changes and the read is made fresh, so an
+// eligibility number is NEVER computed against a prior week's reading. Within one
+// release the answer cannot change — the count is a function of the releases up to
+// that date, from the same service our drought_data is read from — so the first good
+// answer stands for that release (revalidate: false) and is never thrown away.
+//
+// Block 54: this used to carry a 6 h refresh. Next refreshes a stale entry in the
+// background and, when that refresh fails, serves the held answer and prints
+// `console.error('revalidating cache with key: …')` — 20 "errors" on
+// /weather/programs for a page that showed the right answer every time. A re-read that
+// can only return the same answer is not worth an error line, so there is no refresh.
+//
+// On a first read that fails the inner function THROWS (non-2xx / timeout) → nothing is
+// held → computeLfpEligibility warns with the county and throws → the card says the
+// count could not be read. A failure is never held as an answer.
 const fetchConsecutiveRunsCached = unstable_cache(
   async (
     fips:         string,
@@ -188,8 +205,8 @@ const fetchConsecutiveRunsCached = unstable_cache(
     _releaseKey:  string,
   ): Promise<ConsecutiveRun[]> =>
     fetchConsecutiveRunsLive(fips, dx, minimumWeeks, { startDate, endDate }),
-  ['lfp-consecutive-weeks'],
-  { revalidate: 21600 }, // 6h floor; the release-date key is the real cache-bust
+  ['lfp-consecutive-weeks-held-v1'],
+  { revalidate: false }, // the release-date key is the cache-bust
 )
 
 // ─── 7-of-8 sliding window ────────────────────────────────────────────────────
@@ -318,7 +335,16 @@ export async function computeLfpEligibility(
     // never taking down the other five throw-to-degrade calls.
     fetchConsecutiveRunsCached(paddedFips, 2, 8, gp.startDate, gp.endDate, releaseKey)
       .catch(() => null),
-  ])
+  ]).catch((err: unknown) => {
+    // Expected and handled: every caller turns this throw into "could not be read
+    // right now" (or, in a cron, skips the county). A warning with the county — never
+    // an error line for a page that said the honest thing.
+    console.warn(
+      `[lfp] drought-weeks read failed fips=${paddedFips} window=${gp.startDate}..${gp.endDate} ` +
+      `release=${releaseKey}: ${err instanceof Error ? err.message : String(err)}`,
+    )
+    throw err
+  })
 
   const d2EightWeek: boolean | null =
     runsD2_8 === null ? null : runsD2_8.some(r => r.consecutiveWeeks >= 8)

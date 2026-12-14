@@ -7,7 +7,7 @@ import type { GrazingPeriod } from './lfp-eligibility'
 // so the windows can never drift apart:
 //   • the dashboard (current-year default view AND the prior-year comparison),
 //   • the LFP snapshot capture (lib/lfp-snapshot.ts),
-//   • the OG share card (app/dashboard/opengraph-image.tsx).
+//   • the OG share card (app/dashboard/og/route.tsx).
 //
 //   - pastureType: the dashboard's forage selector passes the chosen type; omitted
 //     elsewhere, so getGrazingPeriod falls back to Native Pasture, then the first

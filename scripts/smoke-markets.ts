@@ -828,6 +828,47 @@ async function main() {
         }
         await pp.close()
       }
+
+      // ── Block 54: the county share card, fetched the way a crawler fetches it ──
+      // No browser, no cookies: the page's HTML, the og:image URL written in it, and
+      // the bytes that URL answers with. Identity first — the HTML must be that
+      // county's page (its <title>) before its og:image is believed. The file
+      // convention this replaced was never handed the query and threw on every fetch.
+      {
+        const UA = 'facebookexternalhit/1.1'
+        const hdr = (u: string) => ({ 'user-agent': UA, ...(BYPASS && new URL(u).hostname.endsWith('vercel.app') ? { 'x-vercel-protection-bypass': BYPASS } : {}) })
+        const card = async (pagePath: string) => {
+          const pageUrl = `${BASE}${pagePath}`
+          const res = await fetch(pageUrl, { headers: hdr(pageUrl) })
+          const html = await res.text()
+          const title = (/<title[^>]*>([^<]*)<\/title>/i.exec(html) ?? ['', ''])[1]
+          const og = (/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i.exec(html) ?? /<meta[^>]+content="([^"]+)"[^>]+property="og:image"/i.exec(html) ?? ['', ''])[1].replace(/&amp;/g, '&')
+          if (!og) return { pageStatus: res.status, title, og, status: 0, type: '', png: false, bytes: Buffer.alloc(0) }
+          const imgUrl = new URL(og, pageUrl).toString()
+          const img = await fetch(imgUrl, { headers: hdr(imgUrl) })
+          const bytes = Buffer.from(await img.arrayBuffer())
+          return { pageStatus: res.status, title, og: imgUrl, status: img.status, type: img.headers.get('content-type') ?? '', png: bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a', bytes }
+        }
+        const isImage = (c: { status: number; type: string; png: boolean; bytes: Buffer }) => c.status === 200 && /^image\/png/.test(c.type) && c.png && c.bytes.length > 1000
+        const home = await card(`/dashboard?fips=${HOME_FIPS}`)
+        const other = await card('/dashboard?fips=48375')
+        const plain = await card('/dashboard')
+        const homeIs = /Petroleum/.test(home.title), otherIs = /Potter/.test(other.title)
+        record('54 share card: a crawler fetching /dashboard?fips=30069 is on Petroleum County\'s page and its og:image names that county',
+          home.pageStatus === 200 && homeIs && /[?&]fips=30069\b/.test(home.og), `page ${home.pageStatus} · title "${home.title.slice(0, 60)}" · og:image ${home.og || '(none)'}`)
+        record('54 share card: that og:image URL answers 200 with a PNG', homeIs && isImage(home),
+          homeIs ? `${home.status} ${home.type} · ${home.bytes.length} bytes · png=${home.png}` : 'could not confirm the county page — image not judged')
+        record('54 share card: with no county, the page\'s og:image answers 200 with a PNG (the plain card)', plain.pageStatus === 200 && !!plain.og && !/fips=/.test(plain.og) && isImage(plain),
+          `page ${plain.pageStatus} · og:image ${plain.og || '(none)'} · ${plain.status} ${plain.type} · ${plain.bytes.length} bytes`)
+        record('54 share card: Petroleum\'s card, Potter\'s card and the plain card are three different images',
+          homeIs && otherIs && isImage(home) && isImage(other) && isImage(plain) && !home.bytes.equals(plain.bytes) && !other.bytes.equals(plain.bytes) && !home.bytes.equals(other.bytes),
+          homeIs && otherIs ? `bytes ${home.bytes.length} / ${other.bytes.length} / ${plain.bytes.length}` : `could not confirm both county pages (titles "${home.title.slice(0, 40)}" / "${other.title.slice(0, 40)}")`)
+        // The route never throws: a county that does not exist gets the plain card, not a 500.
+        const bogusUrl = new URL('/dashboard/og?fips=99999', plain.og || BASE).toString()
+        const bogus = await fetch(bogusUrl, { headers: hdr(bogusUrl) })
+        const bogusBytes = Buffer.from(await bogus.arrayBuffer())
+        record('54 share card: a county that does not exist gets the plain card, never an error', isImage(plain) && bogus.status === 200 && bogusBytes.equals(plain.bytes), `${bogus.status} · ${bogusBytes.length} bytes vs plain ${plain.bytes.length}`)
+      }
     } finally {
       await pub.close()
     }

@@ -1,40 +1,56 @@
 import { ImageResponse } from 'next/og'
+import type { NextRequest } from 'next/server'
 import { createServiceClient } from '@/lib/supabase'
 import { warning } from '@/lib/brand-colors'
 
-export const alt = 'County drought and LFP status'
-export const size = { width: 1200, height: 630 }
-export const contentType = 'image/png'
-export const dynamic = 'force-dynamic'
+// ─── /dashboard/og?fips= — the county share card (Block 54) ───────────────────
+// A Route Handler, not an `opengraph-image` file: this Next version hands an
+// opengraph-image function `params` only, never the query, and /dashboard has no
+// [fips] segment — so the file convention could not see which county was shared
+// and threw on every crawler fetch. A route handler reads the request's own URL.
+// countyMetadata (DashboardShell) points og:image and twitter:image here.
+//
+// It never throws: no county, an unknown county, or any failure below → the
+// plain Dryline card, still a 200 image. A failed drought-weeks read keeps the
+// county and its D-level and makes NO program claim.
 
-export default async function Image({
-  searchParams,
-}: {
-  searchParams: Promise<{ fips?: string }>
-}) {
-  const { fips } = await searchParams
+const SIZE = { width: 1200, height: 630 }
+const FOREST_GREEN = '#1B4332'
+const CREAM = '#FDFBF7'
 
-  const FOREST_GREEN = '#1B4332'
-  const CREAM = '#FDFBF7'
+function plainCard(headers?: Record<string, string>) {
+  return new ImageResponse(
+    <div
+      style={{
+        width: '1200px',
+        height: '630px',
+        background: FOREST_GREEN,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <span style={{ color: CREAM, fontSize: '48px', fontWeight: 700 }}>Dryline</span>
+    </div>,
+    { ...SIZE, headers },
+  )
+}
+
+export async function GET(request: NextRequest) {
+  const raw = request.nextUrl.searchParams.get('fips')
+  const fips = raw && /^\d{1,5}$/.test(raw) ? raw.padStart(5, '0') : null
+  if (!fips) return plainCard()
+  try {
+    return await countyCard(fips)
+  } catch (err) {
+    console.warn(`[og] county card fell back to the plain card fips=${fips}: ${err instanceof Error ? err.message : String(err)}`)
+    return plainCard({ 'Cache-Control': 'no-store' })
+  }
+}
+
+async function countyCard(fips: string) {
   // Triggered-state background uses the semantic "warning" role (lib/brand-colors),
   // not brand rust. FOREST_GREEN/CREAM here are deferred to the later hex consolidation.
-
-  if (!fips) {
-    return new ImageResponse(
-      <div
-        style={{
-          width: '1200px',
-          height: '630px',
-          background: FOREST_GREEN,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <span style={{ color: CREAM, fontSize: '48px', fontWeight: 700 }}>Dryline</span>
-      </div>
-    )
-  }
 
   const db = createServiceClient()
   const { data: county } = await db
@@ -43,22 +59,7 @@ export default async function Image({
     .eq('fips', fips)
     .single()
 
-  if (!county) {
-    return new ImageResponse(
-      <div
-        style={{
-          width: '1200px',
-          height: '630px',
-          background: FOREST_GREEN,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <span style={{ color: CREAM, fontSize: '48px', fontWeight: 700 }}>Dryline</span>
-      </div>
-    )
-  }
+  if (!county) return plainCard()
 
   // Get county_id first
   const { data: countyWithId } = await db
@@ -70,6 +71,7 @@ export default async function Image({
   let dLevel: number | null = null
   let payLabel: string | null = null
   let enforcement: string | null = null   // LFP FSA-enforcement state; null until the engine runs (D2+)
+  let weeksUnread = false                 // the drought-weeks read failed: no program claim on this card
 
   if (countyWithId) {
     // Get most recent drought row
@@ -95,7 +97,10 @@ export default async function Image({
       const { computeLfpEligibility } = await import('@/lib/lfp-eligibility')
       const { estimatePayment } = await import('@/lib/lfp-payment')
       const { resolveDefaultGrazingWindow } = await import('@/lib/grazing-window')
+      // computeLfpEligibility throws when the drought-weeks count cannot be read (and
+      // warns with the county itself). The card then says the county and its D-level only.
       const lfp = await computeLfpEligibility(fips, { grazingPeriod: resolveDefaultGrazingWindow(fips) })
+        .catch(() => { weeksUnread = true; return null })
       enforcement = lfp?.enforcement ?? null
       // The dollar travels in the link preview ONLY for officially-eligible counties. A
       // pending_obbba county meets the OBBBA D2 threshold but FSA hasn't loaded it into the
@@ -160,7 +165,7 @@ export default async function Image({
               Meets new OBBBA D2 threshold — pending FSA
             </span>
           )}
-          {!official && !pending && (
+          {!official && !pending && !weeksUnread && (
             <span style={{ color: CREAM, fontSize: '32px', fontWeight: 400, opacity: 0.7 }}>
               Not triggered
             </span>
@@ -171,6 +176,8 @@ export default async function Image({
       <span style={{ color: CREAM, fontSize: '24px', opacity: 0.5 }}>
         dryline.farm
       </span>
-    </div>
+    </div>,
+    // A card missing its program line is never held by a cache as the county's card.
+    { ...SIZE, headers: weeksUnread ? { 'Cache-Control': 'no-store' } : undefined },
   )
 }
