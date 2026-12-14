@@ -1,5 +1,6 @@
 import 'server-only'
 import { unstable_cache } from 'next/cache'
+import { heldRead, type Held } from '@/lib/held'
 import { createServiceClient } from '@/lib/supabase'
 import { getLocalForecast, getHourlyForecast, type LocalForecast, type NWSHour } from '@/lib/nws'
 import { getLocalAuctionRead, type LocalAuctionResult } from '@/lib/local-auction-service'
@@ -17,12 +18,10 @@ import { selectHeadlines, type NewsItem } from '@/lib/news-rank'
 //   headlines                          10 minutes, by state (they vary by state, not county)
 //   the county list                    a day (it does not change)
 //
-// The same pattern as the rain read (lib/weather/recent-rain.ts): Next's
-// unstable_cache — this app does not run Cache Components — keyed by its
-// arguments, with a revalidate. Past its time a copy is still served while a
-// fresh one is read behind it, and a read that FAILS throws, so a failure is
-// never kept and never replaces the last good copy: a source that is down
-// leaves the page on what it last knew.
+// Each is a held read (lib/held.ts): past its time a copy is still served while
+// a fresh one is read behind it and FINISHED after the response (Block 54b —
+// the refresh used to be cut off, and a quiet county's forecast sat for days).
+// A read that fails is never kept and never replaces the last good copy.
 //
 // Two rules that keep that honest:
 //   · PUBLIC ONLY. The key is a county or a state. Nothing about a person or a
@@ -31,66 +30,65 @@ import { selectHeadlines, type NewsItem } from '@/lib/news-rank'
 //     as-of (the forecast hour, the sale date) and, once a copy is older than
 //     it should ever be on a good day, says how old it is.
 
-export interface Held<T> { value: T; /** ISO — when this copy was read from its source. */ readAt: string }
+export type { Held } from '@/lib/held'
+export { heldAge } from '@/lib/held'
 
 const FORECAST_S = 600, SALE_S = 1_800, NEWS_S = 600, COUNTIES_S = 86_400
-const stamp = <T,>(value: T): Held<T> => ({ value, readAt: new Date().toISOString() })
-
-/**
- * How old a held copy is, in words — or null while it is no older than it
- * would be on a good day (twice its hold: one hold, plus the refresh behind
- * it). Past that the source has been failing, and the page says so in minutes.
- */
-export function heldAge(readAt: string, holdSeconds: number, nowMs: number = Date.now()): string | null {
-  const min = Math.round((nowMs - Date.parse(readAt)) / 60_000)
-  if (!Number.isFinite(min) || min <= (holdSeconds * 2) / 60) return null
-  return min < 90 ? `read ${min} min ago` : min < 36 * 60 ? `read ${Math.round(min / 60)} hr ago` : `read ${Math.round(min / 1_440)} days ago`
-}
+const DAY_S = 86_400
 export const HOLD = { forecast: FORECAST_S, sale: SALE_S, news: NEWS_S }
+/**
+ * A forecast older than this many holds says so in words nobody can miss:
+ * eighteen ten-minute holds is three hours.
+ */
+export const FORECAST_OLD_HOLDS = 18
 
 // ── Forecast ─────────────────────────────────────────────────────────────────
-const forecastCached = unstable_cache(
-  async (_fips: string, lat: number, lon: number): Promise<Held<{ forecast: LocalForecast | null; hours: NWSHour[] | null }>> => {
+// A forecast a day old is not a forecast: past a day there is no copy.
+export type HeldForecast = Held<{ forecast: LocalForecast | null; hours: NWSHour[] | null }>
+export async function heldForecast(fips: string, lat: number | null, lon: number | null): Promise<HeldForecast | null> {
+  if (lat == null || lon == null) return null
+  return heldRead({ source: 'forecast', key: fips, hold: FORECAST_S, keep: DAY_S }, async () => {
     const [forecast, hours] = await Promise.all([getLocalForecast(lat, lon).catch(() => null), getHourlyForecast(lat, lon).catch(() => null)])
     if (!forecast && !hours) throw new Error('NWS: no forecast')   // never kept
-    return stamp({ forecast, hours })
-  },
-  ['morning-forecast-v1'],
-  { revalidate: FORECAST_S },
-)
-export async function heldForecast(fips: string, lat: number | null, lon: number | null): Promise<Held<{ forecast: LocalForecast | null; hours: NWSHour[] | null }> | null> {
-  if (lat == null || lon == null) return null
-  try { return await forecastCached(fips, lat, lon) } catch { return null }
+    return { forecast, hours }
+  })
 }
 
 // ── The nearest barn's latest sale ───────────────────────────────────────────
 // The honest absences (no coverage, no recent sale) are answers and are held;
 // only a failed read is not.
-const saleCached = unstable_cache(
-  async (fips: string): Promise<Held<LocalAuctionResult>> => {
+export async function heldSale(fips: string): Promise<Held<LocalAuctionResult> | null> {
+  return heldRead({ source: 'sale', key: fips, hold: SALE_S, keep: 7 * DAY_S }, async () => {
     const result = await getLocalAuctionRead(fips)
     if (result.status === 'data_unavailable') throw new Error('auction read unavailable')
-    return stamp(result)
-  },
-  ['morning-sale-v1'],
-  { revalidate: SALE_S },
-)
-export async function heldSale(fips: string): Promise<Held<LocalAuctionResult> | null> {
-  try { return await saleCached(fips) } catch { return null }
+    return result
+  })
 }
 
 // ── Headlines ────────────────────────────────────────────────────────────────
-const newsCached = unstable_cache(
-  async (state: string): Promise<Held<NewsItem[]>> => {
-    const news = await gatherNews(state || null)
-    if (news.error) throw new Error('news: every source failed')
-    return stamp(selectHeadlines(news.items, 3))
-  },
-  ['morning-news-v1'],
-  { revalidate: NEWS_S },
-)
+// By state, because which headlines lead varies by state. The national sources
+// are in every state's list (gatherNews reads all of them, whatever the state).
+//
+// Block 54b, ruling 3 — news never comes back empty. Beside each state's copy
+// there is one NATIONAL copy (no state), kept a week. When a state has no copy
+// and its read fails, the national copy stands in, carrying its own read time
+// so the page says how old it is. Every state read keeps the national copy
+// warm behind it, so it exists before the day it is needed.
+const NATIONAL = 'US'
+const readHeadlines = (state: string | null) => async (): Promise<NewsItem[]> => {
+  const news = await gatherNews(state)
+  if (news.error) throw new Error('every source failed')
+  return selectHeadlines(news.items, 3)
+}
+const heldNational = () => heldRead({ source: 'news', key: NATIONAL, hold: NEWS_S, keep: 7 * DAY_S }, readHeadlines(null))
 export async function heldNews(state: string | null): Promise<Held<NewsItem[]> | null> {
-  try { return await newsCached((state ?? '').toUpperCase()) } catch { return null }
+  const code = (state ?? '').toUpperCase()
+  if (!code) return heldNational()
+  const [own, national] = await Promise.all([
+    heldRead({ source: 'news', key: code, hold: NEWS_S, keep: DAY_S }, readHeadlines(code)),
+    heldNational(),
+  ])
+  return own && own.value.length > 0 ? own : national && national.value.length > 0 ? national : own ?? national
 }
 
 // ── The county list ──────────────────────────────────────────────────────────
