@@ -355,6 +355,8 @@ async function main() {
     // that nothing asked for a ranch table — no Supabase REST call and no
     // /api route that reads one. Settings have no example: the sheet opens.
     const RANCH_API = /\/api\/(places|herd|activity|ranch|seen|watchlist|home-county|operation-profile|log|trash|members|invitations|devices|setup|profile|jobs|threads)(\/|\?|$)/
+    const HELD_FIPS = '31041'   // Custer County, NE — no other check loads it, so nothing else touches its copy
+    let heldShelvedAt = 0
     const anon = () => browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
     {
       const c = await anon()
@@ -468,7 +470,10 @@ async function main() {
     // machine's address, which is the only way a suite can exercise step 3.
     {
       const faults: string[] = [], gaps: string[] = []
-      const c = await anon()
+      // Block 54b: something that names no language is given the crawler's
+      // fixed county — and a headless browser names none. The person here is a
+      // phone the way a phone is: its own user agent and a language.
+      const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: IPHONE_UA, locale: 'en-US', serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
       const p = await c.newPage()
       await p.goto('/start?source=pwa', { waitUntil: 'domcontentloaded' })
       const isMorning = await p.locator('[data-audit="morning"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
@@ -499,6 +504,46 @@ async function main() {
       if (example > 0) faults.push('the example ranch is still on signed-out Today')
       record('the morning page: a fresh signed-out phone on /start sees a temperature and a cattle price with no tap, and never "Select a county to begin"',
         faults.length === 0, `${faults.length ? faults.join(' · ') : `county by ${source} ("${control}") · ${temp} · ${barn} · ${price.slice(0, 44)} · ${headlines} headlines`}${gaps.length ? ` · GAP: ${gaps.join(', ')}` : ''}`)
+
+      // ── Block 54b (ruling 2): crawlers do not get an IP guess ────────────────
+      // Fetched the way a link-preview fetcher and a monitor fetch it: no
+      // cookie, no ?fips=. Identity first — the response must be the morning
+      // page — then which step gave it a county, and the county it is LABELLED
+      // as. A crawler with ?fips= gets that county; the person above did not
+      // get the crawler's.
+      {
+        const by: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS } : {}
+        const read = async (path: string, headers: Record<string, string>) => {
+          const res = await fetch(`${BASE}${path}`, { headers: { ...by, ...headers } })
+          const html = await res.text()
+          const attr = (re: RegExp) => (re.exec(html) ?? ['', ''])[1]
+          return {
+            status: res.status, morning: /data-audit="morning"/.test(html),
+            source: attr(/data-audit="morning"[^>]*data-county-source="([^"]*)"/), fips: attr(/data-audit="morning-public"[^>]*data-fips="([^"]*)"/),
+            label: attr(/aria-label="([^"]*)"[^>]*data-audit="morning-county-button"/).replace(/&#x27;|&#39;/g, "'"),
+          }
+        }
+        const preview = await read('/', { 'user-agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' })
+        const monitor = await read('/', { 'user-agent': 'Mozilla/5.0 (compatible; StatusCheck/2.0)' })   // names nothing a list knows; no browser's Accept-Language (this fetch sends "*")
+        const asked = await read('/?fips=48375', { 'user-agent': 'facebookexternalhit/1.1' })
+        const fixed = (r: typeof preview) => r.status === 200 && r.morning && r.source === 'crawler' && r.fips === '30069' && /^Petroleum County, MT\./.test(r.label)
+        const say = (r: typeof preview) => r.morning ? `${r.source} → ${r.fips} "${r.label.slice(0, 40)}"` : `status ${r.status}, not the morning page — nothing read`
+        record('54b (ruling 2): a link-preview fetcher and a monitor with no county get Petroleum County, labelled as itself — never an IP guess; with ?fips= a crawler gets that county; a person is not given the crawler\'s',
+          fixed(preview) && fixed(monitor) && asked.morning && asked.source === 'asked' && asked.fips === '48375' && source !== 'crawler' && source !== 'none',
+          `preview fetcher: ${say(preview)} · monitor: ${say(monitor)} · crawler with ?fips=48375: ${say(asked)} · the phone above: ${source}`)
+      }
+
+      // ── Block 54b (ruling 1), first half: put a forecast copy on the shelf ────
+      // The second half is at the end of the run, once this copy has had time
+      // to go stale under a five-second hold (previews only honour the header).
+      {
+        const hc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: { ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}), 'x-held-hold-s': '5' } })
+        const hp = await hc.newPage()
+        await hp.goto(`/?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await hp.locator('[data-audit="morning-now-temp"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+        heldShelvedAt = Date.now()
+        await hc.close()
+      }
 
       // / is the same page; /pilot is the landing that used to be /.
       await p.goto('/', { waitUntil: 'domcontentloaded' })
@@ -836,6 +881,44 @@ async function main() {
       `undo present ${reach.found} · the tap would hit ${reach.hits || 'the Undo button'} · pills ${reach.pills}`)
     await page.locator('[data-audit="undo-button"]').click().catch(() => {})
     await page.waitForTimeout(1_200)
+
+    // ── Block 54b (ruling 1), second half: a held copy really refreshes ───────
+    // Under a five-second hold the copy shelved earlier is long stale. Load
+    // once: the page must serve the old copy AND say so — "read N min ago", and
+    // (past eighteen holds, three hours on production) "This forecast is N min
+    // old." Then nothing for twelve seconds — the quiet in which the old
+    // refresh used to be cut off — and load again: the copy must be a NEWER
+    // one, read just after the first load and not at the second, with both age
+    // lines gone. Asserted on what is painted; the read time is beside it.
+    {
+      const wait = heldShelvedAt + 100_000 - Date.now()
+      if (heldShelvedAt && wait > 0) await new Promise(r => setTimeout(r, wait))
+      const hc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: { ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}), 'x-held-hold-s': '5' } })
+      const hp = await hc.newPage()
+      let store = 'unknown'
+      const look = async () => {
+        const at = Date.now()
+        await hp.goto(`/?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
+        const there = await hp.locator('[data-audit="morning-weather"]').waitFor({ state: 'visible', timeout: 25_000 }).then(() => true).catch(() => false)
+        const fips = (await hp.locator('[data-audit="morning-public"]').getAttribute('data-fips').catch(() => null)) ?? ''
+        const readAt = Date.parse((await hp.locator('[data-audit="morning-weather"]').getAttribute('data-read-at').catch(() => null)) ?? '')
+        const asOf = ((await hp.locator('[data-audit="morning-asof"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+        store = (await hp.locator('[data-audit="morning-weather"]').getAttribute('data-held-store').catch(() => null)) ?? 'unknown'
+        const oldLine = (await hp.locator('[data-audit="morning-forecast-old"]').isVisible().catch(() => false)) ? ((await hp.locator('[data-audit="morning-forecast-old"]').innerText().catch(() => '')) ?? '').trim() : ''
+        return { at, ok: there && fips === HELD_FIPS, readAt, asOf, oldLine }
+      }
+      const first = await look()
+      await new Promise(r => setTimeout(r, 12_000))
+      const second = await look()
+      await hc.close()
+      const sure = heldShelvedAt > 0 && first.ok && second.ok && Number.isFinite(first.readAt) && Number.isFinite(second.readAt)
+      const behind = Math.round((second.readAt - first.at) / 1000)
+      record('54b (ruling 1): a stale forecast copy is served saying how old it is, and the refresh behind that load finishes on its own — the next load paints a newer copy with no age line',
+        sure && store === 'shared' && /read \d+ min ago/.test(first.asOf) && /^This forecast is \d+ min old\.$/.test(first.oldLine)
+          && second.readAt > first.readAt && second.readAt < second.at - 3_000 && !/read \d+/.test(second.asOf) && second.oldLine === '',
+        sure ? `copies kept in the ${store === 'shared' ? "platform's shared cache" : `${store} store — NOT the shared cache, so this proves one instance only`} · first load: "${first.asOf}" · "${first.oldLine}" (copy read ${Math.round((first.at - first.readAt) / 1000)} s before) · 12 s of nothing · second load: "${second.asOf}"${second.oldLine ? ` · "${second.oldLine}"` : ''} — its copy was read ${behind} s after the FIRST load began, ${Math.round((second.at - second.readAt) / 1000)} s before the second`
+          : `could not confirm Custer County's morning page on both loads (shelved ${heldShelvedAt > 0}, first ${first.ok}, second ${second.ok}) — nothing judged`)
+    }
   } catch (e) {
     record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
   } finally {

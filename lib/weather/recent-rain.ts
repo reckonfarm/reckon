@@ -1,5 +1,5 @@
 import 'server-only'
-import { unstable_cache } from 'next/cache'
+import { heldRead } from '@/lib/held'
 
 // ─── Rain lately, for a county (Block 51) ─────────────────────────────────────
 // The morning page's two rain numbers: the last reported day and the last
@@ -53,15 +53,11 @@ async function read(lat: number, lon: number): Promise<RecentRain> {
   }
 }
 
-// A failure throws, so it is never cached; a good answer is kept three hours
-// (the grid changes once a day, in the morning).
-const cached = unstable_cache(
-  async (_fips: string, lat: number, lon: number) => read(lat, lon),
-  ['recent-rain-v1'],
-  { revalidate: 10_800 },
-)
-
+// A held read (lib/held.ts): a good answer is served three hours (the grid
+// changes once a day, in the morning) while a fresh one is read behind it; a
+// failure is never kept, and a copy stands at most a day and a half — "24 hr"
+// beside a day last week is not a number to show.
 export async function getRecentRain(fips: string, lat: number | null, lon: number | null): Promise<RecentRain | null> {
   if (lat == null || lon == null) return null
-  try { return await cached(fips, lat, lon) } catch { return null }
+  return (await heldRead({ source: 'rain', key: fips, hold: 10_800, keep: 129_600 }, () => read(lat, lon)))?.value ?? null
 }

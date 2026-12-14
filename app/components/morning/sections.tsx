@@ -8,7 +8,8 @@ import { noSaleLine, saleScope } from '@/app/dashboard/components/ReportedSale'
 import { getRecentRain } from '@/lib/weather/recent-rain'
 import { readMorningWeather } from '@/lib/weather/morning'
 import type { LocalAuctionResult } from '@/lib/local-auction-service'
-import { heldForecast, heldSale, heldNews, heldAge, HOLD as HELD_FOR } from '@/lib/morning/held'
+import { heldForecast, heldSale, heldNews, heldAge, HOLD as HELD_FOR, FORECAST_OLD_HOLDS } from '@/lib/morning/held'
+import { holdFor, ageWords, ageMinutes, heldStore } from '@/lib/held'
 import { reportUrl, saleAge } from '@/lib/market-scope'
 import { getPlaceNumbers } from '@/lib/morning/place'
 import { fmtDay } from '@/lib/jobs/format'
@@ -54,16 +55,21 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
     within(getRecentRain(county.fips, lat, lon), null),
   ])
   const w = readMorningWeather(held?.value.forecast ?? null, held?.value.hours ?? null)
-  const old = held ? heldAge(held.readAt, HELD_FOR.forecast) : null
+  const hold = await holdFor(HELD_FOR.forecast)
+  const old = held ? heldAge(held.readAt, hold) : null
+  // Three hours on (eighteen holds) a forecast is old news, and says so where it is read first.
+  const ageMin = held ? ageMinutes(held.readAt) : 0
+  const tooOld = held != null && ageMin * 60 > hold * FORECAST_OLD_HOLDS
   const any = w.now != null || w.high != null || w.low != null || w.days.length > 0
   return (
-    <section aria-labelledby="morning-weather-h" data-audit="morning-weather" data-source={any ? 'nws' : 'none'}>
+    <section aria-labelledby="morning-weather-h" data-audit="morning-weather" data-source={any ? 'nws' : 'none'} data-read-at={held?.readAt ?? ''} data-held-store={heldStore()}>
       <Card shadow="none" className={`${HOLD.weather} px-4 py-3`}>
         <div className="flex items-center justify-between gap-3">
           <h2 id="morning-weather-h" className={HEAD}>Weather</h2>
           <a href={href} className={GO} data-audit="morning-weather-link">Weather <span aria-hidden>›</span></a>
         </div>
         {!any && <p className="mt-2 font-dm-sans text-[17px] text-ink" data-audit="morning-weather-none">The forecast is not available right now.</p>}
+        {any && tooOld && <p className="mt-1 font-dm-sans text-[17px] font-semibold text-amber-900" data-audit="morning-forecast-old">This forecast is {ageWords(ageMin)} old.</p>}
         {w.now && (
           <div className="mt-1 flex items-center gap-4">
             <p className="font-dm-sans text-[52px] font-semibold leading-none tabular-nums text-ink" data-audit="morning-now-temp">{w.now.temp}°</p>
@@ -118,7 +124,7 @@ const NO_SALE: LocalAuctionResult = { status: 'data_unavailable' }
 async function MorningCattle({ county, href }: { county: CountyRow; href: string }) {
   const held = await within(heldSale(county.fips), null)
   const result = held?.value ?? NO_SALE
-  const old = held ? heldAge(held.readAt, HELD_FOR.sale) : null
+  const old = held ? heldAge(held.readAt, await holdFor(HELD_FOR.sale)) : null
   const age = result.status === 'ok' ? saleAge(shortTown(result.town), result.saleDate) : null
   return (
     <section aria-labelledby="morning-cattle-h" data-audit="morning-cattle" data-status={result.status}>
@@ -164,9 +170,9 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
 async function MorningNews({ county }: { county: CountyRow }) {
   const held = await within(heldNews(county.state), null)
   const items = held?.value ?? []
-  const old = held ? heldAge(held.readAt, HELD_FOR.news) : null
+  const old = held ? heldAge(held.readAt, await holdFor(HELD_FOR.news)) : null
   return (
-    <section aria-labelledby="morning-news-h" data-audit="morning-news" data-count={items.length}>
+    <section aria-labelledby="morning-news-h" data-audit="morning-news" data-count={items.length} data-read-at={held?.readAt ?? ''}>
       <Card shadow="none" className={`${HOLD.news} px-4 py-3`}>
         <h2 id="morning-news-h" className={HEAD}>News</h2>
         {items.length === 0 ? (

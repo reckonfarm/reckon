@@ -1,5 +1,6 @@
 import 'server-only'
 import { cookies, headers } from 'next/headers'
+import { userAgent } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase'
 import { COUNTY_COOKIE } from '@/lib/county-cookie'
@@ -11,6 +12,7 @@ import { heldCounties } from '@/lib/morning/held'
 //   asked       ?fips= in the address — someone picked it, or followed a link
 //   home        signed in with a ranch: the ranch's home county (the caller's read)
 //   remembered  the county this phone remembers (the county cookie)
+//   crawler     not a person (below): one fixed county, labelled as itself
 //   ip          Vercel's IP location headers → the nearest county centre
 // and only when every one of those comes up empty does a caller show the
 // search box. Public information only: a county is not ranch data.
@@ -20,7 +22,7 @@ import { heldCounties } from '@/lib/morning/held'
 // labelled "Near <city>", until the person picks a county themselves.
 
 export interface CountyRow { id: number; fips: string; name: string; state: string; lat: number | null; lon: number | null }
-export type CountySource = 'asked' | 'home' | 'remembered' | 'ip'
+export type CountySource = 'asked' | 'home' | 'remembered' | 'crawler' | 'ip'
 export interface ResolvedCounty { county: CountyRow; source: CountySource; /** 'Billings, MT' — only for an IP guess that named a city. */ near: string | null }
 
 const COLS = 'id, fips, name, state, lat, lon'
@@ -87,6 +89,29 @@ export async function ipCounty(db: SupabaseClient = createServiceClient()): Prom
   } catch { return null }
 }
 
+// ── Crawlers do not get an IP guess (Block 54b, ruling 2) ────────────────────
+// A crawler's address is a datacenter: every refresh error of one production
+// day was a monitor's `HEAD /` located in Loudoun County VA, Santa Clara CA or
+// Grant County WA — forecasts read and held for counties no rancher asked for.
+// Something that is not a person, with no ?fips= and no county cookie, gets
+// one fixed county, labelled as that county, so one held copy serves them all.
+//
+// Vercel's documented bot signal is BotID's checkBotId(), which needs its
+// client script on the page and is built for guarding writes; for a read-only
+// page the user agent is the signal: Next's own crawler list (isBot), plus the
+// fetchers that are not on it, plus any request that names no language in
+// Accept-Language — every browser a person holds names one; a monitor's HEAD
+// sends none, or "*".
+export const CRAWLER_FIPS = '30069'   // Petroleum County, MT
+const FETCHER = /bot\b|crawl|spider|preview|monitor|uptime|pingdom|curl\/|wget\/|python-requests|node-fetch|undici|go-http-client|okhttp|lighthouse|vercel-screenshot|facebookexternalhit|slackbot|whatsapp|telegram|discord|embedly|skypeuripreview/i
+export async function isCrawler(): Promise<boolean> {
+  try {
+    const h = await headers()
+    const ua = h.get('user-agent') ?? ''
+    return !ua || userAgent({ headers: h }).isBot || FETCHER.test(ua) || !/[a-z]/i.test(h.get('accept-language') ?? '')
+  } catch { return false }
+}
+
 /**
  * Steps 2–3, plus a county asked for in the address: the public resolution,
  * for anyone with no ranch home county in play. Null = every step failed.
@@ -101,6 +126,10 @@ export async function resolvePublicCounty(asked?: string | null): Promise<Resolv
   if (remembered) {
     const county = await countyByFips(remembered, db)
     if (county) return { county, source: 'remembered', near: null }
+  }
+  if (await isCrawler()) {
+    const county = await countyByFips(CRAWLER_FIPS, db)
+    if (county) return { county, source: 'crawler', near: null }
   }
   const ip = await ipCounty(db)
   return ip ? { county: ip.county, source: 'ip', near: ip.near } : null
