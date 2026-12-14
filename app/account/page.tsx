@@ -12,7 +12,6 @@ import ProfileForm from './ProfileForm'
 import RanchNameCard from './RanchNameCard'
 import RanchPeopleCard from './RanchPeopleCard'
 import SignOutButton from './SignOutButton'
-import FeedbackWidget from '@/app/components/FeedbackWidget'
 import ShareButton from '@/app/components/ShareButton'
 import SignInGate from '@/app/components/SignInGate'
 
@@ -92,8 +91,8 @@ export default async function AccountPage() {
             <p className="font-dm-sans text-[16px] text-ink"><a href={`mailto:${CONTACT_EMAIL}`} className={link}>{CONTACT_EMAIL}</a></p>
             <p className="mt-1 font-dm-sans text-[15px] text-secondary-ink">{OPERATOR_NAME}. <Link href="/terms" className="inline-flex min-h-[48px] items-center underline underline-offset-2">Terms</Link> · <Link href="/privacy" className="inline-flex min-h-[48px] items-center underline underline-offset-2">Privacy</Link></p>
             <p className="mt-2"><Link href="/ranch/devices/setup" className={link}>Setting up a device →</Link></p>
-            {/* Session 1 (1): the flag in the header, on every screen. */}
-            <p className="mt-2 font-dm-sans text-[15px] text-secondary-ink" data-audit="help-feedback">Something wrong? Tap the flag at the top of any screen. PK gets that screen and your words.</p>
+            {/* Block 56A: one feedback control — Tell PK, in the header, on every screen. */}
+            <p className="mt-2 font-dm-sans text-[15px] text-secondary-ink" data-audit="help-feedback">Want something, or something wrong? Tap Tell PK at the top of any screen.</p>
             {installPlatform && <p className="mt-2"><InstallLine platform={installPlatform} where="account" /></p>}
           </Card>
         </section>
@@ -107,13 +106,6 @@ export default async function AccountPage() {
           <h2 id="acct-share" className={`${EYEBROW} !text-ink`}>Share Dryline</h2>
           <Card className="px-5 py-4">
             <div className="mt-3"><ShareButton surface="dashboard" /></div>
-          </Card>
-        </section>
-
-        <section className="mt-6" aria-labelledby="acct-feedback">
-          <h2 id="acct-feedback" className={`${EYEBROW} !text-ink`}>Feedback</h2>
-          <Card className="px-5 py-4">
-            <div className="mt-3"><FeedbackWidget /></div>
           </Card>
         </section>
 

@@ -184,9 +184,9 @@ async function main() {
       record('the header says Account from the first byte on every private screen — never Sign in for a beat', wrong.length === 0, wrong.length ? wrong.join(' · ') : '/ranch?tab=ground /today /account')
     }
 
-    // 2c — Block 53 (ruling 1): something's wrong — one tap, any screen, and
-    // the words actually reach PK. Sent as the Test Ranch's HAND, so the mail
-    // has a ranch and a role to carry. The flag is in the header; the sheet
+    // 2c — Block 53 (ruling 1), as Block 56A left it: Tell PK — one tap, any
+    // screen, and the words actually reach PK. Sent as the Test Ranch's HAND, so the mail
+    // has a ranch and a role to carry. "Tell PK" is in the header; the sheet
     // takes the words; Send lands a row with the page it came from, and the
     // route answers with what became of the mail: the provider's own id and
     // the subject it was handed. Mail switched off on BASE is a GAP, named —
@@ -206,24 +206,93 @@ async function main() {
       const ranchName = ((Array.isArray(rel) ? rel[0]?.name : rel?.name) ?? '').trim()
       const words = `SMOKE-FAST ${Date.now()}: the count is off by one`
       if (!/Test Ranch/i.test(ranch) || !handId || !ranchName) {
-        record('53 (ruling 1): the flag, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject', false, `could not confirm the Test Ranch's hand (header says "${ranch}", membership ranch "${ranchName}") — nothing sent`)
+        record('53 (ruling 1): Tell PK, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject', false, `could not confirm the Test Ranch's hand (header says "${ranch}", membership ranch "${ranchName}") — nothing sent`)
       } else {
-        await fp.locator('header [data-audit="something-wrong"]').click().catch(() => {})
-        await fp.locator('[data-audit="something-wrong-words"]').fill(words).catch(() => {})
+        // ── Block 56A: "Tell PK", in words, one control, and typed words kept ──
+        // The same signed-in hand. Identity is the header's ranch name above.
+        {
+          const SHOT = `(function(){
+            var r = function(sel){ var e = document.querySelector(sel); if (!e) return null; var b = e.getBoundingClientRect(); var cs = getComputedStyle(e); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), text: (e.innerText || '').trim(), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 }; };
+            return { tell: r('header [data-audit="tell-pk"]'), acct: r('header [data-audit="account-button"]'), ranch: r('header [data-audit="header-ranch"]'), old: document.querySelectorAll('[data-audit="something-wrong"]').length, wide: document.documentElement.scrollWidth, vw: window.innerWidth };
+          })()`
+          type Box = { x: number; y: number; w: number; h: number; right: number; text: string; shown: boolean } | null
+          const wrong: string[] = [], seen: string[] = []
+          for (const width of [390, 320]) {
+            await fp.setViewportSize({ width, height: 844 })
+            for (const path of ['/today', '/ranch', '/markets', '/weather']) {
+              await fp.goto(path, { waitUntil: 'domcontentloaded' })
+              await fp.locator('header [data-audit="tell-pk"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+              await fp.locator('header [data-audit="header-ranch"]').waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {})
+              const m = await fp.evaluate(SHOT) as { tell: Box; acct: Box; ranch: Box; old: number; wide: number; vw: number }
+              const bad: string[] = []
+              if (!m.tell || !m.tell.shown || m.tell.text !== 'Tell PK') bad.push(`"Tell PK" not painted as words ("${m.tell?.text ?? 'missing'}")`)
+              else { if (m.tell.h < 48) bad.push(`target ${m.tell.h}px`); if (m.tell.right > m.vw || m.tell.x < 0) bad.push('off the screen') }
+              if (!m.acct || !m.acct.shown || m.acct.right > m.vw) bad.push('Account missing or cut off')
+              if (!m.ranch || !m.ranch.shown || !/Test Ranch/i.test(m.ranch.text) || m.ranch.w < 60) bad.push(`ranch name ${m.ranch ? `${m.ranch.w}px "${m.ranch.text}"` : 'missing'}`)
+              if (m.old) bad.push('the old flag is still there')
+              if (m.wide > m.vw + 1) bad.push(`scrolls sideways (${m.wide} > ${m.vw})`)
+              if (bad.length) wrong.push(`${width} ${path}: ${bad.join(', ')}`)
+              else if (path === '/today') seen.push(`${width}: ranch name ${m.ranch!.w}px · Tell PK ${m.tell!.w}×${m.tell!.h} · Account ${m.acct!.w}px`)
+            }
+          }
+          record('56A (ruling 1): "Tell PK" is in the header as words at 390 and 320 on Today, Ranch, Markets and Weather — 48 px, with the ranch name and Account, nothing off the screen',
+            wrong.length === 0, wrong.length ? wrong.join(' · ') : seen.join(' · '))
+
+          // The sheet: one box, one button, the ruled words — and nothing else.
+          await fp.setViewportSize({ width: 390, height: 844 })
+          await fp.goto('/ranch', { waitUntil: 'domcontentloaded' })
+          await fp.locator('header [data-audit="tell-pk"]').click().catch(() => {})
+          await fp.locator('[data-audit="tell-pk-sheet"]').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
+          const sheet = await fp.evaluate(`(function(){
+            var s = document.querySelector('[data-audit="tell-pk-sheet"]'); if (!s) return null;
+            var ta = s.querySelector('textarea');
+            return { fields: s.querySelectorAll('textarea, input, select').length, buttons: Array.from(s.querySelectorAll('button, a[href]')).map(function(b){ return (b.innerText || '').trim() }), title: ((s.querySelector('[data-audit="tell-pk-title"]') || {}).innerText || '').trim(), placeholder: ta ? ta.getAttribute('placeholder') : '', text: (s.innerText || '').split(/\\s+/).join(' ').trim() };
+          })()`) as { fields: number; buttons: string[]; title: string; placeholder: string; text: string } | null
+          record('56A (ruling 1): the Tell PK sheet is its title, one box asking "What do you want, or what went wrong?" and one button, Send to PK — nothing else',
+            !!sheet && sheet.fields === 1 && sheet.buttons.length === 1 && sheet.buttons[0] === 'Send to PK' && sheet.title === 'Tell PK' && sheet.placeholder === 'What do you want, or what went wrong?' && sheet.text === 'Tell PK Send to PK',
+            sheet ? `${sheet.fields} field · buttons [${sheet.buttons.join(', ')}] · placeholder "${sheet.placeholder}" · every painted word: "${sheet.text}"` : 'the sheet did not open — nothing read')
+
+          // Ruling 3: typed, closed, another tab, reopened — the words are in the box.
+          const draft = `SMOKE-FAST draft ${Date.now()}: a gate count on the Ranch tab`
+          await fp.locator('[data-audit="tell-pk-words"]').fill(draft).catch(() => {})
+          await fp.keyboard.press('Escape')
+          const closed = await fp.locator('[data-audit="tell-pk-sheet"]').waitFor({ state: 'hidden', timeout: 8_000 }).then(() => true).catch(() => false)
+          await fp.goto('/markets', { waitUntil: 'domcontentloaded' })
+          await fp.locator('header [data-audit="tell-pk"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+          const onMarkets = new URL(fp.url()).pathname
+          await fp.locator('header [data-audit="tell-pk"]').click().catch(() => {})
+          await fp.locator('[data-audit="tell-pk-sheet"]').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
+          const back = await fp.locator('[data-audit="tell-pk-words"]').inputValue().catch(() => '(no box)')
+          record('56A (ruling 3): words typed into Tell PK and left unsent are in the box when the sheet is opened again on another tab',
+            closed && onMarkets === '/markets' && back === draft, `typed on /ranch · sheet closed ${closed} · reopened on ${onMarkets} · the box holds "${back.slice(0, 70)}"`)
+          await fp.locator('[data-audit="tell-pk-words"]').fill('').catch(() => {})
+          await fp.keyboard.press('Escape')
+
+          // Ruling 2: one feedback control. Account has no second one, and its Help line points at Tell PK.
+          await fp.goto('/account', { waitUntil: 'domcontentloaded' })
+          const helpLine = ((await fp.locator('[data-audit="help-feedback"]').waitFor({ timeout: 25_000 }).then(() => fp.locator('[data-audit="help-feedback"]').innerText()).catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+          const second = await fp.evaluate(`(function(){ var m = document.querySelector('main'); if (!m) return -1; return m.querySelectorAll('#acct-feedback, textarea').length + Array.from(m.querySelectorAll('button')).filter(function(b){ return /^(👍|😐|👎|Good|Meh|Bad|Send feedback|Feedback)/i.test((b.innerText || '').trim()) }).length + Array.from(m.querySelectorAll('h2')).filter(function(h){ return /^feedback$/i.test((h.innerText || '').trim()) }).length })()`) as number
+          record('56A (ruling 2): Account has no second feedback control, and its Help line says where Tell PK is',
+            second === 0 && helpLine === 'Want something, or something wrong? Tap Tell PK at the top of any screen.', `feedback controls on Account ${second < 0 ? 'unreadable (no main)' : second} · Help line "${helpLine}"`)
+          await fp.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
+          await fp.locator('header [data-audit="tell-pk"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+        }
+        await fp.locator('header [data-audit="tell-pk"]').click().catch(() => {})
+        await fp.locator('[data-audit="tell-pk-words"]').fill(words).catch(() => {})
         const answered = fp.waitForResponse(r => new URL(r.url()).pathname === '/api/feedback' && r.request().method() === 'POST', { timeout: 20_000 }).catch(() => null)
-        await fp.locator('[data-audit="something-wrong-send"]').click().catch(() => {})
+        await fp.locator('[data-audit="tell-pk-send"]').click().catch(() => {})
         const res = await answered
         const json = (res ? await res.json().catch(() => null) : null) as { ok?: boolean; mail?: { state?: string; id?: string; subject?: string } } | null
-        const sent = await fp.locator('[data-audit="something-wrong-sent"]').waitFor({ timeout: 15_000 }).then(() => true).catch(() => false)
+        const sent = await fp.locator('[data-audit="tell-pk-sent"]').waitFor({ timeout: 15_000 }).then(() => fp.locator('[data-audit="tell-pk-sent"]').innerText()).then(t => t.trim() === 'Sent. PK will read it.').catch(() => false)
         const { data: rows } = await admin.from('feedback').select('id, message, page_path').eq('user_id', handId).eq('message', words).limit(1)
         const row = rows?.[0] ?? null
         const kept = sent && json?.ok === true && !!row && row.page_path === '/ranch/cattle'
         const mail = json?.mail ?? {}
         const subjectOk = (mail.subject ?? '').startsWith(`[Dryline feedback] ${ranchName} — `) && /off by one/.test(mail.subject ?? '')
         const off = mail.state === 'off'
-        record('53 (ruling 1): the flag, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject',
+        record('53 (ruling 1): Tell PK, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject',
           kept && (off || (mail.state === 'sent' && !!mail.id && subjectOk)),
-          `"Sent" on screen ${sent} · route ${res?.status() ?? 'no answer'} · row ${row ? `page ${row.page_path}` : 'none'} · mail ${mail.state ?? 'not reported'}${mail.id ? ` · provider id ${mail.id}` : ''}${mail.subject ? ` · subject "${mail.subject}"` : ''} · role on the ranch: ${mem?.role ?? '?'}${off ? ' · GAP: mail is switched off on this BASE (EMAILS_DISABLED) — the row is proven, the send is NOT proven end to end' : ''}`)
+          `"Sent. PK will read it." on screen ${sent} · route ${res?.status() ?? 'no answer'} · row ${row ? `page ${row.page_path}` : 'none'} · mail ${mail.state ?? 'not reported'}${mail.id ? ` · provider id ${mail.id}` : ''}${mail.subject ? ` · subject "${mail.subject}"` : ''} · role on the ranch: ${mem?.role ?? '?'}${off ? ' · GAP: mail is switched off on this BASE (EMAILS_DISABLED) — the row is proven, the send is NOT proven end to end' : ''}`)
         if (row) await admin.from('feedback').delete().eq('id', row.id)
       }
       await fc.close()

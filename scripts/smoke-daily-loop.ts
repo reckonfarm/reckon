@@ -5038,7 +5038,7 @@ async function main() {
     // and nothing of the first person survives into the second's session, with
     // or without a clean sign-out in between.
     await section('Block 5D, gate 6: sign out with a receipt open; sign in as another person', async () => {
-      const PRIVATE_KEYS = ['dryline_outbox_v1', 'manual_log_draft_v1', 'manual_log_last_lot', 'manual_log_last_place', 'dryline_hay_draft_v1', 'farmer_type', 'dryline_session_uid']
+      const PRIVATE_KEYS = ['dryline_outbox_v1', 'manual_log_draft_v1', 'manual_log_last_lot', 'manual_log_last_place', 'dryline_hay_draft_v1', 'farmer_type', 'dryline_session_uid', 'dryline_tell_pk_draft_v1']
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       await page.locator('[role="status"]').first().waitFor({ timeout: 15_000 }).catch(() => {})
       const beforeText = (await page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ')

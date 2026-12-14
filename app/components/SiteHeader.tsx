@@ -8,7 +8,7 @@ import { flagDisabled } from '@/lib/flags'
 import type { User } from '@supabase/supabase-js'
 import { bindPrivateStateTo } from '@/lib/private-state'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
-import SomethingWrong from './SomethingWrong'
+import TellPK from './TellPK'
 
 // Block 7.7 — the tagline is a signed-OUT promise. On the ranch's own work
 // screen it is a second line of chrome above the first thing a person came to
@@ -164,7 +164,7 @@ export default function SiteHeader({ center, signedIn = false, below }: Props) {
               </button>
             </nav>
           )}
-          {signed && <SomethingWrong />}
+          {signed && <TellPK />}
           {signed ? (
             <Link
               href="/account"
