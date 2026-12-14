@@ -98,6 +98,17 @@ export function canContain(parentKind: string, childKind: string): boolean {
   return allowedParentKinds(childKind).includes(parentKind)
 }
 
+/** Whether anything at all may sit inside a place of `kind` — a pasture, a field and a stackyard can hold a place; a gate cannot. */
+export function canHoldPlaces(kind: string): boolean {
+  return PLACE_KINDS.some(k => canContain(kind, k.value))
+}
+
+/** The kind a new place inside `parentKind` starts as: the usual default when the parent may hold it, else the first kind it may. */
+export function kindInside(parentKind: string): string {
+  if (canContain(parentKind, DEFAULT_KIND)) return DEFAULT_KIND
+  return PLACE_KINDS.find(k => canContain(parentKind, k.value))?.value ?? DEFAULT_KIND
+}
+
 /** The rule for `kind`, as a sentence a refusal can quote. */
 export function parentRule(kind: string): string {
   const allowed = allowedParentKinds(kind)

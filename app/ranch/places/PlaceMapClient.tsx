@@ -338,14 +338,37 @@ export default function PlaceMapClient({
   const autoMove = useRef(false)
   const setAuto = useCallback((v: boolean) => { autoMove.current = v }, [])
   const [me, setMe] = useState<{ p: LatLng; accuracyM: number } | null>(null)
+  // Block 57A: a fix moves the dot and nothing else. Where he is gets NAMED once
+  // per tap on Locate — `askHere` is that tap, spent by the first fix after it.
+  // Before this every fix called onLocate, and the ranch map re-opened its place
+  // sheet over whatever he had opened since: Record, a ride, anything.
+  const askHere = useRef(false)
+  const onLocateRef = useRef(onLocate)
+  useEffect(() => { onLocateRef.current = onLocate })
   useEffect(() => {
     if (!followMe || typeof navigator === 'undefined' || !navigator.geolocation) return
+    // A receiver stumbles: one "position unavailable" between two good fixes is
+    // not the end of following. Refused permission is final at once; anything
+    // else ends it only when no fix has come, or comes in the ten seconds after.
+    let gotFix = false
+    let giveUp: ReturnType<typeof setTimeout> | null = null
+    const stop = () => { askHere.current = false; setFollowMe(false); setNote('Could not get your position.') }
     const id = navigator.geolocation.watchPosition(
-      pos => { const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }; setMe({ p, accuracyM: pos.coords.accuracy }); onLocate?.(p, pos.coords.accuracy) },
-      () => { setFollowMe(false); setNote('Could not get your position.') },
+      pos => {
+        gotFix = true
+        if (giveUp) { clearTimeout(giveUp); giveUp = null }
+        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
+        setMe({ p, accuracyM: pos.coords.accuracy })
+        if (askHere.current) { askHere.current = false; onLocateRef.current?.(p, pos.coords.accuracy) }
+      },
+      err => {
+        if (err.code === err.PERMISSION_DENIED) { stop(); return }
+        if (gotFix || giveUp) return
+        giveUp = setTimeout(stop, 10_000)
+      },
       { enableHighAccuracy: true, maximumAge: 5_000, timeout: 20_000 },
     )
-    return () => navigator.geolocation.clearWatch(id)
+    return () => { if (giveUp) clearTimeout(giveUp); navigator.geolocation.clearWatch(id) }
   }, [followMe])
 
   // Fight #6: while the screen belongs to the map, the page behind it must not
@@ -639,9 +662,16 @@ export default function PlaceMapClient({
               className="relative flex h-9 w-9 items-center justify-center text-forest-green before:absolute before:-inset-1.5 before:content-['']" data-audit="map-layers">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17l9 5 9-5" /></svg>
             </button>
+            {/* Block 57A: every tap on Locate answers "where am I" — with the fix in
+                hand at once, or with the first one to arrive. It no longer turns
+                itself off: a finger on the map is what lets go of the dot. */}
             {geolocatable && overview && (
-              <button type="button" onClick={() => { if (!followMe) { setFollowMe(true); setMePaused(false) } else if (mePaused) setMePaused(false); else setFollowMe(false) }}
-                aria-label={!followMe ? 'Locate me' : mePaused ? 'Recenter on me' : 'Stop following me'} aria-pressed={followMe && !mePaused}
+              <button type="button" onClick={() => {
+                setMePaused(false)
+                if (followMe && me) onLocate?.(me.p, me.accuracyM)
+                else { askHere.current = true; setFollowMe(true) }
+              }}
+                aria-label={!followMe ? 'Locate me' : mePaused ? 'Recenter on me' : 'Where am I'} aria-pressed={followMe && !mePaused}
                 className={`relative flex h-9 w-9 items-center justify-center border-t border-black/10 before:absolute before:-inset-1.5 before:content-[''] ${followMe && !mePaused ? 'bg-forest-green text-white' : 'text-forest-green'}`} data-audit="map-locate" data-state={!followMe ? 'off' : mePaused ? 'paused' : 'following'}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
               </button>

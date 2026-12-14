@@ -8,7 +8,11 @@ import RecordHere from '@/app/ranch/places/RecordHere'
 import SaveStatus from '@/app/dashboard/components/SaveStatus'
 import { enqueue, newEventId } from '@/lib/outbox'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
-import { pointInPolygon, projectXY, type LatLng } from '@/lib/places/geo'
+import type { LatLng } from '@/lib/places/geo'
+import { placeAt } from '@/lib/places/here'
+import { somethingOpen } from '@/lib/something-open'
+import { canHoldPlaces, kindLabel } from '@/lib/places/kinds'
+import { CAPTURE_INSIDE_EVENT } from '@/lib/places/capture-event'
 import BottomSheet from '@/app/components/BottomSheet'
 import { fmtAcres } from '@/lib/places/geo'
 import type { RanchMap } from '@/lib/ranch-map'
@@ -51,12 +55,19 @@ export default function RanchMapClient({ map, changes = [], total = 0, newest = 
   // Block 42 (ruling 5): Locate names the pasture you are standing in and opens it.
   // Session 2 (PK): the map keeps its own Locate — that tap is the product — and
   // loses the sentence under it; where you are is Record's line now.
-  const [hereId, setHereId] = useState<string | null>(null)   // the pasture Locate found, so its sheet can say "you're here"
-  const locate = (p: LatLng) => {
-    const hit = map.places.find(pl => { if (!pl.ring) return false; const [pt, ...ring] = projectXY([p, ...pl.ring], p.lat); return pointInPolygon(pt, ring) })
-    setHereId(hit?.id ?? null)
-    if (hit) setOpenId(hit.id)
+  // Block 57A: this runs ONCE per tap on Locate (the map spends the tap on the
+  // first fix after it) — never on a fix alone, which is what kept re-opening
+  // this sheet over Record. The answer is the SMALLEST place he stands in, from
+  // the one function every surface reads; the place around it is context. And
+  // if he opened something while the phone was still finding him, it stands.
+  const [here, setHere] = useState<{ id: string; parentId: string | null } | null>(null)
+  const locate = (p: LatLng, accuracyM?: number) => {
+    const hit = placeAt(p, accuracyM, map.places)
+    setHere(hit ? { id: hit.place.id, parentId: hit.parent?.id ?? null } : null)
+    if (hit && !somethingOpen()) setOpenId(hit.place.id)
   }
+  const isHere = !!open && here?.id === open.id
+  const around = isHere && here?.parentId ? map.places.find(p => p.id === here.parentId) ?? null : null
   const shapes = useMemo(() => map.places.filter(p => p.ring).map(p => {
     const b = p.bunches[0]
     const fresh = !!b?.since?.ts && landedAt - new Date(b.since.ts).getTime() < 3 * 60_000
@@ -139,9 +150,17 @@ export default function RanchMapClient({ map, changes = [], total = 0, newest = 
         <BottomSheet open onClose={() => setOpenId(null)} label={open.name} audit="ranch-map-sheet">
             <p className="font-fraunces text-[22px] font-semibold leading-tight text-ink">
               <Link href={`/ranch/places/${open.id}`} className="inline-flex min-h-[48px] items-center underline-offset-2 hover:underline" data-audit="sheet-place">{open.name}</Link>
-              {hereId === open.id && <span className="ml-2 font-dm-sans text-[16px] font-normal text-forest-green" data-audit="sheet-here">you&rsquo;re here</span>}
+              {isHere && <span className="ml-2 font-dm-sans text-[16px] font-normal text-forest-green" data-audit="sheet-here">you&rsquo;re here</span>}
+              {around && <span className="ml-2 font-dm-sans text-[16px] font-normal text-secondary-ink" data-audit="sheet-in" data-parent={around.id}>in {around.name}</span>}
               {fmtAcres(open.acres) && <span className="ml-2 font-dm-sans text-[16px] font-normal text-secondary-ink" data-audit="sheet-acres">{fmtAcres(open.acres)}</span>}
             </p>
+            {/* Block 57A: standing here, the two things he can always do come first. */}
+            {isHere && (
+              <div className="mt-3 flex flex-col gap-2" data-audit="sheet-here-actions">
+                <div onClick={() => setOpenId(null)}><RecordHere placeId={open.id} placeName={open.name} /></div>
+                <NewPlaceHere kind={open.kind} placeId={open.id} around={around ? { id: around.id, name: around.name, kind: around.kind } : null} onGo={() => setOpenId(null)} />
+              </div>
+            )}
             {/* Block 42: count cattle INTO this pasture — the tally, with this place as where they are going. */}
             <Link href={`/ranch/tally?to=${open.id}`} className="mt-3 inline-flex min-h-[52px] w-full items-center justify-center rounded-lg bg-forest-green px-4 font-dm-sans text-[17px] font-semibold text-white" data-audit="sheet-count-in">Count cattle in</Link>
             {open.bunches.map(b => (
@@ -174,11 +193,32 @@ export default function RanchMapClient({ map, changes = [], total = 0, newest = 
                 <span className="text-secondary-ink"> · {ago(open.latest.ts)}</span>
               </p>
             )}
-            <div className="mt-4" onClick={() => setOpenId(null)}><RecordHere placeId={open.id} placeName={open.name} /></div>
+            {!isHere && <div className="mt-4" onClick={() => setOpenId(null)}><RecordHere placeId={open.id} placeName={open.name} /></div>}
         </BottomSheet>
       )}
     </section>
   )
+}
+
+// ─── Block 57A: New place here ───────────────────────────────────────────────
+// Opens place capture (the same one Record → Place opens, further down this
+// page) with the place he stands in as the suggested parent. Where the kind
+// table says nothing sits inside this kind — a gate, a tank, a stack — the tap
+// says so in one line and offers the one control that helps: the place around
+// it, or a place on its own. Never a dead button.
+function NewPlaceHere({ kind, placeId, around, onGo }: { kind: string; placeId: string; around: { id: string; name: string; kind: string } | null; onGo: () => void }) {
+  const [refused, setRefused] = useState(false)
+  const go = (parentId: string | null) => { onGo(); window.dispatchEvent(new CustomEvent(CAPTURE_INSIDE_EVENT, { detail: parentId })) }
+  const instead = around && canHoldPlaces(around.kind) ? around : null
+  const word = kindLabel(kind).toLowerCase()
+  const big = 'inline-flex min-h-[56px] w-full items-center justify-center rounded-lg border border-forest-green/30 bg-surface px-4 font-dm-sans text-[17px] font-semibold text-forest-green'
+  if (refused) return (
+    <div data-audit="sheet-new-place-refused">
+      <p className="font-dm-sans text-[16px] text-ink">{/^[aeiou]/.test(word) ? 'An' : 'A'} {word} can&rsquo;t have a place inside it.</p>
+      <button type="button" onClick={() => go(instead?.id ?? null)} className={`mt-2 ${big}`} data-audit="sheet-new-place-instead">{instead ? `New place in ${instead.name}` : 'New place on its own'}</button>
+    </div>
+  )
+  return <button type="button" onClick={() => (canHoldPlaces(kind) ? go(placeId) : setRefused(true))} className={big} data-audit="sheet-new-place">New place here</button>
 }
 
 // ─── Block 30: Seen here — one tap, one record ───────────────────────────────
