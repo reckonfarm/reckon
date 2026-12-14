@@ -133,7 +133,7 @@ export default function LfpAlertCard({
       {unavailable || !eligibility ? (
         // Honest degraded state — never a false zero or fabricated status.
         <p className="text-[16px] text-secondary-ink font-dm-sans">
-          Drought status temporarily unavailable — check back shortly.
+          The drought-weeks count could not be read right now. FSA makes the final determination.
         </p>
       ) : (
         <>

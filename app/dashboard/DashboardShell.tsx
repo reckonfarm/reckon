@@ -144,7 +144,19 @@ export async function countyMetadata({
   searchParams: Promise<{ fips?: string }>
 }): Promise<Metadata> {
   const { fips } = await searchParams
-  if (!fips) return { title: 'County Dashboard' }
+  // No county → the plain Dryline card from the same route (a PNG; the root
+  // layout's SVG is not an image a crawler will draw).
+  const plain: Metadata = {
+    title: 'County Dashboard',
+    openGraph: {
+      type: 'website',
+      siteName: 'Dryline',
+      title: 'County Dashboard — Dryline',
+      images: [{ url: '/dashboard/og', width: 1200, height: 630, alt: 'Dryline' }],
+    },
+    twitter: { card: 'summary_large_image', title: 'County Dashboard — Dryline', images: ['/dashboard/og'] },
+  }
+  if (!fips) return plain
 
   const db = createServiceClient()
   const { data } = await db
@@ -153,16 +165,19 @@ export async function countyMetadata({
     .eq('fips', fips)
     .single()
 
-  if (!data) return { title: 'County Dashboard' }
+  if (!data) return plain
 
   const place = `${data.name}, ${data.state}`
   const title = `${place} — Drought & LFP Eligibility`
   const description = `Current drought conditions, LFP tier status, and estimated FSA payments for ${place}. Updated weekly from the U.S. Drought Monitor.`
-  const ogImageUrl = `/dashboard/opengraph-image?fips=${fips}`
+  // A Route Handler: an opengraph-image file is never handed the query (Block 54).
+  const ogImageUrl = `/dashboard/og?fips=${encodeURIComponent(fips)}`
   return {
     title,
     description,
     openGraph: {
+      type: 'website',
+      siteName: 'Dryline',
       title,
       description,
       images: [{ url: ogImageUrl, width: 1200, height: 630, alt: `${place} drought and LFP status` }],
