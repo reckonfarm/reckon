@@ -43,6 +43,7 @@ export const PRIVATE_KEYS = [
   'manual_log_last_place',    // LogIt — last place
   'dryline_hay_draft_v1',     // /hay listing draft
   'farmer_type',              // ProgramStatus
+  'dryline_tell_pk_draft_v1', // TellPK — words typed and not yet sent
 ] as const
 
 export function clearPrivateState(): void {
