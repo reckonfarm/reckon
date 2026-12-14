@@ -1089,10 +1089,12 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
               {/* Block 20: the picker is the ranch map and one row of actions. A place tapped first is the record's place; an action tapped first takes the place under the fix, or the form asks. */}
               <RecordPicker
                 onPick={(a, placeId) => {
+                  // Block 57A: a place he chose (Record here) IS the record's place; the ground under the fix answers only when he chose none.
+                  const pid = placeChosen.current && place.id ? place.id : placeId
                   setType(a); setError(null); setHereId(placeId)
-                  if (placeId) { if (a === 'cattle_moved') setToPlace({ id: placeId, newName: null }); else setPlace({ id: placeId, newName: null }) }
+                  if (pid) { if (a === 'cattle_moved') setToPlace({ id: pid, newName: null }); else setPlace({ id: pid, newName: null }) }
                 }}
-                onRare={(a, placeId) => { setType(a); setError(null); if (placeId) setPlace({ id: placeId, newName: null }) }}
+                onRare={(a, placeId) => { const pid = placeChosen.current && place.id ? place.id : placeId; setType(a); setError(null); if (pid) setPlace({ id: pid, newName: null }) }}
                 onClose={close}
               />
               {/* Session 3c: a draft Cancel kept is offered here, under the row — one tap back

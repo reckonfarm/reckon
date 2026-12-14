@@ -1,14 +1,14 @@
 'use client'
 
 import { isSignInRequired } from '@/lib/sign-in-sheet'
-import { CAPTURE_EVENT } from '@/lib/places/capture-event'
+import { CAPTURE_EVENT, CAPTURE_INSIDE_EVENT } from '@/lib/places/capture-event'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Card } from '@/app/components/ui/Card'
 import SaveStatus from '@/app/dashboard/components/SaveStatus'
 import { useOwnSaveStrip } from '@/app/dashboard/components/LogIt'
 import PlaceMapLoader, { type MapShape } from './PlaceMapLoader'
 import { clearRideDraft, loadRideDraft, saveRideDraft, type DraftWrite, type RideDraft } from '@/lib/places/ride-draft'
-import { PLACE_KINDS, MAX_NAME, DEFAULT_KIND, allowedParentKinds, kindLabel, parentRule } from '@/lib/places/kinds'
+import { PLACE_KINDS, MAX_NAME, DEFAULT_KIND, allowedParentKinds, kindInside, kindLabel, parentRule } from '@/lib/places/kinds'
 import type { LatLng } from '@/lib/places/geo'
 import { warning } from '@/lib/brand-colors'
 import { enqueue, newEventId } from '@/lib/outbox'
@@ -171,6 +171,29 @@ export default function CapturePlace({ initialCenter, otherShapes = [] }: { init
   // simply not read. Nothing below looks at parentId except through this.
   const parent = parentOptions.find(p => p.id === parentId) ?? null
 
+  // Block 57A: "New place here" on the ranch map's you're-here card. The place
+  // he stands in is the SUGGESTED parent — the chip arrives checked, with a
+  // kind that parent may hold, and None is still one tap away. Everything
+  // after that is this same capture: the drop and the ride do not know or care
+  // which door was used.
+  const [inside, setInside] = useState<string | null>(null)
+  const placesRef = useRef<PlaceOption[]>([])
+  useEffect(() => { placesRef.current = places }, [places])
+  useEffect(() => {
+    const onInside = (e: Event) => {
+      const id = (e as CustomEvent<string | null>).detail ?? null
+      setInside(id); setParentId(id)
+      setMode(m => (m === 'saved' ? 'choose' : m))
+      const suggest = (list: PlaceOption[]) => { const p = list.find(x => x.id === id); if (p) setKind(kindInside(p.kind)); return !!p }
+      // A place made since this screen loaded is not in the list yet: ask once more.
+      if (id && !suggest(placesRef.current)) fetch('/api/places').then(r => (r.ok ? r.json() : null)).then(j => { if (j?.places) { setPlaces(j.places as PlaceOption[]); suggest(j.places as PlaceOption[]) } }).catch(() => {})
+      setTimeout(() => document.getElementById('capture')?.scrollIntoView({ block: 'start' }), 0)
+    }
+    window.addEventListener(CAPTURE_INSIDE_EVENT, onInside)
+    return () => window.removeEventListener(CAPTURE_INSIDE_EVENT, onInside)
+  }, [])
+  const insidePlace = inside ? places.find(p => p.id === inside) ?? null : null
+
   const rideSoFar = useMemo(() => {
     if (!confirmCancel || mode !== 'ride' || usable.length < 8) return null
     const tied = rideBoundary(usable).boundary.acres
@@ -186,7 +209,7 @@ export default function CapturePlace({ initialCenter, otherShapes = [] }: { init
   function discard() { void cap.stop(); clearRideDraft(); setDraft(null); setConfirmCancel(false); setOutcomeMsg(null); setMode('choose') }
   function reset() {
     setPending(null); setPinAt(null); setName(''); setKind(DEFAULT_KIND); setParentId(null)
-    setSaveErr(null); setOutcomeMsg(null); setOfferDrop(false); setSavedId(null); setMode('choose')
+    setSaveErr(null); setOutcomeMsg(null); setOfferDrop(false); setSavedId(null); setInside(null); setMode('choose')
   }
 
   const beginDrop = useCallback(async () => { setMode('drop'); setOutcomeMsg(null); await cap.start() }, [cap])
@@ -401,8 +424,8 @@ export default function CapturePlace({ initialCenter, otherShapes = [] }: { init
           </div>
         </Card>
       )}
-      <Card className="mt-4 p-4 sm:p-5" data-audit="capture-choose">
-        <p className="font-dm-sans text-[17px] font-semibold text-ink">Add a place</p>
+      <Card className="mt-4 p-4 sm:p-5" data-audit="capture-choose" data-inside={insidePlace?.id ?? ''}>
+        <p className="font-dm-sans text-[17px] font-semibold text-ink" data-audit="capture-choose-title">{insidePlace ? `New place in ${insidePlace.name}` : 'Add a place'}</p>
         <div className="mt-3 flex flex-col gap-2">
           <button type="button" onClick={() => void beginDrop()} className="min-h-[52px] rounded-lg bg-forest-green px-4 font-dm-sans text-[17px] font-semibold text-cream" data-audit="capture-drop-open">
             Drop a place here
@@ -419,7 +442,7 @@ export default function CapturePlace({ initialCenter, otherShapes = [] }: { init
 
   if (mode === 'drop') {
     return (
-      <Card className="mt-4 p-4 sm:p-5" data-audit="capture-drop">
+      <Card className="mt-4 p-4 sm:p-5" data-audit="capture-drop" data-owns-screen>
         <p className="font-dm-sans text-[17px] font-semibold text-ink">Stand where the place is</p>
         {/* Block 7A: the ground, live. Remounted once when the first fix
             arrives so the map opens ON it; after that only the pin and the
@@ -448,7 +471,7 @@ export default function CapturePlace({ initialCenter, otherShapes = [] }: { init
 
   if (mode === 'ride') {
     return (
-      <Card className="mt-4 p-4 sm:p-5" data-audit="capture-ride">
+      <Card className="mt-4 p-4 sm:p-5" data-audit="capture-ride" data-owns-screen>
         <p className="font-dm-sans text-[17px] font-semibold text-ink">Ride the fence line</p>
         {/* Block 21 (ruling 3): the map, with the track being laid. Remounted
             once when the first fix arrives so it opens ON the rider; after
@@ -508,7 +531,7 @@ export default function CapturePlace({ initialCenter, otherShapes = [] }: { init
   // ── name it ─────────────────────────────────────────────────────────────────
   const pinMoved = pending?.kind === 'point' && pinAt ? metresBetween(pending.fix, pinAt) : 0
   return (
-    <Card className="mt-4 p-4 sm:p-5" data-audit="capture-name">
+    <Card className="mt-4 p-4 sm:p-5" data-audit="capture-name" data-owns-screen>
       {pending?.kind === 'point' && (
         <>
           {/* Block 7A: the pin is draggable now that the fix is frozen. The

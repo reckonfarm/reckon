@@ -4246,6 +4246,173 @@ async function main() {
       await page.keyboard.press('Escape').catch(() => {})
     })
 
+    // ── Block 57A — "you're here" stops fighting the record sheet ─────────────
+    // PK's field report (Dec 14, his phone, production): Locate → Record here,
+    // and the place card came back over Record on the next fix, every time; the
+    // card named the 150-acre parent, not the smaller place he stood in; a ride
+    // started from that screen was fought the same way. A phone, at 390, with a
+    // receiver that MOVES — a fix that never changes never showed any of it.
+    await section('Block 57A — you\'re here stops fighting the record sheet', async () => {
+      const LAT = 46.70, LNG = -110.40                      // its own ground, miles from every other section's ring
+      const M_LAT = 1 / 111_132, M_LNG = 1 / (111_320 * Math.cos((LAT * Math.PI) / 180))
+      const box = (lng: number, lat: number, wM: number, hM: number) => [[lng, lat], [lng + wM * M_LNG, lat], [lng + wM * M_LNG, lat + hM * M_LAT], [lng, lat + hM * M_LAT], [lng, lat]]
+      const mk = async (name: string, kind: string, ring: number[][], acres: number | null) => {
+        const { data, error } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} ${name}`, kind, geometry: { type: 'Polygon', coordinates: [ring] }, acres }).select('id, name').single()
+        if (error || !data) throw new Error(`57A ${name}: ${error?.message ?? 'not made'}`)
+        return data as { id: string; name: string }
+      }
+      // The parent is listed FIRST by name ("57A Prettyfield" < "57A stack yard" < "57A tank"), so "the first outline
+      // that holds the point" — the old answer — is the parent. The stack yard records NO parent: the ground decides.
+      const parent = await mk('57A Prettyfield', 'pasture', box(LNG, LAT, 800, 800), 158)
+      const child = await mk('57A stack yard', 'stackyard', box(LNG + 100 * M_LNG, LAT + 100 * M_LAT, 120, 120), 3.6)
+      const tank = await mk('57A tank', 'tank', box(LNG + 500 * M_LNG, LAT + 500 * M_LAT, 4, 4), null)
+      const ctxP = await browser.newContext({ baseURL: BASE, hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+      try {
+        const pp = await signIn(ctxP)
+        await ctxP.grantPermissions(['geolocation'], { origin: BASE }).catch(() => {})
+        const stand = (eM: number, nM: number, acc = 5) => ctxP.setGeolocation({ latitude: LAT + nM * M_LAT, longitude: LNG + eM * M_LNG, accuracy: acc })
+        // A receiver in a hand: a few metres' wander around where he stands, a new fix twice a second. One at a
+        // time and awaited — two overrides in flight at once make the emulated receiver report an error, and the
+        // map (rightly) stops following on an error, which hides everything this section is looking for.
+        let tick = 0
+        const wander = async (eM: number, nM: number, ms: number, look?: () => Promise<void>) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { tick++; await stand(eM + (tick % 5) * 1.5, nM + (tick % 3) * 1.5); await pp.waitForTimeout(500); if (look) await look() } }
+        const mapSheet = pp.locator('[data-audit="ranch-map-sheet"]')
+        const recSheet = pp.locator('[data-audit="record-sheet"]')
+        const cardText = async () => ({
+          place: ((await mapSheet.locator('[data-audit="sheet-place"]').innerText({ timeout: 3_000 }).catch(() => '')) ?? '').trim(),
+          here: await mapSheet.locator('[data-audit="sheet-here"]').count(),
+          inside: ((await mapSheet.locator('[data-audit="sheet-in"]').innerText({ timeout: 1_000 }).catch(() => '')) ?? '').trim(),
+        })
+        // What is painted on top in the middle of the screen: a sheet that is "open" under another one is not open to a thumb.
+        const onTop = () => pp.evaluate(`(function(){ var e = document.elementFromPoint(195, 760); var s = e && e.closest('[data-audit="record-sheet"], [data-audit="ranch-map-sheet"]'); return s ? s.getAttribute('data-audit') : (e ? e.tagName : 'nothing') })()`) as Promise<string>
+
+        await stand(160, 160)
+        await pp.goto(GROUND, { waitUntil: 'domcontentloaded' })
+        const locate = pp.locator('[data-audit="map-locate"]')
+        const onGround = await locate.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false)
+        const drawn = await pp.locator(`[data-audit="ranch-map-place-button"][data-place="${child.id}"]`).count()
+        if (!onGround || drawn !== 1) { record('57A: could not confirm its subject — Ranch › Ground with the map, its Locate and the section\'s own places', false, `Locate ${onGround} · the stack yard on the map ${drawn} · ${pp.url().replace(BASE, '')}`); return }
+        await locate.click({ timeout: 10_000 })
+        await mapSheet.locator('[data-audit="sheet-here"]').waitFor({ timeout: 20_000 }).catch(() => {})
+        await wander(160, 160, 2_000)
+        const c1 = await cardText()
+        // The two things he can always do: both there, both full width, both 56 px.
+        const sheetW = (await mapSheet.locator('[data-audit="bottom-sheet"]').boundingBox().catch(() => null))?.width ?? 0
+        const bRec = await mapSheet.locator('[data-audit="record-here"]').boundingBox().catch(() => null)
+        const bNew = await mapSheet.locator('[data-audit="sheet-new-place"]').boundingBox().catch(() => null)
+        const recWord = ((await mapSheet.locator('[data-audit="record-here"]').innerText({ timeout: 2_000 }).catch(() => '')) ?? '').trim()
+        const newWord = ((await mapSheet.locator('[data-audit="sheet-new-place"]').innerText({ timeout: 2_000 }).catch(() => '')) ?? '').trim()
+        const wide = (b: { width: number; height: number } | null) => !!b && b.height >= 56 && b.width >= sheetW - 48
+        record('57A (ruling 2): standing in a stack yard inside a pasture, the card is for the SMALLER place and shows the pasture as context — "<stack yard> · you\'re here · in <pasture>"',
+          c1.place === child.name && c1.here === 1 && c1.inside === `in ${parent.name}`,
+          `card "${c1.place}" · you're here ${c1.here} · context "${c1.inside}"`)
+        record('57A (ruling 3): the card carries Record here and New place here, both full width and 56 px',
+          wide(bRec) && wide(bNew) && recWord === `Record here · ${child.name}` && newWord === 'New place here',
+          `Record here ${bRec ? `${Math.round(bRec.width)}×${Math.round(bRec.height)}` : 'MISSING'} "${recWord}" · New place here ${bNew ? `${Math.round(bNew.width)}×${Math.round(bNew.height)}` : 'MISSING'} "${newWord}" · sheet ${Math.round(sheetW)} wide`)
+
+        // Record here, then five seconds of fixes. Record is still THE sheet, and a feeding saves from it.
+        await mapSheet.locator('[data-audit="record-here"]').click({ timeout: 10_000 }).catch(() => {})
+        const recOpened = await recSheet.waitFor({ timeout: 10_000 }).then(() => true).catch(() => false)
+        let cameBack = 0
+        await wander(160, 160, 5_000, async () => { cameBack += await mapSheet.count() })
+        const following = await locate.getAttribute('data-state').catch(() => null)
+        const after5 = { record: await recSheet.count(), card: await mapSheet.count(), top: await onTop() }
+        await pp.locator('[data-audit="tile-hay_fed"]').click({ timeout: 5_000 }).catch(() => {})
+        await pp.locator('[data-audit="fed-to"]').waitFor({ timeout: 10_000 }).catch(() => {})
+        await selectBunch(pp, '[data-audit="fed-to"]', LOT_NAME).catch(() => {})
+        const where = await pp.locator('form [data-audit="place-select"]').first().inputValue({ timeout: 5_000 }).catch(() => '')
+        await pp.getByLabel('Hay fed').fill('3', { timeout: 5_000 }).catch(() => {})
+        await pp.getByRole('button', { name: 'Record feeding', exact: true }).click({ timeout: 5_000 }).catch(() => {})
+        const fedStates = await watchStates(pp, 'Sent', 45_000, 'Fed 3 bales')
+        const { data: fedRows } = await admin.from('events').select('id').eq('ranch_id', ranchId).eq('type', 'hay_fed').eq('payload->>place_id', child.id)
+        record('57A (ruling 1) THE BLOCKER: Locate → Record here, with a new fix every second — five seconds later Record is still the open sheet, nothing is over it, and a feeding saves from it at the place he stood in',
+          recOpened && following !== 'off' && cameBack === 0 && after5.record === 1 && after5.card === 0 && after5.top === 'record-sheet' && where === child.id && fedStates.includes('Sent') && (fedRows ?? []).length === 1,
+          `Record opened ${recOpened} · the map still following "${following}" · place card seen ${cameBack} times in 5 s · after 5 s: Record ${after5.record}, place card ${after5.card}, on top "${after5.top}" · Where ${where === child.id ? 'the stack yard' : where === parent.id ? 'THE PASTURE' : where || 'blank'} · [${fedStates.join(' → ')}] · feedings at the stack yard ${(fedRows ?? []).length}`)
+        await pp.keyboard.press('Escape').catch(() => {})
+        await pp.keyboard.press('Escape').catch(() => {})
+        await mapSheet.waitFor({ state: 'detached', timeout: 3_000 }).catch(() => {})
+
+        // Record open, and he walks: out of the stack yard, across the pasture, over its fence. Nothing else opens.
+        await recordControl(pp).click({ timeout: 10_000 }).catch(() => {})
+        const recOpen2 = await recSheet.waitFor({ timeout: 10_000 }).then(() => true).catch(() => false)
+        let popped = 0
+        for (const e of [200, 240, 300, 500, 700, 790, 830, 900]) { await stand(e, 160); await pp.waitForTimeout(600); popped += await mapSheet.count() }
+        const across = { record: await recSheet.count(), top: await onTop() }
+        record('57A (ruling 1): with Record open and the phone carried across two boundaries, no other sheet appears', recOpen2 && popped === 0 && across.record === 1 && across.top === 'record-sheet', `Record opened ${recOpen2} · place card seen ${popped} of 8 looks · Record still open ${across.record} · on top "${across.top}"`)
+        await pp.keyboard.press('Escape').catch(() => {})
+        await pp.keyboard.press('Escape').catch(() => {})
+
+        // No sheet open, he walks into a different place: nothing pops. The next tap on Locate names it.
+        let unasked = 0
+        await wander(600, 300, 3_500, async () => { unasked += await mapSheet.count() })
+        await locate.click({ timeout: 10_000 }).catch(() => {})
+        await mapSheet.locator('[data-audit="sheet-here"]').waitFor({ timeout: 10_000 }).catch(() => {})
+        const c2 = await cardText()
+        record('57A (ruling 1): walking into a different place with nothing open pops nothing — the next tap on Locate names the new place', unasked === 0 && c2.place === parent.name && c2.here === 1 && c2.inside === '', `sheets while walking ${unasked} · after the tap "${c2.place}" · you're here ${c2.here} · context "${c2.inside}"`)
+        await pp.keyboard.press('Escape').catch(() => {})
+        await mapSheet.waitFor({ state: 'detached', timeout: 3_000 }).catch(() => {})
+
+        // A tank is a point: six metres off with a ±10 m fix is AT it, and it beats the pasture. Nothing goes inside a tank — the tap says so and offers the pasture.
+        await stand(508, 502, 10); await pp.waitForTimeout(1_500)
+        await locate.click({ timeout: 10_000 }).catch(() => {})
+        await mapSheet.locator('[data-audit="sheet-here"]').waitFor({ timeout: 10_000 }).catch(() => {})
+        const c3 = await cardText()
+        await mapSheet.locator('[data-audit="sheet-new-place"]').click({ timeout: 5_000 }).catch(() => {})
+        const refusal = ((await mapSheet.locator('[data-audit="sheet-new-place-refused"] p').innerText({ timeout: 5_000 }).catch(() => '')) ?? '').trim()
+        const instead = ((await mapSheet.locator('[data-audit="sheet-new-place-instead"]').innerText({ timeout: 2_000 }).catch(() => '')) ?? '').trim()
+        record('57A (rulings 2 + 3): within the phone\'s accuracy of a tank, the card is the tank, in its pasture; New place here says in one line why not, and offers the pasture — never a dead button',
+          c3.place === tank.name && c3.inside === `in ${parent.name}` && refusal === 'A tank can’t have a place inside it.' && instead === `New place in ${parent.name}`,
+          `card "${c3.place}" · context "${c3.inside}" · refusal "${refusal}" · control "${instead}"`)
+        await pp.keyboard.press('Escape').catch(() => {})
+        await mapSheet.waitFor({ state: 'detached', timeout: 3_000 }).catch(() => {})
+
+        // Locate → New place here → ride a small square. It behaves as a ride from Record → Place does, saves, and is there after a reload.
+        await pp.evaluate(() => { try { localStorage.removeItem('dryline_ride_v1') } catch { /* private mode */ } })
+        await stand(600, 300, 3); await pp.waitForTimeout(1_500)
+        await locate.click({ timeout: 10_000 }).catch(() => {})
+        await mapSheet.locator('[data-audit="sheet-here"]').waitFor({ timeout: 10_000 }).catch(() => {})
+        const viaCard = (await mapSheet.locator('[data-audit="sheet-new-place"]').count()) === 1
+        if (viaCard) await mapSheet.locator('[data-audit="sheet-new-place"]').click({ timeout: 5_000 }).catch(() => {})
+        else await pp.keyboard.press('Escape').catch(() => {})            // a build with no such button: the card, then the ride, as he did it
+        await mapSheet.waitFor({ state: 'detached', timeout: 3_000 }).catch(() => {})
+        const chooser = pp.locator('[data-audit="capture-choose"]')
+        const suggested = await chooser.getAttribute('data-inside', { timeout: 10_000 }).catch(() => null)
+        const title = ((await pp.locator('[data-audit="capture-choose-title"]').innerText({ timeout: 2_000 }).catch(() => '')) ?? '').trim()
+        await pp.locator('[data-audit="capture-ride-open"]').click({ timeout: 10_000 }).catch(() => {})
+        const riding = await pp.locator('[data-audit="capture-ride"]').waitFor({ timeout: 15_000 }).then(() => true).catch(() => false)
+        const step = async (e: number, n: number) => { await stand(600 + e, 300 + n, 3); await pp.waitForTimeout(350) }
+        let fought = 0
+        for (let i = 0; i < 6; i++) { await step(i * 0.3, 0); fought += await mapSheet.count() }          // settle on the spot
+        const sq: [number, number][] = []
+        for (let k = 1; k <= 4; k++) sq.push([k * 10, 0])
+        for (let k = 1; k <= 4; k++) sq.push([40, k * 10])
+        for (let k = 1; k <= 4; k++) sq.push([40 - k * 10, 40])
+        for (let k = 1; k <= 4; k++) sq.push([0, 40 - k * 10])
+        for (const [e, n] of sq) { await step(e, n); fought += await mapSheet.count() }
+        await step(1, 0); await step(2, 0)
+        const stillRiding = await pp.locator('[data-audit="capture-ride"]').count()
+        await pp.locator('[data-audit="capture-close-loop"]').click({ timeout: 5_000 }).catch(() => {})
+        let closedBy = (await pp.locator('[data-audit="capture-name"]').waitFor({ timeout: 4_000 }).then(() => true).catch(() => false)) ? 'the loop' : ''
+        if (!closedBy) { await pp.locator('[data-audit="capture-finish-here"]').click({ timeout: 5_000 }).catch(() => {}); closedBy = (await pp.locator('[data-audit="capture-name"]').waitFor({ timeout: 5_000 }).then(() => true).catch(() => false)) ? 'Finish here' : 'NEITHER' }
+        await pp.locator('[data-audit="capture-parent-option"]').first().waitFor({ timeout: 10_000 }).catch(() => {})
+        const parentChip = ((await pp.locator('[data-audit="capture-parent-option"][aria-checked="true"]').innerText({ timeout: 2_000 }).catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+        await pp.locator('[data-audit="capture-name-input"]').fill('57A ride', { timeout: 5_000 }).catch(() => {})
+        await pp.locator('[data-audit="capture-save"]').click({ timeout: 5_000 }).catch(() => {})
+        const rideStates = await watchStates(pp, 'Sent', 45_000, '57A ride')
+        const rideId = (await outbox(pp)).find(i => (i.body as { name?: string }).name === '57A ride')?.id ?? ''
+        await pp.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+        await pp.goto(GROUND, { waitUntil: 'domcontentloaded' }).catch(() => {})
+        const onMapAfter = rideId ? await pp.locator(`[data-audit="ranch-map-place-button"][data-place="${rideId}"]`).waitFor({ state: 'attached', timeout: 30_000 }).then(() => 1).catch(() => 0) : 0
+        const { data: rideRow } = rideId ? await admin.from('places').select('id, kind, parent_id, acres, geometry').eq('id', rideId).maybeSingle() : { data: null }
+        const rr = rideRow as { kind: string; parent_id: string | null; acres: number | null; geometry: unknown } | null
+        record('57A (ruling 3): Locate → New place here → a perimeter ride of a small square, with the pasture suggested — nothing opens over the ride, it saves inside that pasture, and it is on the map after a reload',
+          viaCard && suggested === parent.id && title === `New place in ${parent.name}` && riding && fought === 0 && stillRiding === 1 && closedBy !== 'NEITHER' && parentChip.startsWith(parent.name) && rideStates.includes('Sent') && !!rr && rr.parent_id === parent.id && !!rr.geometry && onMapAfter === 1,
+          `New place here ${viaCard ? 'tapped' : 'NOT ON THE CARD'} · chooser "${title}" suggests ${suggested === parent.id ? 'the pasture' : suggested || 'nothing'} · ride started ${riding} · place card over the ride ${fought} of 22 looks · still riding ${stillRiding} · closed by ${closedBy} · parent chip "${parentChip}" · [${rideStates.join(' → ')}] · row ${rr ? `${rr.kind}, ${rr.acres ?? '?'} acres, in ${rr.parent_id === parent.id ? 'the pasture' : rr.parent_id ?? 'nothing'}` : 'MISSING'} · on the map after a reload ${onMapAfter}`)
+      } finally {
+        await ctxP.close().catch(() => {})
+      }
+    })
+
     // ── Session 3b — one way to do each thing ─────────────────────────────────
     // PK's falsifier: search the app for a second door to preg check, count,
     // places or Reviewed — there is none. The old addresses are not dead ends.

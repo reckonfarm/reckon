@@ -28,6 +28,8 @@ export const BUNCH_COLORS = ['#225F87', '#2D6A4F', '#5B4B9C', '#0E7C86', '#6B7FD
 export interface MapBunch { id: string; label: string; name: string; head: number; color: string; since: { ts: string; eventId: string; line: string } | null; seen: { ts: string; eventId: string; by: string } | null }
 export interface MapPlace {
   id: string; name: string; kind: string
+  /** Block 57A: the place this one was recorded inside, when it is live. Absent on a copy a phone kept from before. */
+  parentId?: string | null
   ring: LatLng[] | null
   acres: number | null
   bunches: MapBunch[]
@@ -74,7 +76,7 @@ export async function getRanchMap(supabase: SupabaseClient, userId: string): Pro
   })
 
   const places: MapPlace[] = live.map(p => ({
-    id: p.id, name: p.name, kind: p.kind, ring: p.ring, acres: p.acres,
+    id: p.id, name: p.name, kind: p.kind, parentId: p.parentId && placeName.has(p.parentId) ? p.parentId : null, ring: p.ring, acres: p.acres,
     bunches: bunchesAt(p.id),
     latest: latest.get(p.id) ?? (p.lastWork ? { id: null, line: TYPE_WORDS[p.lastWork.type] ?? 'Recorded work', ts: p.lastWork.ts } : null),
   }))

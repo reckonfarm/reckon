@@ -1,7 +1,8 @@
 'use client'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { pointInPolygon, projectXY, type LatLng } from '@/lib/places/geo'
+import type { LatLng } from '@/lib/places/geo'
+import { placeAt } from '@/lib/places/here'
 import { CAPTURE_EVENT } from '@/lib/places/capture-event'
 import type { RanchMap } from '@/lib/ranch-map'
 
@@ -69,16 +70,10 @@ export default function RecordPicker({ onPick, onRare, onClose }: { onPick: (act
     return () => { alive = false }
   }, [])
 
-  // The place under the fix: the first drawn place whose ring holds it.
-  const underFix = useMemo(() => {
-    if (!fix || !map) return null
-    for (const p of map.places) {
-      if (!p.ring) continue
-      const [pt, ...ring] = projectXY([fix.p, ...p.ring], fix.p.lat)
-      if (pointInPolygon(pt, ring)) return p.id
-    }
-    return null
-  }, [fix, map])
+  // The place under the fix — the smallest one he stands in. Block 57A: the same
+  // function the ranch map's Locate card reads (lib/places/here.ts), so the
+  // card, this line and the form's Where can never name different ground.
+  const underFix = useMemo(() => (fix && map ? placeAt(fix.p, fix.accuracyM, map.places)?.place.id ?? null : null), [fix, map])
 
   // Session 2 — RECORD KNOWS WHERE YOU ARE. One line under the row: the pasture
   // under your feet and how old the fix is, or that you are not inside a drawn
