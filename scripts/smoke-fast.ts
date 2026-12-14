@@ -470,9 +470,10 @@ async function main() {
     // machine's address, which is the only way a suite can exercise step 3.
     {
       const faults: string[] = [], gaps: string[] = []
-      // Block 54b: a headless browser announces itself and is given the
-      // crawler's fixed county, so the person here carries a phone's identity.
-      const c = await phone(IPHONE_UA)
+      // Block 54b: something that names no language is given the crawler's
+      // fixed county — and a headless browser names none. The person here is a
+      // phone the way a phone is: its own user agent and a language.
+      const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: IPHONE_UA, locale: 'en-US', serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
       const p = await c.newPage()
       await p.goto('/start?source=pwa', { waitUntil: 'domcontentloaded' })
       const isMorning = await p.locator('[data-audit="morning"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
