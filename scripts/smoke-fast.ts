@@ -470,7 +470,9 @@ async function main() {
     // machine's address, which is the only way a suite can exercise step 3.
     {
       const faults: string[] = [], gaps: string[] = []
-      const c = await anon()
+      // Block 54b: a headless browser announces itself and is given the
+      // crawler's fixed county, so the person here carries a phone's identity.
+      const c = await phone(IPHONE_UA)
       const p = await c.newPage()
       await p.goto('/start?source=pwa', { waitUntil: 'domcontentloaded' })
       const isMorning = await p.locator('[data-audit="morning"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
@@ -517,7 +519,7 @@ async function main() {
           return {
             status: res.status, morning: /data-audit="morning"/.test(html),
             source: attr(/data-audit="morning"[^>]*data-county-source="([^"]*)"/), fips: attr(/data-audit="morning-public"[^>]*data-fips="([^"]*)"/),
-            label: attr(/data-audit="morning-county-button"[^>]*aria-label="([^"]*)"/),
+            label: attr(/aria-label="([^"]*)"[^>]*data-audit="morning-county-button"/).replace(/&#x27;|&#39;/g, "'"),
           }
         }
         const preview = await read('/', { 'user-agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' })
@@ -526,7 +528,7 @@ async function main() {
         const fixed = (r: typeof preview) => r.status === 200 && r.morning && r.source === 'crawler' && r.fips === '30069' && /^Petroleum County, MT\./.test(r.label)
         const say = (r: typeof preview) => r.morning ? `${r.source} → ${r.fips} "${r.label.slice(0, 40)}"` : `status ${r.status}, not the morning page — nothing read`
         record('54b (ruling 2): a link-preview fetcher and a monitor with no county get Petroleum County, labelled as itself — never an IP guess; with ?fips= a crawler gets that county; a person is not given the crawler\'s',
-          fixed(preview) && fixed(monitor) && asked.morning && asked.source === 'asked' && asked.fips === '48375' && source !== 'crawler',
+          fixed(preview) && fixed(monitor) && asked.morning && asked.source === 'asked' && asked.fips === '48375' && source !== 'crawler' && source !== 'none',
           `preview fetcher: ${say(preview)} · monitor: ${say(monitor)} · crawler with ?fips=48375: ${say(asked)} · the phone above: ${source}`)
       }
 
