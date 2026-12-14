@@ -2,6 +2,7 @@ import 'server-only'
 import { after } from 'next/server'
 import { headers } from 'next/headers'
 import { getCache } from '@vercel/functions'
+import { ageWords } from '@/lib/age'
 
 // ─── A public read, held and shared — and really refreshed (Block 54b) ───────
 // The morning page's forecast, rain, sale and headlines are read once per
@@ -138,7 +139,18 @@ export function ageMinutes(readAt: string, nowMs: number = Date.now()): number {
   const min = Math.round((nowMs - Date.parse(readAt)) / 60_000)
   return Number.isFinite(min) ? min : 0
 }
-/** '14 min', '5 hr', '3 days'. */
-export function ageWords(min: number): string {
-  return min < 90 ? `${min} min` : min < 36 * 60 ? `${Math.round(min / 60)} hr` : `${Math.round(min / 1_440)} days`
+export { ageWords }
+
+/**
+ * The clock a page states an age against. Off production only, a check may
+ * push it forward with `x-held-age-h` (hours), so a copy can be seen old —
+ * the words a late snapshot paints — without an old row being written
+ * anywhere. Production ignores the header.
+ */
+export async function ageNow(): Promise<number> {
+  if (process.env.VERCEL_ENV === 'production') return Date.now()
+  try {
+    const h = Number((await headers()).get('x-held-age-h'))
+    return Number.isFinite(h) && h > 0 && h <= 24 * 60 ? Date.now() + h * 3_600_000 : Date.now()
+  } catch { return Date.now() }
 }

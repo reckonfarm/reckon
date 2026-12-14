@@ -71,12 +71,13 @@ function respond(
   region: string | null,
   sources: SourceStatus[],
   limit: number | null,
+  asOf: string | null,
 ) {
   // No limit → the legacy order, untouched. With a limit, rank first and cut the
   // finished order, so the Nth item is the same item the browser would have picked.
   const out = limit == null ? items : selectHeadlines(items, limit)
   return NextResponse.json(
-    { items: out, total: items.length, region, sources },
+    { items: out, total: items.length, region, sources, asOf },
     { headers: CACHE_HEADERS },
   )
 }
@@ -85,7 +86,7 @@ export async function GET(request: NextRequest) {
   const state = await resolveState(request)
   const limit = parseLimit(request)
   // The read itself is lib/news-read.ts (Block 51) — the table first, the live feeds behind it.
-  const { items, sources, error } = await gatherNews(state)
+  const { items, sources, error, asOf } = await gatherNews(state)
   // All feeds failed → honest error, never cached.
   if (error) {
     return NextResponse.json(
@@ -93,5 +94,5 @@ export async function GET(request: NextRequest) {
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     )
   }
-  return respond(items, state, sources, limit)
+  return respond(items, state, sources, limit, asOf)
 }

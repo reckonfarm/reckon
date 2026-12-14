@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Card } from '@/app/components/ui/Card'
 import { relativeTime } from '@/app/components/MarketsNews'
 import type { NewsItem, NewsResponse } from '@/lib/news-rank'
+import { newsAge } from '@/lib/age'
 
 // ─── Headlines on Today (Block 16, ruling 1) ──────────────────────────────────
 //
@@ -18,7 +19,7 @@ import type { NewsItem, NewsResponse } from '@/lib/news-rank'
 type State =
   | { phase: 'loading' }
   | { phase: 'error' }
-  | { phase: 'ready'; items: NewsItem[]; total: number }
+  | { phase: 'ready'; items: NewsItem[]; total: number; asOf: string | null }
 
 const HEADLINE_COUNT = 3
 const EXPANDED_COUNT = 10
@@ -43,7 +44,7 @@ export default function TodayHeadlines({ fips }: { fips?: string | null }) {
         if (cancelled) return
         if (data.error) { setState({ phase: 'error' }); return }
         const items = data.items ?? []
-        setState({ phase: 'ready', items, total: data.total ?? items.length })
+        setState({ phase: 'ready', items, total: data.total ?? items.length, asOf: data.asOf ?? null })
       })
       .catch(() => { if (!cancelled) setState({ phase: 'error' }) })
     return () => { cancelled = true }
@@ -61,7 +62,7 @@ export default function TodayHeadlines({ fips }: { fips?: string | null }) {
       if (data.error) throw new Error('feed error')
       const items = data.items ?? []
       if (items.length < state.items.length) throw new Error('short reply')
-      setState({ phase: 'ready', items, total: data.total ?? items.length })
+      setState({ phase: 'ready', items, total: data.total ?? items.length, asOf: data.asOf ?? state.asOf })
       setExpanded(true)
     } catch {
       setWideningFailed(true)   // the three on screen stay put
@@ -71,6 +72,7 @@ export default function TodayHeadlines({ fips }: { fips?: string | null }) {
   }
 
   const shown = state.phase === 'ready' ? (expanded ? state.items : state.items.slice(0, HEADLINE_COUNT)) : []
+  const age = state.phase === 'ready' ? newsAge(state.asOf) : null
   const more = state.phase === 'ready' && Math.min(state.total, EXPANDED_COUNT) > HEADLINE_COUNT
 
   return (
@@ -107,6 +109,9 @@ export default function TodayHeadlines({ fips }: { fips?: string | null }) {
               </span>
             </a>
           ))}
+          {age && (
+            <p className={age.old ? 'py-3 font-dm-sans text-[17px] font-semibold text-amber-900' : 'py-3 font-dm-sans text-[14px] text-secondary-ink'} data-audit="news-age" data-old={age.old ? 'true' : 'false'}>{age.line}</p>
+          )}
           {more && (
             <div>
               <button onClick={toggle} disabled={widening} aria-expanded={expanded}

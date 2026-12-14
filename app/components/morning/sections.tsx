@@ -9,7 +9,8 @@ import { getRecentRain } from '@/lib/weather/recent-rain'
 import { readMorningWeather } from '@/lib/weather/morning'
 import type { LocalAuctionResult } from '@/lib/local-auction-service'
 import { heldForecast, heldSale, heldNews, heldAge, HOLD as HELD_FOR, FORECAST_OLD_HOLDS } from '@/lib/morning/held'
-import { holdFor, ageWords, ageMinutes, heldStore } from '@/lib/held'
+import { holdFor, ageWords, ageMinutes, ageNow, heldStore } from '@/lib/held'
+import { newsAge } from '@/lib/age'
 import { reportUrl, saleAge } from '@/lib/market-scope'
 import { getPlaceNumbers } from '@/lib/morning/place'
 import { fmtDay } from '@/lib/jobs/format'
@@ -42,7 +43,7 @@ const shortTown = (t: string) => t.replace(/,\s*[A-Z]{2}$/, '')
 // Reserved heights: a box holds its place while it streams, so nothing under
 // it moves when it lands (the Repeat-feeding button once climbed the page).
 // Measured at 390 and at 320 (the narrow phone wraps more), not guessed.
-const HOLD = { place: 'min-h-[132px]', weather: 'min-h-[320px] min-[360px]:min-h-[268px]', cattle: 'min-h-[430px] min-[360px]:min-h-[392px]', news: 'min-h-[404px] min-[360px]:min-h-[334px]' }
+const HOLD = { place: 'min-h-[132px]', weather: 'min-h-[320px] min-[360px]:min-h-[268px]', cattle: 'min-h-[430px] min-[360px]:min-h-[392px]', news: 'min-h-[428px] min-[360px]:min-h-[358px]' }
 const Hold = ({ h }: { h: string }) => <div className={`${h} rounded-xl border border-rule bg-surface`} aria-hidden />
 const HEAD = `${EYEBROW} !text-ink`
 const GO = '-my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-[16px] font-semibold text-forest-green'
@@ -121,11 +122,13 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
 // read carries a change from the sale before for. The rows are Markets' own
 // BandLine, so a thin band looks thin here exactly as it does there.
 const NO_SALE: LocalAuctionResult = { status: 'data_unavailable' }
+const SALE_RHYTHM_DAYS = 7   // these barns sell weekly
 async function MorningCattle({ county, href }: { county: CountyRow; href: string }) {
   const held = await within(heldSale(county.fips), null)
   const result = held?.value ?? NO_SALE
-  const old = held ? heldAge(held.readAt, await holdFor(HELD_FOR.sale)) : null
-  const age = result.status === 'ok' ? saleAge(shortTown(result.town), result.saleDate) : null
+  const now = await ageNow()
+  const old = held ? heldAge(held.readAt, await holdFor(HELD_FOR.sale), now) : null
+  const age = result.status === 'ok' ? saleAge(shortTown(result.town), result.saleDate, now) : null
   return (
     <section aria-labelledby="morning-cattle-h" data-audit="morning-cattle" data-status={result.status}>
       <Card shadow="none" className={`${HOLD.cattle} px-4 py-3`}>
@@ -153,7 +156,10 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
                 No feeder cattle sold {dayWord(result.emptyReport)} — last sale {dayWord(result.saleDate)}
               </p>
             )}
-            {age?.stale && <p className="font-dm-sans text-[16px] font-semibold text-amber-900" data-audit="sale-age" data-stale="true">{age.line}</p>}
+            {/* A weekly sale more than a week old has missed its own rhythm: the age in words, beside the date (54c). */}
+            {age && age.days > SALE_RHYTHM_DAYS && (
+              <p className={`font-dm-sans text-[16px] font-semibold ${age.stale ? 'text-amber-900' : 'text-ink'}`} data-audit="sale-age" data-stale={age.stale ? 'true' : 'false'} data-days={age.days}>{age.line}</p>
+            )}
             <p className={`${EYEBROW} mt-1`}>Feeder steers · $/cwt</p>
             <ul className="mt-1 divide-y divide-forest-green/[0.08] border-t border-forest-green/[0.08]" data-audit="morning-prices">
               {result.bands.slice(0, 4).map(b => <BandLine key={b.band} cls="Steers" b={b} bare />)}
@@ -166,13 +172,16 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
 }
 
 // ── News ─────────────────────────────────────────────────────────────────────
-// Three headlines: headline, source, link. Nothing else.
+// Three headlines: headline, source, link — and when they were read (54c).
+// The as-of is the snapshot's last good run, not this copy's: a late job shows
+// as an older number here, and past twelve hours as a sentence.
 async function MorningNews({ county }: { county: CountyRow }) {
   const held = await within(heldNews(county.state), null)
-  const items = held?.value ?? []
-  const old = held ? heldAge(held.readAt, await holdFor(HELD_FOR.news)) : null
+  const items = held?.value.items ?? []
+  const asOf = held ? held.value.asOf ?? held.readAt : null
+  const age = newsAge(asOf, await ageNow())
   return (
-    <section aria-labelledby="morning-news-h" data-audit="morning-news" data-count={items.length} data-read-at={held?.readAt ?? ''}>
+    <section aria-labelledby="morning-news-h" data-audit="morning-news" data-count={items.length} data-read-at={held?.readAt ?? ''} data-as-of={asOf ?? ''}>
       <Card shadow="none" className={`${HOLD.news} px-4 py-3`}>
         <h2 id="morning-news-h" className={HEAD}>News</h2>
         {items.length === 0 ? (
@@ -191,7 +200,9 @@ async function MorningNews({ county }: { county: CountyRow }) {
             ))}
           </ul>
         )}
-        {old && <p className="font-dm-sans text-[14px] text-secondary-ink" data-audit="morning-news-age">Headlines {old}</p>}
+        {age && items.length > 0 && (
+          <p className={age.old ? 'font-dm-sans text-[17px] font-semibold text-amber-900' : 'font-dm-sans text-[14px] text-secondary-ink'} data-audit="morning-news-age" data-old={age.old ? 'true' : 'false'}>{age.line}</p>
+        )}
       </Card>
     </section>
   )

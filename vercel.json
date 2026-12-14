@@ -13,16 +13,8 @@
       "schedule": "*/3 * * * *"
     },
     {
-      "path": "/api/cron/news-snapshot",
-      "schedule": "*/30 * * * *"
-    },
-    {
-      "path": "/api/cron/mars-snapshot",
-      "schedule": "0 5 * * 1-5"
-    },
-    {
-      "path": "/api/cron/national-beef-snapshot",
-      "schedule": "0 5 * * 2,6"
+      "path": "/api/cron/snapshot-watch",
+      "schedule": "7 * * * *"
     }
   ]
 }
