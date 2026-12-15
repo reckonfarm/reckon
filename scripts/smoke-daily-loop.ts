@@ -2465,6 +2465,14 @@ async function main() {
     // figure on screen must survive the envelope check — needed minus on hand
     // IS the short number, or the surface is lying quietly.
     await section('Block 9: hay to turnout — the runway gets an end', async () => {
+      // Block 58: a count is the hay at that moment, so the feeding the plan's
+      // rate stands on has to come AFTER the count that stands — and Block 37
+      // leaves a fresh one. Before, feedings from earlier the same day still
+      // counted as "since" it. Its own feeding, so the section also runs alone.
+      {
+        const { error } = await admin.from('events').insert({ user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date().toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 3, herd_lot_id: null, place_id: null } })
+        if (error) throw new Error(`Block 9 feeding: ${error.message}`)
+      }
       const text = async (sel: string) => ((await page.locator(sel).first().textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
       await page.goto('/ranch/hay', { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="hay-to-turnout"]').first().waitFor({ state: 'attached', timeout: 20_000 }).catch(() => {})
