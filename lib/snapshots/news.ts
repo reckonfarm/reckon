@@ -1,3 +1,7 @@
+// Block 54c: tried from Vercel's network on a preview, three dry runs of three — AgDaily
+// timed out every time (138 rows against 145 from GitHub or a laptop). So this job has NOT
+// moved to Vercel's scheduler: it would change which rows exist. /api/cron/news-snapshot is
+// the dry-run probe that proved it and is on no schedule.
 // ─── News snapshot writer (Slice 0 — data layer only) ────────────────────────────
 //
 // Runs OFF Vercel (GitHub Actions, or locally for seeding) where feeds that 403 /
