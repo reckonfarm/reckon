@@ -2374,7 +2374,7 @@ async function main() {
       const under = (await page.locator('[data-audit="ranch-number-hay-under"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
       await page.locator('[data-audit="ranch-number-hay-open"]').click({ timeout: 10_000 }).catch(() => {})
       const closed = (await page.locator('[data-audit="ranch-number-hay-under"]').count()) === 0
-      const rateHonest = /bales\/day = \d+ days · the rate is \d+ bales over the last \d+ days \(fed on \d+ of them\)/.test(under) || /Not enough feeding recorded/.test(under)
+      const rateHonest = /bales\/day = \d+ days · the rate is \d+ bales over the last \d+ days \(fed on \d+ of them\)/.test(under) || under.includes('Not enough recent feeding to say how long.') || under.includes('The stack is at zero.')
       record('47: the Ranch view — head, bales on hand with days left, rain vs normal, each painted only from records; a tap on hay opens the arithmetic and names the burn rate and its window (or says not enough feeding recorded), and a second tap closes it',
         painted.length >= 2 && painted.some(p => p.startsWith('head:')) && painted.some(p => p.startsWith('hay:')) && /counted .* \+ \d+ added − \d+ fed = \d+ on hand/.test(under) && rateHonest && closed,
         `numbers [${painted.join(' | ')}] · under hay "${under.slice(0, 160)}" · closes ${closed}`)

@@ -3,7 +3,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import type { RanchView as View } from '@/lib/ranch-view'
-import { fmtDay } from '@/lib/jobs/format'
 
 // ─── The Ranch view (Block 47) ───────────────────────────────────────────────
 // One page, read at a glance. Three numbers at the top — head, bales on hand
@@ -13,7 +12,6 @@ import { fmtDay } from '@/lib/jobs/format'
 // navigation. A number without a record behind it is not painted.
 
 type Tab = 'cattle' | 'ground' | 'record'
-const ranchDay = (key: string) => fmtDay(`${key}T12:00:00-06:00`)
 const n = (v: number) => v.toLocaleString('en-US')
 const inches = (v: number) => `${v.toFixed(2)}"`
 
@@ -45,15 +43,16 @@ export default function RanchView({ view, todayCount, cattle, ground, record, in
   })
   if (view.hay) {
     const h = view.hay
-    const daysWord = h.daysLeft != null ? `${n(h.daysLeft)} days left` : h.withheld === 'thin_feeding' || h.withheld === 'no_recent_feeding' ? 'not enough feeding recorded' : h.withheld === 'nothing_left' ? 'nothing left' : null
+    // Block 58: days left is the ledger's one verdict (lib/hay/queries). With
+    // none to give, the number stands alone and the one line sits under it.
     numbers.push({
-      key: 'hay', value: n(h.onHand), word: `bales on hand${daysWord ? ` · ${daysWord}` : ''}`,
+      key: 'hay', value: n(h.onHand), word: `bales on hand${h.daysLeft != null ? ` · ${n(h.daysLeft)} days left` : ''}`,
       under: (
         <>
-          <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-arithmetic">{n(h.countedBales)} counted {ranchDay(h.baselineAsOf)} + {n(h.stackedSince)} added − {n(h.fedSince)} fed = {n(h.onHand)} on hand</p>
+          <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-arithmetic">{n(h.countedBales)} counted {h.countedWhen} + {n(h.stackedSince)} added − {n(h.fedSince)} fed = {n(h.onHand)} on hand</p>
           {h.daysLeft != null && h.rate
             ? <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{n(h.onHand)} ÷ {h.rate.balesPerDay >= 10 ? Math.round(h.rate.balesPerDay) : h.rate.balesPerDay.toFixed(1)} bales/day = {n(h.daysLeft)} days · the rate is {n(h.rate.bales)} bales over the last {h.rate.windowDays} days (fed on {h.rate.daysWithEntries} of them)</p>
-            : <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{h.withheld === 'nothing_left' ? 'The stack is at zero.' : 'Not enough feeding recorded to give a rate — no days left is said, not guessed.'}</p>}
+            : h.withheld && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{h.withheld}</p>}
           {h.fedThisSeason && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-season">Feed used this season: {n(h.fedThisSeason.bales)} bales · {h.fedThisSeason.entries} feedings over {h.fedThisSeason.days} days</p>}
           <p className="mt-2 flex flex-wrap gap-x-6 font-dm-sans text-[15px]">
             <Link href="/ranch/hay" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2" data-audit="ranch-number-hay-link">Hay</Link>

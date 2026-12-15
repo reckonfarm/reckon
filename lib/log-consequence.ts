@@ -1,7 +1,7 @@
 import { movedWho, unnamed, type MovedBunch } from '@/lib/move-line'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getHayLedger, type RunOutVerdict } from './hay/queries'
-import { explainOnHand } from './hay/explain'
+import { explainOnHand, howLongWithheld } from './hay/explain'
 import { getRainLedger } from './rain/queries'
 import { fmtDay, plural, ranchYearStart } from './jobs/format'
 import type { ManualEventType } from './manual-log'
@@ -13,9 +13,9 @@ import type { ManualEventType } from './manual-log'
 // the ledger's own gates pass — what that state implies. Read on the same
 // user-scoped client that wrote the row, so the answer is scoped exactly like
 // the ledgers on the page. Never invents: a line is present only when the
-// number behind it exists; the projection line follows lib/hay/queries'
-// run-out gates (a counted baseline, feeding logged on ≥7 days, a rate in the
-// last 14 days) and names the basis it rests on. Empty lines array = nothing
+// number behind it exists; the projection line IS lib/hay/queries' run-out
+// verdict (a counted baseline, feeding on ≥5 of the last 14 days, no more than
+// 400 days out) and names the basis it rests on — or says the one line. Empty lines array = nothing
 // honest to add beyond the receipt the status strip already shows.
 
 export interface Consequence { lines: string[] }
@@ -25,7 +25,7 @@ const ranchDay = (key: string) => fmtDay(`${key}T12:00:00-06:00`)
 const fmtRate = (r: number) => (r >= 10 ? r.toFixed(0) : r.toFixed(1))
 
 function runOutLine(runOut: RunOutVerdict): string | null {
-  if (!runOut.date) return null
+  if (!runOut.date) return runOut.withheld === 'not_enough_feeding' ? howLongWithheld(runOut) : null
   const b = runOut.basis
   return `About ${plural(runOut.daysLeft, 'feeding day')} left at your recent rate — ${fmtRate(b.balesPerDay)} bales/day over the last ${b.windowDays} days (fed on ${b.daysWithEntries} of them)`
 }
