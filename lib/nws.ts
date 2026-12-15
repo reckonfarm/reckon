@@ -1,5 +1,33 @@
 import 'server-only'
 import { timeoutSignal } from './external-fetch'
+import { heldRead } from './held'
+
+// ─── Held and really refreshed (Block 54c, ruling 3) ─────────────────────────
+// These reads used to hold themselves with fetch's `revalidate`. Every Weather
+// surface reads them inside a section that streams after the page's shell, so
+// the refresh Next starts behind a stale copy was never kept alive (the fault
+// Block 54b found on the morning page): a quiet county's forecast, and its
+// ALERTS, could sit for days. Each is now a held read (lib/held.ts) — the copy
+// in the Runtime Cache, the refresh finished after the response — over a read
+// that asks NWS itself, every time.
+//
+//   forecast, hourly   an hour (NWS updates about hourly); no copy past a day
+//   alerts             ten minutes; no copy past an hour — an old warning is worse than none
+//
+// The point→office lookup keeps fetch's week-long hold: it does not change, so
+// a copy whose refresh is lost is still the right answer.
+const at = (lat: number, lon: number) => `${lat.toFixed(4)},${lon.toFixed(4)}`
+async function held<T>(source: string, lat: number, lon: number, hold: number, keep: number, read: () => Promise<T | null>): Promise<T | null> {
+  const copy = await heldRead<T>({ source, key: at(lat, lon), hold, keep }, async () => {
+    const v = await read()
+    if (v == null) throw new Error('NWS did not answer')   // a failed read is never kept
+    return v
+  })
+  return copy?.value ?? null
+}
+export const getActiveAlerts = (lat: number, lon: number) => held('nws-alerts', lat, lon, 600, 3_600, () => readActiveAlerts(lat, lon))
+export const getLocalForecast = (lat: number, lon: number) => held('nws-forecast', lat, lon, 3_600, 86_400, () => readLocalForecast(lat, lon))
+export const getHourlyForecast = (lat: number, lon: number) => held('nws-hourly', lat, lon, 3_600, 86_400, () => readHourlyForecast(lat, lon))
 
 export interface NWSPeriod {
   name: string
@@ -77,9 +105,10 @@ export interface ActiveAlert {
   instruction: string | null
   senderName: string | null
 }
-export async function getActiveAlerts(lat: number, lon: number): Promise<ActiveAlert[] | null> {
+/** Asks NWS now. Pages call getActiveAlerts. */
+export async function readActiveAlerts(lat: number, lon: number): Promise<ActiveAlert[] | null> {
   try {
-    const res = await fetch(`https://api.weather.gov/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`, { headers: { 'User-Agent': UA }, signal: timeoutSignal(), next: { revalidate: 600 } })
+    const res = await fetch(`https://api.weather.gov/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`, { headers: { 'User-Agent': UA }, signal: timeoutSignal(), cache: 'no-store' })
     if (!res.ok) return null
     const json = await res.json() as { features?: { id?: string; properties?: Record<string, unknown> }[] }
     const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
@@ -90,7 +119,8 @@ export async function getActiveAlerts(lat: number, lon: number): Promise<ActiveA
   } catch { return null }
 }
 
-export async function getLocalForecast(lat: number, lon: number): Promise<LocalForecast | null> {
+/** Asks NWS now. Pages call getLocalForecast; the morning page holds this itself, ten minutes by county. */
+export async function readLocalForecast(lat: number, lon: number): Promise<LocalForecast | null> {
   try {
     // The point→office lookup is effectively static for a given county centroid, so
     // cache it a week. timeoutSignal() turns a hung NWS host into a catchable reject
@@ -107,11 +137,10 @@ export async function getLocalForecast(lat: number, lon: number): Promise<LocalF
     const forecastUrl = pointsJson?.properties?.forecast
     if (!forecastUrl) return null
 
-    // The forecast itself updates ~hourly; revalidate at 1h so we don't hammer NWS.
     const forecastRes = await fetch(forecastUrl, {
       headers: { 'User-Agent': UA },
       signal: timeoutSignal(),
-      next: { revalidate: 3600 },
+      cache: 'no-store',
     })
     if (!forecastRes.ok) return null
 
@@ -155,14 +184,15 @@ export async function getLocalForecast(lat: number, lon: number): Promise<LocalF
 
 // Block 44: the hourly forecast for the same point (NWS forecastHourly), the
 // next 24 hours. Same office lookup, same honest null on any failure.
-export async function getHourlyForecast(lat: number, lon: number): Promise<NWSHour[] | null> {
+/** Asks NWS now. Pages call getHourlyForecast. */
+export async function readHourlyForecast(lat: number, lon: number): Promise<NWSHour[] | null> {
   try {
     const pointsRes = await fetch(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`, { headers: { 'User-Agent': UA }, signal: timeoutSignal(), next: { revalidate: 604800 } })
     if (!pointsRes.ok) return null
     const pointsJson = await pointsRes.json() as { properties?: { forecastHourly?: string } }
     const url = pointsJson?.properties?.forecastHourly
     if (!url) return null
-    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: timeoutSignal(), next: { revalidate: 3600 } })
+    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: timeoutSignal(), cache: 'no-store' })
     if (!res.ok) return null
     const json = await res.json() as { properties?: { periods?: RawPeriod[] } }
     return (json?.properties?.periods ?? []).slice(0, 24).map(p => ({

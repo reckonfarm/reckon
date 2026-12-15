@@ -988,6 +988,96 @@ async function main() {
         sure ? `copies kept in the ${store === 'shared' ? "platform's shared cache" : `${store} store — NOT the shared cache, so this proves one instance only`} · first load: "${first.asOf}" · "${first.oldLine}" (copy read ${Math.round((first.at - first.readAt) / 1000)} s before) · 12 s of nothing · second load: "${second.asOf}"${second.oldLine ? ` · "${second.oldLine}"` : ''} — its copy was read ${behind} s after the FIRST load began, ${Math.round((second.at - second.readAt) / 1000)} s before the second`
           : `could not confirm Custer County's morning page on both loads (shelved ${heldShelvedAt > 0}, first ${first.ok}, second ${second.ok}) — nothing judged`)
     }
+
+    // ── Block 54c — news and prices arrive on time ─────────────────────────
+    // News and Cattle each state an as-of. Then the same page with the clock a
+    // check may push forward off production (x-held-age-h, nine days): the
+    // headlines' age becomes a sentence and the sale's age is put in words.
+    // No old row is written anywhere; production ignores the header, and a run
+    // against production names that as a gap rather than passing.
+    {
+      const hdr = (extra: Record<string, string>) => ({ ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}), ...extra })
+      const read = async (extra: Record<string, string>) => {
+        const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: hdr(extra) })
+        const pg = await c.newPage()
+        await pg.goto(`/?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await pg.locator('[data-audit="morning-news"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+        await pg.locator('[data-audit="morning-cattle"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+        const txt = async (sel: string) => (await pg.locator(sel).first().isVisible().catch(() => false)) ? ((await pg.locator(sel).first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim() : ''
+        const out = {
+          fips: (await pg.locator('[data-audit="morning-public"]').getAttribute('data-fips').catch(() => null)) ?? '',
+          rows: await pg.locator('[data-audit="morning-news-row"]').count(),
+          newsAge: await txt('[data-audit="morning-news-age"]'),
+          sale: (await pg.locator('[data-audit="morning-cattle"]').getAttribute('data-status').catch(() => null)) ?? '',
+          barn: await txt('[data-audit="morning-barn"]'),
+          saleAge: await txt('[data-audit="sale-age"]'),
+        }
+        await c.close()
+        return out
+      }
+      const now = await read({})
+      const sureNow = now.fips === HELD_FIPS && now.rows > 0
+      record('54c (ruling 2): News states when its headlines were read, and Cattle names its sale date',
+        sureNow && /^(Headlines read (just now|\d+ (min|hr) ago)|These headlines are \d+ (hr|days) old\.)$/.test(now.newsAge) && (now.sale !== 'ok' || /· [A-Z][a-z]{2} \d{1,2}$/.test(now.barn)),
+        sureNow ? `News: "${now.newsAge}" · Cattle (${now.sale}): "${now.barn || 'no sale to date'}"` : `could not confirm Custer County's morning page with headlines (fips "${now.fips}", ${now.rows} headlines) — nothing judged`)
+
+      const late = await read({ 'x-held-age-h': '216' })
+      const sureLate = late.fips === HELD_FIPS && late.rows > 0
+      const pinned = /^These headlines are \d+ days old\.$/.test(late.newsAge)
+      record('54c (ruling 2): with the snapshot nine days old the headlines still stand and say so in words, and the sale says how many days ago it was',
+        sureLate && pinned && (late.sale !== 'ok' || /last reported .+ · \d+ days ago/.test(late.saleAge)),
+        !sureLate ? `could not confirm Custer County's morning page with headlines (fips "${late.fips}", ${late.rows} headlines) — nothing judged`
+          : !pinned && !BYPASS ? `CAPABILITY GAP: ${BASE} ignores the clock a check may push (production does, by design) — the old-snapshot words were not seen here: "${late.newsAge}"`
+          : `${late.rows} headlines · "${late.newsAge}" · Cattle (${late.sale}): "${late.saleAge || 'no sale to date'}"`)
+
+      // The answer the browser lists read carries the same as-of.
+      const nr = await fetch(`${BASE}/api/news?fips=${HELD_FIPS}&limit=3`, { headers: hdr({}) })
+      const nj = await nr.json().catch(() => null) as { asOf?: string | null; items?: unknown[] } | null
+      const asOfMs = Date.parse(nj?.asOf ?? '')
+      record('54c (ruling 2): the headlines the county page and Markets load carry when they were read',
+        nr.status === 200 && (nj?.items?.length ?? 0) > 0 && Number.isFinite(asOfMs) && asOfMs <= Date.now() + 60_000,
+        `/api/news ${nr.status} · ${nj?.items?.length ?? 0} headlines · as of ${nj?.asOf ?? 'nothing'}`)
+
+      // Every job route refuses a caller without the secret; with it, the watch names each job and its last good run.
+      const routes = ['news-snapshot', 'mars-snapshot', 'national-beef-snapshot', 'snapshot-watch']
+      const refused: string[] = []
+      for (const r of routes) refused.push(`${r} ${(await fetch(`${BASE}/api/cron/${r}?dry=1`, { headers: hdr({}) })).status}`)
+      record('54c (ruling 1): every snapshot route refuses a caller without the secret', refused.every(r => r.endsWith(' 401')), refused.join(' · '))
+      const secret = process.env.CRON_SECRET
+      if (!secret) record('54c (ruling 1): the hourly watch reads every snapshot job\'s last good run', false, 'CAPABILITY GAP: no CRON_SECRET in this run\'s environment — the watch was not called')
+      else {
+        const wr = await fetch(`${BASE}/api/cron/snapshot-watch`, { headers: hdr({ Authorization: `Bearer ${secret}` }) })
+        const wj = await wr.json().catch(() => null) as { watch?: { job: string; last: string | null; overdue: boolean }[] } | null
+        const w = wj?.watch ?? []
+        record('54c (ruling 1): the hourly watch reads every snapshot job\'s last good run',
+          wr.status === 200 && w.length === 3 && w.every(j => !!j.last),
+          `${wr.status} · ${w.map(j => `${j.job} last ${j.last ?? 'never'}${j.overdue ? ' — OVERDUE' : ''}`).join(' · ') || 'no answer'}`)
+
+        // The three jobs now on this scheduler: each reads its source from THIS deploy's network (a dry run — it fetches, parses and writes nothing).
+        const dry = async (route: string) => {
+          try {
+            const r = await fetch(`${BASE}/api/cron/${route}?dry=1`, { headers: hdr({ Authorization: `Bearer ${secret}` }), signal: AbortSignal.timeout(150_000) })
+            return { status: r.status, j: await r.json().catch(() => null) as { ok?: boolean; job?: string; error?: string; result?: Record<string, unknown> } | null }
+          } catch (e) { return { status: 0, j: { error: e instanceof Error ? e.message : String(e) } as { ok?: boolean; job?: string; error?: string; result?: Record<string, unknown> } } }
+        }
+        const [dn, dm, db] = await Promise.all([dry('news-snapshot'), dry('mars-snapshot'), dry('national-beef-snapshot')])
+        const nres = dn.j?.result as { dryRun?: boolean; feeds?: { id: string; ok: boolean; items: number }[]; rows?: number; written?: number } | undefined
+        const feeds = nres?.feeds ?? []
+        record('54c (PK\'s ruling): the hourly news job reads its feeds from here, without AgDaily, and a dry run writes nothing',
+          dn.status === 200 && dn.j?.job === 'news-snapshot' && nres?.dryRun === true && nres.written === 0 && (nres.rows ?? 0) > 0 && feeds.length === 10 && !feeds.some(f => f.id === 'agdaily') && feeds.every(f => f.ok),
+          dn.status === 200 ? `${nres?.rows ?? 0} headlines a run would bring in · ${feeds.filter(f => f.ok).length} of ${feeds.length} feeds answered${feeds.some(f => !f.ok) ? ` — NOT: ${feeds.filter(f => !f.ok).map(f => f.id).join(', ')}` : ''}` : `${dn.status} · ${dn.j?.error ?? 'no answer'}`)
+        const mres = (dm.j?.result as { prices?: { dryRun?: boolean; barns?: { slug: string; ok: boolean; report_date?: string; rows?: number; err?: string }[]; written?: number } } | undefined)?.prices
+        const barns = mres?.barns ?? []
+        record('54c (PK\'s ruling): the weekday sale-report job reads every barn from here, and a dry run writes nothing',
+          dm.status === 200 && dm.j?.job === 'mars-snapshot' && mres?.dryRun === true && mres.written === 0 && barns.length > 0 && barns.every(b => b.ok),
+          dm.status === 200 ? barns.map(b => b.ok ? `${b.slug} ${b.report_date ?? ''} ${b.rows ?? 0} rows` : `${b.slug} FAILED: ${b.err ?? ''}`).join(' · ') : `${dm.status} · ${dm.j?.error ?? 'no answer'}`)
+        const bres = db.j?.result as { dryRun?: boolean; sources?: { slug: string; ok: boolean; rows: number; err?: string }[]; rows?: number; written?: number } | undefined
+        const srcs = bres?.sources ?? []
+        record('54c (PK\'s ruling): the national beef job reads both reports from here, and a dry run writes nothing',
+          db.status === 200 && db.j?.job === 'national-beef-snapshot' && bres?.dryRun === true && bres.written === 0 && srcs.length > 0 && srcs.every(x => x.ok),
+          db.status === 200 ? srcs.map(x => x.ok ? `${x.slug} ${x.rows} rows` : `${x.slug} FAILED: ${x.err ?? ''}`).join(' · ') : `${db.status} · ${db.j?.error ?? 'no answer'}`)
+      }
+    }
   } catch (e) {
     record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
   } finally {

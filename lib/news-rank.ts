@@ -43,6 +43,8 @@ export interface NewsResponse {
    */
   total?: number
   region: string | null
+  /** ISO — when this copy was read from its sources (the snapshot's last good run, or the live read). */
+  asOf?: string | null
   error?: boolean
   sources?: { id: string; name: string; ok: boolean; count: number }[]
 }

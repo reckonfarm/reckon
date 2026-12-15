@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Card } from './ui/Card'
 import { Heading } from './ui/Heading'
 import { Badge } from './ui/Badge'
+import { newsAge } from '@/lib/age'
 import {
   diversifyLead,
   rankItems,
@@ -28,7 +29,7 @@ export type { NewsItem, NewsResponse }
 type State =
   | { phase: 'loading' }
   | { phase: 'error' }
-  | { phase: 'ready'; items: NewsItem[]; region: string | null }
+  | { phase: 'ready'; items: NewsItem[]; region: string | null; asOf: string | null }
 
 const NO_ITEMS: NewsItem[] = []
 const LOCAL_PAGE = 4
@@ -403,7 +404,7 @@ export default function MarketsNews({ fips }: { fips?: string | null }) {
           setState({ phase: 'error' })
           return
         }
-        setState({ phase: 'ready', items: data.items ?? [], region: data.region ?? null })
+        setState({ phase: 'ready', items: data.items ?? [], region: data.region ?? null, asOf: data.asOf ?? null })
       } catch {
         setState({ phase: 'error' })
       }
@@ -419,6 +420,7 @@ export default function MarketsNews({ fips }: { fips?: string | null }) {
   // reference so the memo doesn't recompute while loading/erroring.
   const items = state.phase === 'ready' ? state.items : NO_ITEMS
   const region = state.phase === 'ready' ? state.region : null
+  const age = state.phase === 'ready' ? newsAge(state.asOf) : null
   const ranked = useMemo(() => rankItems(items), [items])
   const filtered = useMemo(
     () => (filter === 'all' ? ranked : ranked.filter(it => it.categories.has(filter))),
@@ -453,6 +455,9 @@ export default function MarketsNews({ fips }: { fips?: string | null }) {
           <EmptyPanel />
         ) : (
           <>
+            {age && (
+              <p className={age.old ? 'mb-3 font-dm-sans text-[17px] font-semibold text-amber-900' : 'mb-3 font-dm-sans text-[14px] text-secondary-ink'} data-audit="news-age" data-old={age.old ? 'true' : 'false'}>{age.line}</p>
+            )}
             <FilterBar active={filter} onChange={changeFilter} />
             {filtered.length === 0 ? (
               <FilterEmptyPanel label={activeLabel} onClear={() => changeFilter('all')} />

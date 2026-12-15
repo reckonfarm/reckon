@@ -10,14 +10,12 @@ name: National beef snapshot
 # so USDA's post-publication corrections re-write their week's rows). Idempotent
 # upserts on (report_slug, metric, week_ending) — extra runs never duplicate.
 #
-# NOTE: a scheduled workflow only fires on the DEFAULT branch — this does nothing until
-# merged to main (intended; we seed manually until then).
+# MANUAL BACKUP ONLY (Block 54c). The schedule is Vercel's: /api/cron/national-beef-snapshot,
+# Tue and Sat 05:00 UTC, in vercel.json. This workflow has no schedule, so two schedulers never
+# write at once; run it by hand if the scheduled job is down.
 
 on:
-  schedule:
-    - cron: '0 5 * * 2'   # Tue 05:00 UTC — catches Monday's 5-Area publish + OKC sale
-    - cron: '0 5 * * 6'   # Sat 05:00 UTC — corrections pass over the trailing window
-  workflow_dispatch: {}   # manual trigger (on-demand refresh once on the default branch)
+  workflow_dispatch: {}   # manual trigger only
 
 concurrency:
   group: national-beef-snapshot

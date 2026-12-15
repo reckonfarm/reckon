@@ -338,8 +338,12 @@ async function newestIngestedMs(): Promise<number> {
 }
 
 
-/** The candidate list for a state (null = no region), in the legacy order. `error` only when every source failed. */
-export async function gatherNews(state: string | null): Promise<{ items: NewsItem[]; sources: SourceStatus[]; error: boolean }> {
+/**
+ * The candidate list for a state (null = no region), in the legacy order.
+ * `asOf` is when the copy was read from its sources — the snapshot's last good
+ * run, or now for the live feeds. `error` only when there is nothing at all.
+ */
+export async function gatherNews(state: string | null): Promise<{ items: NewsItem[]; sources: SourceStatus[]; error: boolean; asOf: string | null }> {
   const boostTerms = boostTermsForState(state)
 
   // Prefer the pre-tagged snapshot (the full, richer tagged feed set, sourced off
@@ -349,15 +353,24 @@ export async function gatherNews(state: string | null): Promise<{ items: NewsIte
   const freshMs = await newestIngestedMs()
   if (freshMs > 0 && Date.now() - freshMs < TABLE_STALE_MS) {
     const table = await readNewsFromTable(state, boostTerms)
-    if (table && table.items.length > 0) return { items: table.items, sources: table.sources, error: false }
+    if (table && table.items.length > 0) return { items: table.items, sources: table.sources, error: false, asOf: new Date(freshMs).toISOString() }
   }
 
   // ── fallback: original live-fetch path (unchanged) ──────────────────────────
   const results = await Promise.all(NEWS_SOURCES.map(s => fetchFeed(s, state, boostTerms)))
   const sources = results.map(r => r.status)
 
-  // All feeds failed → honest error, never cached.
-  if (sources.every(s => !s.ok)) return { items: [], sources, error: true }
+  // All feeds failed. A late snapshot is still the last good copy (Block 54c,
+  // ruling 2): it stands, carrying its true age, and the page says how old it
+  // is. Only with no copy at all is this an error — honest, never cached.
+  if (sources.every(s => !s.ok)) {
+    if (freshMs > 0) {
+      const late = await readNewsFromTable(state, boostTerms)
+      if (late && late.items.length > 0) return { items: late.items, sources: late.sources, error: false, asOf: new Date(freshMs).toISOString() }
+    }
+    return { items: [], sources, error: true, asOf: null }
+  }
+  const readNow = new Date().toISOString()
 
   // Combine, dedup (regional/recency-best copy wins), recency within boost tier.
   const combined = results.flatMap(r => r.items)
@@ -376,5 +389,5 @@ export async function gatherNews(state: string | null): Promise<{ items: NewsIte
     seen.add(lk)
     items.push(it)
   }
-  return { items, sources, error: false }
+  return { items, sources, error: false, asOf: readNow }
 }
