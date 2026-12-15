@@ -3,8 +3,8 @@
 // Fetches the fresh anchor barns from the USDA AMS Market News API (marsapi) and UPSERTS
 // one row per barn into public.mars_price_snapshots (migration 024) — the HerdEstimate's
 // price source. PUBLIC reference data, so it writes with the SERVICE-ROLE client (never the
-// SSR/anon client). Runs OFF the Vercel request path (GitHub Actions — the Azure-IP probe
-// confirmed marsapi is reachable from runners, unlike RMA; or locally to seed). Mirrors
+// SSR/anon client). Block 54c: runs on Vercel's scheduler (/api/cron/mars-snapshot, weekdays
+// 05:00 UTC); the GitHub workflow is the manual backup, and it seeds locally. Mirrors
 // scripts/news-snapshot.ts (own client, idempotent upsert, --dry-run, ingested_at heartbeat).
 //
 //   Local seed:  npx tsx scripts/mars-snapshot.ts

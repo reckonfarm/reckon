@@ -1,18 +1,14 @@
-// Block 54c: tried from Vercel's network on a preview, three dry runs of three — AgDaily
-// timed out every time (138 rows against 145 from GitHub or a laptop). So this job has NOT
-// moved to Vercel's scheduler: it would change which rows exist. /api/cron/news-snapshot is
-// the dry-run probe that proved it and is on no schedule.
+// Block 54c: on Vercel's scheduler, hourly (/api/cron/news-snapshot), WITHOUT AgDaily. Tried
+// from Vercel's network on a preview, three dry runs of three, AgDaily timed out every time;
+// PK ruled the job moves without it. It is out of the list below, so the schedule and the
+// manual backup (the script, the GitHub workflow's manual run) read the same ten feeds and
+// can never write different rows. AgDaily rows already in the table are left alone.
 // ─── News snapshot writer (Slice 0 — data layer only) ────────────────────────────
 //
-// Runs OFF Vercel (GitHub Actions, or locally for seeding) where feeds that 403 /
-// time out on Vercel's datacenter egress (e.g. AgDaily) come through clean. Fetches
-// its OWN curated feed list (defined HERE — it deliberately does NOT import
+// Fetches its OWN curated feed list (defined HERE — it deliberately does NOT import
 // lib/news-sources.ts, so the live route's 3-feed whitelist stays frozen), runs the
 // relevance + scope + locality "brain", dedups keeping the most-local copy, and
 // UPSERTS one row per headline into public.news_items (idempotent on link).
-//
-// NOTHING reads news_items yet. The live news path (app/api/news/route.ts) is
-// untouched. Wiring a reader is a later, separate slice.
 //
 //   Local seed:  npx tsx scripts/news-snapshot.ts
 //   CI:          same, with SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY in the env.
@@ -25,8 +21,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 // scope is stamped from the source tier, no text analysis. `states` is the source's
 // coverage, used only by the locality brain's confidence check. national feeds are
 // keyword-gated; state/regional feeds are trusted (relaxed gate) — they're already
-// ag outlets. The first three match the live route; the rest are the verified adds
-// (AgDaily included — reachable here via Actions egress, not via Vercel).
+// ag outlets. The first three match the live route; the rest are the verified adds.
 
 type Scope = 'national' | 'state' | 'regional'
 
@@ -43,7 +38,6 @@ const FEEDS: Feed[] = [
   { id: 'beef-magazine', name: 'Beef Magazine', url: 'https://www.beefmagazine.com/rss.xml', scope: 'national', states: [] },
   { id: 'beef-central', name: 'Beef Central', url: 'https://www.beefcentral.com/feed/', scope: 'national', states: [] },
   { id: 'brownfield', name: 'Brownfield Ag News', url: 'https://www.brownfieldagnews.com/feed/', scope: 'national', states: [] },
-  { id: 'agdaily', name: 'AgDaily', url: 'https://www.agdaily.com/feed/', scope: 'national', states: [] },
   // ── regional (multi-state; trusted) ──
   { id: 'tsln', name: 'Tri-State Livestock News', url: 'https://www.tsln.com/feed/', scope: 'regional', states: ['MT', 'ND', 'SD', 'WY', 'NE'] },
   { id: 'western-ag', name: 'Western Ag Reporter', url: 'https://www.westernagreporter.com/feed/', scope: 'regional', states: ['MT', 'WY', 'ND', 'SD'] },

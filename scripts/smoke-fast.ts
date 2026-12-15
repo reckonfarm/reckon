@@ -1052,6 +1052,30 @@ async function main() {
         record('54c (ruling 1): the hourly watch reads every snapshot job\'s last good run',
           wr.status === 200 && w.length === 3 && w.every(j => !!j.last),
           `${wr.status} · ${w.map(j => `${j.job} last ${j.last ?? 'never'}${j.overdue ? ' — OVERDUE' : ''}`).join(' · ') || 'no answer'}`)
+
+        // The three jobs now on this scheduler: each reads its source from THIS deploy's network (a dry run — it fetches, parses and writes nothing).
+        const dry = async (route: string) => {
+          try {
+            const r = await fetch(`${BASE}/api/cron/${route}?dry=1`, { headers: hdr({ Authorization: `Bearer ${secret}` }), signal: AbortSignal.timeout(150_000) })
+            return { status: r.status, j: await r.json().catch(() => null) as { ok?: boolean; job?: string; error?: string; result?: Record<string, unknown> } | null }
+          } catch (e) { return { status: 0, j: { error: e instanceof Error ? e.message : String(e) } as { ok?: boolean; job?: string; error?: string; result?: Record<string, unknown> } } }
+        }
+        const [dn, dm, db] = await Promise.all([dry('news-snapshot'), dry('mars-snapshot'), dry('national-beef-snapshot')])
+        const nres = dn.j?.result as { dryRun?: boolean; feeds?: { id: string; ok: boolean; items: number }[]; rows?: number; written?: number } | undefined
+        const feeds = nres?.feeds ?? []
+        record('54c (PK\'s ruling): the hourly news job reads its feeds from here, without AgDaily, and a dry run writes nothing',
+          dn.status === 200 && dn.j?.job === 'news-snapshot' && nres?.dryRun === true && nres.written === 0 && (nres.rows ?? 0) > 0 && feeds.length === 10 && !feeds.some(f => f.id === 'agdaily') && feeds.every(f => f.ok),
+          dn.status === 200 ? `${nres?.rows ?? 0} headlines a run would bring in · ${feeds.filter(f => f.ok).length} of ${feeds.length} feeds answered${feeds.some(f => !f.ok) ? ` — NOT: ${feeds.filter(f => !f.ok).map(f => f.id).join(', ')}` : ''}` : `${dn.status} · ${dn.j?.error ?? 'no answer'}`)
+        const mres = (dm.j?.result as { prices?: { dryRun?: boolean; barns?: { slug: string; ok: boolean; report_date?: string; rows?: number; err?: string }[]; written?: number } } | undefined)?.prices
+        const barns = mres?.barns ?? []
+        record('54c (PK\'s ruling): the weekday sale-report job reads every barn from here, and a dry run writes nothing',
+          dm.status === 200 && dm.j?.job === 'mars-snapshot' && mres?.dryRun === true && mres.written === 0 && barns.length > 0 && barns.every(b => b.ok),
+          dm.status === 200 ? barns.map(b => b.ok ? `${b.slug} ${b.report_date ?? ''} ${b.rows ?? 0} rows` : `${b.slug} FAILED: ${b.err ?? ''}`).join(' · ') : `${dm.status} · ${dm.j?.error ?? 'no answer'}`)
+        const bres = db.j?.result as { dryRun?: boolean; sources?: { slug: string; ok: boolean; rows: number; err?: string }[]; rows?: number; written?: number } | undefined
+        const srcs = bres?.sources ?? []
+        record('54c (PK\'s ruling): the national beef job reads both reports from here, and a dry run writes nothing',
+          db.status === 200 && db.j?.job === 'national-beef-snapshot' && bres?.dryRun === true && bres.written === 0 && srcs.length > 0 && srcs.every(x => x.ok),
+          db.status === 200 ? srcs.map(x => x.ok ? `${x.slug} ${x.rows} rows` : `${x.slug} FAILED: ${x.err ?? ''}`).join(' · ') : `${db.status} · ${db.j?.error ?? 'no answer'}`)
       }
     }
   } catch (e) {

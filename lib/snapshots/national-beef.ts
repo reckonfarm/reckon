@@ -3,8 +3,8 @@
 // Fetches the two national benchmark reports from USDA APIs and UPSERTS one row per
 // (report_slug, metric, week_ending) into public.national_beef_snapshots (migration
 // 032) — the Markets view's national card. PUBLIC reference data → SERVICE-ROLE client.
-// Runs OFF the Vercel request path (GitHub Actions national-beef-snapshot.yml, or
-// locally to seed). Mirrors scripts/mars-snapshot.ts (own client, idempotent upsert,
+// Block 54c: runs on Vercel's scheduler (/api/cron/national-beef-snapshot, Tue and Sat
+// 05:00 UTC); the GitHub workflow is the manual backup, and it seeds locally. Mirrors scripts/mars-snapshot.ts (own client, idempotent upsert,
 // --dry-run, heartbeat).
 //
 //   Local seed:  npx tsx scripts/national-beef-snapshot.ts

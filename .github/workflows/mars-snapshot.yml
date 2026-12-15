@@ -10,16 +10,13 @@ name: MARS price snapshot
 # (the heartbeat). Freshness is ROW-LEVEL (newest report_date in the priced section), never
 # the catalog/publish date.
 
+# MANUAL BACKUP ONLY (Block 54c). The schedule is Vercel's: /api/cron/mars-snapshot, weekdays
+# 05:00 UTC, in vercel.json — late MT evening, after the Tue/Wed/Thu sales post. This workflow
+# has no schedule, so two schedulers never write at once; run it by hand if the scheduled job
+# is down. NOT twice in a day for the second step: the herd-value history row is keyed by the day.
+
 on:
-  schedule:
-    # Weekdays at 05:00 UTC (~11 PM MDT / 10 PM MST) — late MT evening, AFTER the Tue/Wed/Thu
-    # sales post (observed posts ran as late as ~7:40 PM MT). The Tue sale (1773) is caught by
-    # the Wed-UTC run, Wed (1774) by Thu, Thu (1777) by Fri; the Mon/Tue runs are harmless
-    # no-op re-upserts (weekly sales; idempotent). GitHub cron is UTC, no DST shift.
-    # NOTE: a scheduled workflow only fires on the DEFAULT branch — this does nothing until
-    # merged to main (intended; we seed manually until then).
-    - cron: '0 5 * * 1-5'
-  workflow_dispatch: {}   # manual trigger (on-demand refresh once on the default branch)
+  workflow_dispatch: {}   # manual trigger only
 
 # Avoid overlapping runs clobbering each other.
 concurrency:

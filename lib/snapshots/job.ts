@@ -5,8 +5,8 @@ import { createServiceClient } from '@/lib/supabase'
 
 // ─── A snapshot job on Vercel's scheduler (Block 54c) ────────────────────────
 // News and the sale prices ran on GitHub's scheduler, which is best-effort and
-// was not keeping them: news every 30 minutes ran six times in three and a
-// half days. Each job is now a route under /api/cron that calls the SAME
+// was not keeping them: news, asked for every 30 minutes, ran six times in
+// three and a half days. Each job is now a route under /api/cron that calls the SAME
 // function its script calls (lib/snapshots/<job>.ts), on a scheduler that
 // keeps the minute. This file is what every such route shares:
 //
@@ -33,7 +33,7 @@ export interface SnapshotJob {
 
 // The jobs this scheduler runs. vercel.json carries the same times; a job added there is added here.
 export const SNAPSHOT_JOBS: Record<'news' | 'mars' | 'nationalBeef', SnapshotJob> = {
-  news: { name: 'news-snapshot', heartbeat: { table: 'news_items', column: 'ingested_at' }, due: { minutes: [0, 30], hours: 'every', days: 'every' } },
+  news: { name: 'news-snapshot', heartbeat: { table: 'news_items', column: 'ingested_at' }, due: { minutes: [0], hours: 'every', days: 'every' } },
   mars: { name: 'mars-snapshot', heartbeat: { table: 'mars_price_snapshots', column: 'ingested_at' }, due: { minutes: [0], hours: [5], days: [1, 2, 3, 4, 5] } },
   // Its rows are stamped only when a week is first written, so its heartbeat moves weekly, not per run: ten days quiet is two missed weeks.
   nationalBeef: { name: 'national-beef-snapshot', heartbeat: { table: 'national_beef_snapshots', column: 'ingested_at' }, due: { quietHours: 240 } },
