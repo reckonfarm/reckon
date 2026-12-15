@@ -7,6 +7,7 @@ import { ACTIVITY_TYPES, describeEvent, quantityOf, standingRows } from '@/lib/a
 import type { RanchView } from '@/lib/ranch-view'
 import { LOT_CLASS_LABELS, type LotClass } from '@/lib/herd'
 import { summarizeHay, sinceCount, type HayEntry, type HayLedger } from '@/lib/hay/queries'
+import { hayNumber } from '@/lib/hay/explain'
 import type { TurnoutState } from '@/lib/hay/turnout'
 import type { PlaceRow } from '@/lib/places/rows'
 import type { PlaceHistory, PlaceMemory } from '@/lib/places/history'
@@ -126,8 +127,7 @@ export function exampleRanch(): ExampleRanch {
     if (r.type === 'hay_inventory' && !str(p.as_of)) continue
     hayEntries.push({ id: r.id, type: r.type as HayEntry['type'], ts: r.ts, bales, place_id: str(p.place_id), herd_lot_id: str(p.herd_lot_id), as_of: str(p.as_of) })
   }
-  const anchor = hayEntries.filter(e => e.type === 'hay_inventory').sort((a, b) => (b.as_of ?? '').localeCompare(a.as_of ?? '') || b.ts.localeCompare(a.ts))[0] ?? null
-  const entries = sinceCount(hayEntries, anchor?.as_of ?? null).sort((a, b) => a.ts.localeCompare(b.ts))
+  const entries = sinceCount(hayEntries).sort((a, b) => a.ts.localeCompare(b.ts))
   const hay: HayLedger = { entries, summary: summarizeHay(entries) }
 
   const turnouts = standing(events).filter(r => r.type === 'turnout' && str(r.payload.date)).map(r => ({ id: r.id, date: str(r.payload.date)!, setAt: r.ts })).sort((a, b) => b.setAt.localeCompare(a.setAt))
@@ -149,14 +149,6 @@ export function exampleView(): RanchView {
   for (const l of lots) { const e = by.get(l.class) ?? { head: 0, bunches: 0 }; e.head += l.head_count; e.bunches += 1; by.set(l.class, e) }
   const head = lots.length ? { total: lots.reduce((n, l) => n + l.head_count, 0), bunches: lots.length, byClass: [...by.entries()].sort((a, b) => b[1].head - a[1].head).map(([k, v]) => ({ label: LOT_CLASS_LABELS[k as LotClass] ?? k, head: v.head, bunches: v.bunches })) } : null
   const s = hay.summary
-  const r = s.runOut
-  const hayNumber = s.onHand ? {
-    onHand: s.onHand.bales, baselineAsOf: s.onHand.baseline.asOf, countedBales: s.onHand.baseline.bales, stackedSince: s.onHand.stackedSince.bales, fedSince: s.onHand.fedSince.bales,
-    daysLeft: r.date ? r.daysLeft : null,
-    withheld: r.date ? null : (r.withheld === 'no_baseline' ? null : (r.withheld ?? null)),
-    rate: s.burnRate ? { balesPerDay: s.burnRate.balesPerDay, windowDays: s.burnRate.windowDays, daysWithEntries: s.burnRate.daysWithEntries, bales: s.burnRate.bales } : null,
-    fedThisSeason: s.fed ? { bales: s.fed.bales, entries: s.fed.entries, days: s.fed.days } : null,
-  } : null
   // Rain this season on the ranch's places — no county normal: the example ranch has no county.
   const { rows } = exampleRanch()
   const year = exampleRanch().today.slice(0, 4)
@@ -164,7 +156,7 @@ export function exampleView(): RanchView {
   const rainNumber = rain.length ? { recorded: Math.round(rain.reduce((n, x) => n + num(x.payload.inches)!, 0) * 100) / 100, entries: rain.length, places: new Set(rain.map(x => str(x.payload.place_id)).filter(Boolean)).size, normal: null, normalSource: null, year } : null
   const acres = new Map<string, { acres: number; places: number }>()
   for (const p of places) { if (typeof p.acres !== 'number') continue; const e = acres.get(p.kind) ?? { acres: 0, places: 0 }; e.acres += p.acres; e.places += 1; acres.set(p.kind, e) }
-  return { head, hay: hayNumber, rain: rainNumber, acresByKind: [...acres.entries()].map(([kind, v]) => ({ kind, ...v })) }
+  return { head, hay: hayNumber(s), rain: rainNumber, acresByKind: [...acres.entries()].map(([kind, v]) => ({ kind, ...v })) }
 }
 
 /** The record (listActivity's shape), filtered in memory. One page: the example is small. */

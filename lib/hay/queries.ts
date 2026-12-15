@@ -33,6 +33,7 @@ export interface HayEntry {
   place_id: string | null
   herd_lot_id: string | null // hay_fed only
   as_of: string | null       // hay_inventory only, 'YYYY-MM-DD' ranch day
+  made?: string | null       // ISO — when the record was made on the phone (events.created_at); breaks a tie on ts
 }
 
 export interface Provenanced {
@@ -54,27 +55,33 @@ export interface Baseline {
   bales: number
   asOf: string               // 'YYYY-MM-DD'
   loggedAt: string           // ISO ts of the hay_inventory entry
+  /** Block 58. 'moment': the count was logged for its own day, so it is the hay
+   *  at that instant and only later work moves it. 'day': it was logged for a
+   *  day other than its own timestamp's, so there is no clock time to cut on
+   *  and that whole day's work counts as after it. */
+  cut: 'moment' | 'day'
 }
 
 export interface OnHand {
-  bales: number              // baseline + stackedSince − fedSince (may go negative — say so, don't hide it)
+  bales: number              // baseline + stackedSince − fedSince, "since" = afterCount (may go negative — say so, don't hide it)
   baseline: Baseline
   stackedSince: Provenanced
   fedSince: Provenanced
 }
 
-// A run-out date is a PROJECTION, never a fact. It exists only when BOTH a
-// counted baseline exists AND feeding has been logged on at least
-// MIN_FEED_DAYS distinct days — and it always carries its basis. Thin data
-// gets the burn rate alone and no date.
+// A run-out date is a PROJECTION, never a fact. It exists only when a counted
+// baseline exists AND the trailing window has feeding on at least
+// MIN_WINDOW_FEED_DAYS of its days AND the answer is no more than
+// MAX_RUNOUT_DAYS out — and it always carries its basis. Anything less gets
+// the on-hand number and NOT_ENOUGH_FEEDING: no date, no days.
 export interface RunOut {
   date: string               // 'YYYY-MM-DD' ranch day the stack reaches zero at this rate
   daysLeft: number           // onHand ÷ balesPerDay, rounded down
   basis: {
     balesPerDay: number
     windowDays: number
-    daysWithEntries: number  // of the window
-    feedDaysLogged: number   // distinct feeding days overall — the gate
+    daysWithEntries: number  // of the window — the gate
+    feedDaysLogged: number   // distinct feeding days since the count
     onHandBales: number
     baselineAsOf: string
   }
@@ -83,7 +90,7 @@ export interface RunOut {
 
 export type RunOutVerdict =
   | RunOut
-  | { date?: undefined; withheld: 'no_baseline' | 'thin_feeding' | 'no_recent_feeding' | 'nothing_left' }
+  | { date?: undefined; withheld: 'no_baseline' | 'not_enough_feeding' | 'nothing_left' }
 
 export interface HaySummary {
   stacked: Provenanced | null
@@ -101,7 +108,17 @@ export interface HayLedger {
 }
 
 export const BURN_WINDOW_DAYS = 14
+/** Block 58: the run-out gate. A rate divided over fourteen days needs feeding
+ *  on at least this many of them — one feeding day in fourteen once said
+ *  3,472 days left. */
+export const MIN_WINDOW_FEED_DAYS = 5
+/** Block 58: a run-out further out than this is not an answer; it never renders. */
+export const MAX_RUNOUT_DAYS = 400
+/** Distinct feeding days under which the turnout plan (lib/hay/plan) says it
+ *  will sharpen. No longer the run-out gate — that is MIN_WINDOW_FEED_DAYS. */
 export const MIN_FEED_DAYS = 7
+/** The one line every surface shows in place of a date or a days-left. */
+export const NOT_ENOUGH_FEEDING = 'Not enough recent feeding to say how long.'
 
 const EMPTY: HayLedger = {
   entries: [],
@@ -112,6 +129,7 @@ interface EventRow {
   id: string
   type: string
   ts: string
+  created_at?: string | null
   payload: Record<string, unknown> | null
 }
 
@@ -138,6 +156,7 @@ function toEntry(r: EventRow): HayEntry | null {
     place_id: str(p.place_id),
     herd_lot_id: str(p.herd_lot_id),
     as_of,
+    made: r.created_at ?? null,
   }
 }
 
@@ -161,10 +180,10 @@ export const HAY_ROW_CAP = 1000
 // 390 on hand and withholds the date for thin feeding. Overstated by the
 // entire Nov–Dec feed, in the one season the number matters.
 //
-// So the floor is the counted baseline's own ranch day: hay reads the whole
-// ledger back to the last count and no further. That is the same window the
-// on-hand arithmetic already used ("+ added − fed since that count"), so the
-// read and the equation now agree by construction, and nothing resets at
+// So the floor is the count that stands: hay reads the whole ledger back to
+// the last count and no further. That is the same window the on-hand
+// arithmetic uses ("+ added − fed since that count" — afterCount, below), so
+// the read and the equation agree by construction, and nothing resets at
 // midnight on New Year's Eve.
 //
 // `sinceWithoutBaseline` is the fallback floor, used ONLY when no count exists
@@ -180,27 +199,29 @@ export async function getHayLedger(
     // its replacement does; a void counts for nothing. Never applied twice.
     const hay = () => effective(supabase
       .from('events')
-      .select('id, type, ts, payload')
+      .select('id, type, ts, created_at, payload')
       .in('type', [...HAY_EVENT_TYPES])
       .eq('payload->>source', 'manual'))
 
     // The anchor first, so the floor can be its day. Ordered exactly the way
-    // summarizeHay picks the baseline — latest as_of, ties to the latest
-    // logged — so the row that sets the floor is the row that anchors the
-    // arithmetic. A correction to a count is followed here too: `effective`
+    // standingCount picks the baseline — latest as_of, then latest work time,
+    // then latest made, then id — so the row that sets the floor is the row
+    // that anchors the arithmetic. A correction to a count is followed here too: `effective`
     // returns the count that currently stands, not the one it replaced.
     const { data: anchorRows } = await effective(supabase
       .from('events')
-      .select('id, type, ts, payload')
+      .select('id, type, ts, created_at, payload')
       .eq('type', 'hay_inventory')
       .eq('payload->>source', 'manual'))
       .order('payload->>as_of', { ascending: false })
       .order('ts', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(1)
     const anchor = ((anchorRows ?? []) as EventRow[])[0] ?? null
     const anchorAsOf = anchor ? str((anchor.payload ?? {}).as_of) : null
 
-    // Read from the day BEFORE the count and let dayKey do the exact cut
+    // Read from the day BEFORE the count and let afterCount do the exact cut
     // below: the floor is a UTC instant and the count is a ranch day, and
     // half a day of slack is cheaper than dropping a real feeding to a
     // timezone edge.
@@ -217,27 +238,71 @@ export async function getHayLedger(
     // earlier than its own timestamp, or one that fell to the row cap.
     if (anchor && !rows.some(r => r.id === anchor.id)) rows.push(anchor)
 
-    const entries = sinceCount(rows.map(toEntry).filter((e): e is HayEntry => e !== null), anchorAsOf)
+    const entries = sinceCount(rows.map(toEntry).filter((e): e is HayEntry => e !== null))
     return { entries, summary: summarizeHay(entries, opts.now) }
   } catch {
     return EMPTY
   }
 }
 
-// The exact cut the read is bounded by, on the RANCH day — the same day
-// comparison summarizeHay uses for "fed since the count", so the read and the
-// arithmetic cannot disagree. Counts themselves are never trimmed: the
-// baseline is the anchor, and a count logged for a day before its own
-// timestamp must survive its own floor. Pure, so the harness can lock it.
-export function sinceCount(entries: HayEntry[], anchorAsOf: string | null): HayEntry[] {
-  if (!anchorAsOf) return entries
-  return entries.filter(e => e.type === 'hay_inventory' || dayKey(e.ts) >= anchorAsOf)
+// ─── Block 58: a count is the hay at that moment ──────────────────────────────
+//
+// A count used to be a DAY and a feeding an instant, so every feeding on the
+// count's day was subtracted from it — including the ones the man had already
+// fed before he walked the stack. Fed 1, counted 200, read 199. Most counts
+// come after the day's feeding, not before it.
+//
+// ONE order and ONE comparison, used by the read (sinceCount) and by the
+// arithmetic (summarizeHay), so they cannot disagree.
+
+const at = (e: HayEntry) => Date.parse(e.ts)
+const madeAt = (e: HayEntry) => (e.made ? Date.parse(e.made) : 0)
+
+/** Which of two lines came first: work time, then the moment it was made on
+ *  the phone (073), then id. Never zero for two different lines. */
+export function hayOrder(a: HayEntry, b: HayEntry): number {
+  return at(a) - at(b) || madeAt(a) - madeAt(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+/** The count that stands as the baseline: the latest day counted for; two for
+ *  the same day → the later one by hayOrder. A corrected count carries the
+ *  work time of the count it replaced; a voided one is not handed in at all,
+ *  so the count before it stands (lib/ledger-effective). */
+export function standingCount(entries: HayEntry[]): HayEntry | null {
+  let best: HayEntry | null = null
+  for (const e of entries) {
+    if (e.type !== 'hay_inventory' || !e.as_of) continue
+    if (!best || e.as_of > best.as_of! || (e.as_of === best.as_of && hayOrder(e, best) > 0)) best = e
+  }
+  return best
+}
+
+/** A count logged for its own day has a clock time to cut on. One logged for
+ *  any other day (back-dated) does not — only the day it names. */
+export const countCut = (c: HayEntry): Baseline['cut'] => (c.as_of === dayKey(c.ts) ? 'moment' : 'day')
+
+/** THE comparison: does this line change the balance the count set?
+ *  'moment' → only work strictly after the count, by hayOrder.
+ *  'day'    → work on or after the ranch day the count names. */
+export function afterCount(e: HayEntry, count: HayEntry): boolean {
+  if (e.id === count.id) return false
+  return countCut(count) === 'moment' ? hayOrder(e, count) > 0 : dayKey(e.ts) >= count.as_of!
+}
+
+// The exact cut the read is bounded by — afterCount, the same comparison
+// summarizeHay uses for "fed since the count". Counts themselves are never
+// trimmed: the baseline is the anchor, and a count logged for a day before its
+// own timestamp must survive its own floor. Pure, so the harness can lock it.
+export function sinceCount(entries: HayEntry[]): HayEntry[] {
+  const count = standingCount(entries)
+  if (!count) return entries
+  return entries.filter(e => e.type === 'hay_inventory' || afterCount(e, count))
 }
 
 // Pure: entries (any order) → summary. Exported so the harness can lock it
 // without a database.
 export function summarizeHay(input: HayEntry[], nowMs: number = Date.now()): HaySummary {
-  const entries = [...input].sort((a, b) => a.ts.localeCompare(b.ts))
+  const entries = [...input].sort(hayOrder)
   if (entries.length === 0) return EMPTY.summary
 
   const stackedRows = entries.filter(e => e.type === 'bales_stacked')
@@ -279,21 +344,19 @@ export function summarizeHay(input: HayEntry[], nowMs: number = Date.now()): Hay
     }
   }
 
-  // Baseline = the most recent COUNT (latest as_of; ties → latest logged).
-  let baseline: Baseline | null = null
-  if (invRows.length > 0) {
-    const latest = invRows.reduce((best, e) =>
-      (e.as_of! > best.as_of!) || (e.as_of === best.as_of && e.ts > best.ts) ? e : best)
-    baseline = { bales: latest.bales, asOf: latest.as_of!, loggedAt: latest.ts }
-  }
+  // Baseline = the count that stands (standingCount).
+  const count = standingCount(invRows)
+  const baseline: Baseline | null = count
+    ? { bales: count.bales, asOf: count.as_of!, loggedAt: count.ts, cut: countCut(count) }
+    : null
 
-  // On hand: baseline + stacked since − fed since, where "since" is the
-  // baseline's ranch day (inclusive). Only ever with a baseline.
+  // On hand: baseline + stacked since − fed since, where "since" is
+  // afterCount — the same comparison the read is cut by. Only ever with a
+  // baseline.
   let onHand: OnHand | null = null
-  if (baseline) {
-    const asOf = baseline.asOf
-    const stackedSince = sum(stackedRows.filter(e => dayKey(e.ts) >= asOf))
-    const fedSince = sum(fedRows.filter(e => dayKey(e.ts) >= asOf))
+  if (baseline && count) {
+    const stackedSince = sum(stackedRows.filter(e => afterCount(e, count)))
+    const fedSince = sum(fedRows.filter(e => afterCount(e, count)))
     onHand = {
       bales: baseline.bales + stackedSince.bales - fedSince.bales,
       baseline,
@@ -313,20 +376,21 @@ export function summarizeHay(input: HayEntry[], nowMs: number = Date.now()): Hay
   }
 }
 
-// Pure. Gates, in order: a baseline (on hand exists) → feeding logged on at
-// least MIN_FEED_DAYS distinct days → something fed inside the trailing
-// window (a rate to project with) → bales actually left. Each refusal names
-// itself so the card can show the burn rate alone without pretending.
+// Pure, and THE verdict on "how long will it last" at the recent rate — Ranch,
+// the receipt after a save, the hay card and the hay page all read this and
+// none divides on its own. Gates, in order: a baseline (on hand exists) →
+// bales actually left → feeding on at least MIN_WINDOW_FEED_DAYS of the
+// trailing window's days → an answer no more than MAX_RUNOUT_DAYS out.
 export function projectRunOut(
   input: { onHand: OnHand | null; burnRate: BurnRate | null; feedDaysLogged: number },
   nowMs: number = Date.now(),
 ): RunOutVerdict {
   const { onHand, burnRate, feedDaysLogged } = input
   if (!onHand) return { withheld: 'no_baseline' }
-  if (feedDaysLogged < MIN_FEED_DAYS) return { withheld: 'thin_feeding' }
-  if (!burnRate || burnRate.balesPerDay <= 0) return { withheld: 'no_recent_feeding' }
   if (onHand.bales <= 0) return { withheld: 'nothing_left' }
+  if (!burnRate || burnRate.balesPerDay <= 0 || burnRate.daysWithEntries < MIN_WINDOW_FEED_DAYS) return { withheld: 'not_enough_feeding' }
   const daysLeft = Math.floor(onHand.bales / burnRate.balesPerDay)
+  if (daysLeft > MAX_RUNOUT_DAYS) return { withheld: 'not_enough_feeding' }
   return {
     date: dayKey(nowMs + daysLeft * 86_400_000),
     daysLeft,

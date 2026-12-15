@@ -1,5 +1,6 @@
-import { fmtDay, plural } from '../jobs/format'
-import type { OnHand } from './queries'
+import { fmtDay, fmtTime, plural } from '../jobs/format'
+import { NOT_ENOUGH_FEEDING, type Baseline, type HaySummary, type OnHand, type RunOutVerdict } from './queries'
+import type { HayNumber } from '../ranch-view'
 
 // ─── One explanation of hay on hand (Block 6 · 6C) ────────────────────────────
 // The receipt after a feeding and the Hay panel state the SAME complete
@@ -25,13 +26,46 @@ export interface OnHandExplanation {
 
 export const ranchDay = (key: string) => fmtDay(`${key}T12:00:00-06:00`)
 
+// Block 58 — WHEN the count stands from, as the equation says it. A count
+// logged for its own day is the hay at that moment, so the line carries the
+// clock time: it is why a feeding from earlier that day is not in "fed". A
+// count logged for another day has no clock time, only the day it names, and
+// everything fed that day counts as since it.
+export const countedWhen = (b: Baseline) =>
+  b.cut === 'moment' ? `${ranchDay(b.asOf)}, ${fmtTime(b.loggedAt)}` : ranchDay(b.asOf)
+
+/** The one line shown where a date or a days-left would be, when there is none
+ *  to give. Null when there is an answer, or no count to answer from. */
+export function howLongWithheld(r: RunOutVerdict): string | null {
+  if (r.date) return null
+  return r.withheld === 'not_enough_feeding' ? NOT_ENOUGH_FEEDING : r.withheld === 'nothing_left' ? 'The stack is at zero.' : null
+}
+
 export function explainOnHand(o: OnHand): OnHandExplanation {
   const b = o.baseline
-  const equation = `${b.bales.toLocaleString()} counted ${ranchDay(b.asOf)} + ${o.stackedSince.bales.toLocaleString()} added − ${o.fedSince.bales.toLocaleString()} fed = ${plural(o.bales, 'bale')} on hand`
+  const equation = `${b.bales.toLocaleString()} counted ${countedWhen(b)} + ${o.stackedSince.bales.toLocaleString()} added − ${o.fedSince.bales.toLocaleString()} fed = ${plural(o.bales, 'bale')} on hand`
   return {
     equation,
     balance: `${plural(o.bales, 'bale')} on hand`,
     scope: 'across the ranch since that count — not any one stack’s balance',
     shortfall: o.bales < 0 ? `more fed than your ${ranchDay(b.asOf)} count allows; recount when you can` : null,
+  }
+}
+
+/** The hay number off a summary — the Ranch view's and the example ranch's, so both read one verdict. */
+export function hayNumber(s: HaySummary): HayNumber | null {
+  if (!s.onHand) return null
+  const r = s.runOut
+  return {
+    onHand: s.onHand.bales,
+    baselineAsOf: s.onHand.baseline.asOf,
+    countedWhen: countedWhen(s.onHand.baseline),
+    countedBales: s.onHand.baseline.bales,
+    stackedSince: s.onHand.stackedSince.bales,
+    fedSince: s.onHand.fedSince.bales,
+    daysLeft: r.date ? r.daysLeft : null,
+    withheld: howLongWithheld(r),
+    rate: r.date ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
+    fedThisSeason: s.fed ? { bales: s.fed.bales, entries: s.fed.entries, days: s.fed.days } : null,
   }
 }

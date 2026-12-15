@@ -1,5 +1,5 @@
 import { fmtDay, plural } from '@/lib/jobs/format'
-import { LATE_DAYS, WORST_WINDOW_DAYS, type HayPlan, type PlanWithheld, type Scenario } from '@/lib/hay/plan'
+import { LATE_DAYS, WORST_WINDOW_DAYS, type HayPlan, type PlanWithheld, type Scenario, type Stretch } from '@/lib/hay/plan'
 import type { TurnoutState } from '@/lib/hay/turnout'
 import TurnoutDate from './TurnoutDate'
 
@@ -46,11 +46,14 @@ function Frame({ children }: { children: React.ReactNode }) {
   )
 }
 
-function line(s: Scenario, lead: string, onHand: number): string {
+// Block 58: this run-out day is a WORST CASE and reads as one — the rate and
+// the dates it was measured over sit in the same line as the date, so it is
+// never mistaken for the recent-rate answer the hay card gives.
+function line(s: Scenario, lead: string, onHand: number, rate: Stretch): string {
   const head = `${lead} · ${plural(s.days, 'day')} · ${s.needed.toLocaleString()} needed · ${onHand.toLocaleString()} on hand`
-  return s.reaches
-    ? `${head} — reaches it with ${plural(s.spare, 'bale')} to spare.`
-    : `${head} — ${plural(s.short, 'bale')} short, and you would run out around ${ranchDay(s.runShort!)}.`
+  if (s.reaches) return `${head} — reaches it with ${plural(s.spare, 'bale')} to spare.`
+  const basis = `${fmtRate(rate.balesPerDay)} bales/day, ${rate.full ? `your heaviest ${WORST_WINDOW_DAYS} days` : 'everything fed so far'}, ${shortDay(rate.from)}–${shortDay(rate.to)}`
+  return `${head} — ${plural(s.short, 'bale')} short. At ${basis}, you would run out around ${ranchDay(s.runShort!)}.`
 }
 
 export default function HayToTurnout({ plan, turnout }: {
@@ -98,10 +101,10 @@ export default function HayToTurnout({ plan, turnout }: {
         {rateLine}
       </p>
       <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="turnout-expected" data-reaches={expected.reaches ? 'true' : 'false'}>
-        {line(expected, `Turnout ${ranchDay(expected.date)}`, onHand)}
+        {line(expected, `Turnout ${ranchDay(expected.date)}`, onHand, rate)}
       </p>
       <p className="mt-1.5 font-dm-sans text-[16px] text-ink" data-audit="turnout-late" data-reaches={late.reaches ? 'true' : 'false'}>
-        {line(late, `Three weeks late (${ranchDay(late.date)})`, onHand)}
+        {line(late, `Three weeks late (${ranchDay(late.date)})`, onHand, rate)}
       </p>
       {thin && (
         <p className="mt-2 font-dm-sans text-[14px] text-ink" data-audit="turnout-thin">

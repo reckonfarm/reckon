@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getRanchLots } from './herd-lots'
 import { getHayLedger } from './hay/queries'
+import { hayNumber } from './hay/explain'
 import { getRainLedger } from './rain/queries'
 import { getPrecipNormal } from './precip-normal'
 import { LOT_CLASS_LABELS, type LotClass } from './herd'
@@ -24,12 +25,15 @@ export interface HeadNumber {
 export interface HayNumber {
   onHand: number
   baselineAsOf: string
+  /** "Mon, Dec 14, 2026, 3:32 PM" — when the count stands from, as the equation says it. */
+  countedWhen: string
   countedBales: number
   stackedSince: number
   fedSince: number
-  /** Days left at the trailing rate, or why it is withheld. */
+  /** Days left at the trailing rate — lib/hay/queries' verdict, never divided here. */
   daysLeft: number | null
-  withheld: 'thin_feeding' | 'no_recent_feeding' | 'nothing_left' | null
+  /** The one line shown in its place when there is no days-left to give. */
+  withheld: string | null
   rate: { balesPerDay: number; windowDays: number; daysWithEntries: number; bales: number } | null
   /** Feed used this season — bales fed since the ranch year began (reference, under the tap). */
   fedThisSeason: { bales: number; entries: number; days: number } | null
@@ -75,20 +79,7 @@ export async function ranchView(supabase: SupabaseClient, userId: string): Promi
   // Hay — only with a counted baseline (never stacked − fed alone).
   let hay: HayNumber | null = null
   const s = ledger?.summary
-  if (s?.onHand) {
-    const r = s.runOut
-    hay = {
-      onHand: s.onHand.bales,
-      baselineAsOf: s.onHand.baseline.asOf,
-      countedBales: s.onHand.baseline.bales,
-      stackedSince: s.onHand.stackedSince.bales,
-      fedSince: s.onHand.fedSince.bales,
-      daysLeft: r.date ? r.daysLeft : null,
-      withheld: r.date ? null : (r.withheld === 'no_baseline' ? null : (r.withheld ?? null)),
-      rate: s.burnRate ? { balesPerDay: s.burnRate.balesPerDay, windowDays: s.burnRate.windowDays, daysWithEntries: s.burnRate.daysWithEntries, bales: s.burnRate.bales } : null,
-      fedThisSeason: s.fed ? { bales: s.fed.bales, entries: s.fed.entries, days: s.fed.days } : null,
-    }
-  }
+  if (s) hay = hayNumber(s)
 
   // Rain — recorded on the ranch's places this season; the county normal to date beside it when the county is known.
   let rainNumber: RainNumber | null = null

@@ -2374,7 +2374,7 @@ async function main() {
       const under = (await page.locator('[data-audit="ranch-number-hay-under"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
       await page.locator('[data-audit="ranch-number-hay-open"]').click({ timeout: 10_000 }).catch(() => {})
       const closed = (await page.locator('[data-audit="ranch-number-hay-under"]').count()) === 0
-      const rateHonest = /bales\/day = \d+ days · the rate is \d+ bales over the last \d+ days \(fed on \d+ of them\)/.test(under) || /Not enough feeding recorded/.test(under)
+      const rateHonest = /bales\/day = \d+ days · the rate is \d+ bales over the last \d+ days \(fed on \d+ of them\)/.test(under) || under.includes('Not enough recent feeding to say how long.') || under.includes('The stack is at zero.')
       record('47: the Ranch view — head, bales on hand with days left, rain vs normal, each painted only from records; a tap on hay opens the arithmetic and names the burn rate and its window (or says not enough feeding recorded), and a second tap closes it',
         painted.length >= 2 && painted.some(p => p.startsWith('head:')) && painted.some(p => p.startsWith('hay:')) && /counted .* \+ \d+ added − \d+ fed = \d+ on hand/.test(under) && rateHonest && closed,
         `numbers [${painted.join(' | ')}] · under hay "${under.slice(0, 160)}" · closes ${closed}`)
@@ -2465,6 +2465,14 @@ async function main() {
     // figure on screen must survive the envelope check — needed minus on hand
     // IS the short number, or the surface is lying quietly.
     await section('Block 9: hay to turnout — the runway gets an end', async () => {
+      // Block 58: a count is the hay at that moment, so the feeding the plan's
+      // rate stands on has to come AFTER the count that stands — and Block 37
+      // leaves a fresh one. Before, feedings from earlier the same day still
+      // counted as "since" it. Its own feeding, so the section also runs alone.
+      {
+        const { error } = await admin.from('events').insert({ user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date().toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 3, herd_lot_id: null, place_id: null } })
+        if (error) throw new Error(`Block 9 feeding: ${error.message}`)
+      }
       const text = async (sel: string) => ((await page.locator(sel).first().textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
       await page.goto('/ranch/hay', { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="hay-to-turnout"]').first().waitFor({ state: 'attached', timeout: 20_000 }).catch(() => {})
