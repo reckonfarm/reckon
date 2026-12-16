@@ -51,7 +51,7 @@ function bandOf(w: number | null): Band | null {
   return h >= 400 && h <= 700 ? (String(h) as Band) : null
 }
 
-interface HistRow { slug_id: string; barn_name: string; report_date: string; rows: MarsPriceRow[]; revision?: number | null; superseded_by?: number | null }
+export interface HistRow { slug_id: string; barn_name: string; report_date: string; rows: MarsPriceRow[]; revision?: number | null; superseded_by?: number | null }
 
 /** Weekly auction observations per barn × class × band, current revision only. */
 export async function getAuctionSeries(slugs: string[], opts: { cls?: string[]; since?: string } = {}): Promise<AuctionSeries[]> {
@@ -72,9 +72,18 @@ export async function getAuctionSeries(slugs: string[], opts: { cls?: string[]; 
       data = legacy.data as unknown[] | null; error = legacy.error
     }
     if (error || !data) return []
-    const classes = opts.cls ?? ['Steers', 'Heifers']
+    return auctionSeriesFrom(data as HistRow[], opts.cls)
+  } catch {
+    return []
+  }
+}
+
+/** The pure half of getAuctionSeries (Block 65): sale reports in, one series per barn × class × band out. */
+export function auctionSeriesFrom(data: HistRow[], cls?: string[]): AuctionSeries[] {
+  {
+    const classes = cls ?? ['Steers', 'Heifers']
     const series = new Map<string, AuctionSeries>()
-    for (const r of (data as HistRow[])) {
+    for (const r of data) {
       if (r.superseded_by != null) continue
       const town = BARN_GEO[r.slug_id]?.town.replace(/,\s*[A-Z]{2}$/, '') ?? r.barn_name
       // head-weighted $/cwt per class × band for this sale date
@@ -106,8 +115,6 @@ export async function getAuctionSeries(slugs: string[], opts: { cls?: string[]; 
       }
     }
     return [...series.values()].map(s => ({ ...s, points: s.points.sort((a, b) => a.date.localeCompare(b.date)) }))
-  } catch {
-    return []
   }
 }
 

@@ -1,28 +1,24 @@
 // ─── Markets smoke (Block 2.5) — the honesty rules, checked on a deployed build ─
 //
-// Synthetic member (own SMOKE-MARKETS ranch, home county 30069, one lot of
-// 300 steers at 550 lb) opens the Markets view and the herd page. Checks:
-//   • every auction figure carries a barn scope label, never a county name
-//   • match labels present; a thin reference shows a range, not cents
-//   • the sensitivity line is exact: 300 × 550 / 100 = $1,650 per $1/cwt
-//   • culls listed under "slaughter prices, not breeding value"
-//   • the history card renders with date ticks and the points-only copy
-//   • "Where I sell" pin: PATCH → reload → "Where you sell — Miles City"
-//   • event markers and Since-you-last-checked SKIP until migration 048
-//   • Phase A5: unit in the heading and beside every price; head count beneath at meta; no essay
-//   • Phase A4: three radii, no shadows in main, 48 px links/buttons, 52 px LFP disclosure with Show/Hide, header targets
-//   • Phase A3: a real action fully inside the first viewport at 390×844 and 1440×900; caption above the image
-//   • Phase A2: one left edge at 390 and 1440; no FIPS in the heading; resting control + chooser with Cancel
-//   • Phase A1: from the painted page — no text under 14 px, no pair under 4.5:1, nav/answers ≥ 7:1
-//   • Block 2.6I: every price-bearing component links to its USDA AMS report (shared evidence line)
-//   • Block 2.6H: point roles/labels, sizes by head, 48 px strip + Previous/Next, keyboard, list
-//   • Block 2.6D: no displayed "as of" date exceeds today (five counties, Today view)
-//   • Block 2.6C: LRP hero follows the picked term; chips read date · weeks; no monotonic claim
-//   • Block 2.6F: event chips carry years, run chronologically, in-period only by default
-//   • Block 7.3: there is no carried-forward toggle — points only, one honest sentence
-//   • Block 2.6B: chart title unit = axis unit for every view × measure
+// Synthetic member (own SMOKE-MARKETS ranch, home county 30069, 300 steers at
+// 550 lb and 40 replacement heifers at 600 lb, both followed) opens Markets.
+// Since Block 65 the page is a board, and the checks read the board:
+//   • ruling 1 — the total is the sum of the rows; each bunch one row with its worth, its
+//     move (arrow, sign, dollars) and at most six dots; the barn is one line, as the
+//     database has it, and the only way to change the barn; four bunches fit 390 × 700
+//   • ruling 2 — tap a bunch: a row per barn with date and miles, highest price first, his
+//     own barn marked, the difference exact arithmetic, thin rows without per-head dollars;
+//     the two fixture barns (off production); eight dots with the price on the newest
+//   • ruling 3 — one closed fold "More": price protection, other classes, receipts labelled
+//     as what they are, one link to the USDA report; the old sections gone
+//   • never: a county price, a slaughter price as breeding value, a line between sales,
+//     a sentence saying which barn to use
+//   • phone widths 320–430: no sideways scroll, 48 px targets, 14 px text, contrast
+//   • Block 40: following and unfollowing; nothing followed; a stale id; no bunches at all
+//   • Block 2.6C: the LRP hero follows the picked term (inside More)
 //   • Block 2.6A: Potter TX, Custer NE, Polk IA, Lane OR (signed out) never show a
 //     "Nearby" label; the no-coverage sentence and a Nearby label never co-occur
+//   • Phase A1–A4, Block 2.6D, Block 54 share card — the public pages, unchanged
 // Teardown before and after. Exit 1 on any FAIL.
 //
 //   BASE=https://<preview>.vercel.app npx tsx scripts/smoke-markets.ts
@@ -95,21 +91,6 @@ async function seed() {
   if (fErr) throw new Error(`followed: ${fErr.message}`)
 }
 
-// Block 7: the chart's controls live behind two disclosures — open both before touching a radio.
-async function openChartControls(page: Page) {
-  // 7C: "Change cattle" is gone — the lot select at the top of the page drives
-  // class and weight band. Compare and settings is the chart's only disclosure.
-  for (const a of ['compare-settings']) {
-    const b = page.locator(`[data-audit="${a}"]`).first()
-    if (await b.count() && (await b.getAttribute('aria-expanded')) !== 'true') await b.click()
-  }
-}
-// Block 7: price protection's calculator sits behind a disclosure.
-async function openPriceProtection(page: Page) {
-  const d = page.locator('[data-audit="price-protection-more"]').first()
-  if (await d.count() && (await d.getAttribute('data-open')) !== 'true') await page.locator('[data-audit="price-protection-more-summary"]').first().click()
-}
-
 // One magic link per RUN, not per browser context. Six contexts each verifying a
 // fresh link for the same address tripped the sign-in rate limit whenever two runs
 // followed each other (2026-09-24: the sixth sign-in landed on /signin and the run
@@ -142,227 +123,153 @@ async function main() {
   await teardown('pre-run')
   await seed()
   const browser = await chromium.launch()
-  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 420, height: 900 }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+  const HEADERS: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}
+  const ON_PRODUCTION = !BASE.includes('vercel.app') && !BASE.includes('localhost')
+  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 420, height: 900 }, extraHTTPHeaders: HEADERS })
   try {
     const page = await signIn(ctx)
-    await page.goto(`/dashboard?fips=${HOME_FIPS}&view=markets`, { waitUntil: 'domcontentloaded' })
-    await page.getByText('Auction reference', { exact: true }).waitFor({ timeout: 30_000 }).catch(() => {})
-    await page.locator('[data-audit="compare-settings"]').first().waitFor({ timeout: 45_000 }).catch(() => {})   // Block 7: the chart's controls sit behind disclosures
-    await openChartControls(page)
-    await page.getByText(/Points are reported sales/).first().waitFor({ timeout: 15_000 }).catch(() => {})
-    await page.getByText(/Every \$1\/cwt/).first().waitFor({ timeout: 15_000 }).catch(() => {})
-    // The chart card is server-rendered before it is hydrated; a click that lands in
-    // between is dropped. Wait for the network to go quiet and a beat more.
-    await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {})
-    await page.waitForTimeout(1500)
-    const body = await text(page)
+    // ── Block 65 — Markets: what mine are worth, and where to sell them ───────
+    // Identity first on every read: the header names this suite's ranch, the page
+    // is Markets, and the board says which barn it is reading (data-barn).
+    const READ_BOARD = `(function(){
+      var q = function(s, r){ return Array.from((r || document).querySelectorAll(s)) };
+      var t = function(e){ return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : '' };
+      var box = function(e){ var b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height) } };
+      var board = document.querySelector('[data-audit="markets-board"]');
+      var more = document.querySelector('[data-audit="markets-more"]');
+      var main = document.querySelector('main');
+      var outside = main ? main.cloneNode(true) : null;
+      if (outside) q('[data-audit="markets-more"]', outside).forEach(function(n){ n.remove() });
+      var tab = q('nav').filter(function(n){ return getComputedStyle(n).position === 'fixed' && n.getBoundingClientRect().height > 0 })[0];
+      var total = document.querySelector('[data-audit="markets-total"]');
+      return {
+        ranch: t(document.querySelector('[data-audit="header-ranch"]')),
+        title: t(document.querySelector('[data-audit="markets-title"]')),
+        barn: board ? board.getAttribute('data-barn') : null,
+        total: total ? { text: t(total), value: Number(total.getAttribute('data-value') || 'NaN'), box: box(total) } : null,
+        totalMove: t(document.querySelector('[data-audit="markets-total-move"]')),
+        pricedCount: t(document.querySelector('[data-audit="markets-priced-count"]')),
+        rows: q('[data-audit="bunch-rows"] [data-audit="bunch-row"]').map(function(r){
+          var w = r.querySelector('[data-audit="bunch-worth"]'), m = r.querySelector('[data-audit="bunch-move"]'), svg = r.querySelector('[data-audit="sale-dots"]');
+          return { id: r.getAttribute('data-id'), name: t(r.querySelector('[data-audit="bunch-name"]')), detail: t(r.querySelector('[data-audit="bunch-detail"]')),
+            worth: t(w), value: Number((w && w.getAttribute('data-value')) || 'NaN'), move: t(m), thin: !!r.querySelector('[data-audit="bunch-thin"]'),
+            dots: svg ? svg.querySelectorAll('circle').length : 0, joins: svg ? svg.querySelectorAll('path,line,polyline,polygon').length : 0, box: box(r) } }),
+        moreRows: q('[data-audit="bunch-rows-more"] [data-audit="bunch-row"]').length,
+        classRows: q('[data-audit="class-row"]').map(function(r){ var svg = r.querySelector('svg'); return { cls: r.getAttribute('data-class'), text: t(r), dots: svg ? svg.querySelectorAll('circle').length : 0 } }),
+        barnLine: (function(){ var b = document.querySelector('[data-audit="barn-line"]'); return b ? { text: t(b.querySelector('[data-audit="barn-line-text"]')), tag: b.tagName, can: b.getAttribute('data-can-change'), old: (b.querySelector('[data-audit="barn-age"]') || b).getAttribute('data-old'), box: box(b) } : null })(),
+        noLocal: t(document.querySelector('[data-audit="barn-no-local"]')),
+        all: (function(){ var a = document.querySelector('[data-audit="followed-bunches"]'); return a ? { open: a.getAttribute('data-open'), line: t(a.querySelector('[data-audit="followed-line"]')), toggles: q('[data-audit="followed-row"]', a).length } : null })(),
+        gone: q('[data-audit="history-card"],[data-audit="history-card-hold"],[data-audit="price-history-section"],[data-audit="what-changed"],[data-audit="reported-sale"],[data-audit="sell-pin"],[data-audit="lot-selector"],[data-audit="chart"],svg.recharts-surface,#sell-barn').length,
+        locked: q('[data-audit="locked-markets-bunches"]').length,
+        addBunch: t(document.querySelector('[data-audit="markets-add-bunch"]')),
+        more: more ? { open: more.getAttribute('data-open'), summary: t(more.querySelector('summary')), nested: q('details', more).length, top: box(more).top } : null,
+        receiptsOutside: outside ? /receipts/i.test(outside.innerText || outside.textContent || '') : null,
+        receiptEls: q('[data-audit="receipts-line"],[data-audit="receipts-total"]').map(function(e){ return { inMore: !!e.closest('[data-audit="markets-more"]'), text: (e.textContent || '').replace(/\\s+/g, ' ').trim() } }),
+        joins: q('svg[data-dots]').reduce(function(n, s){ return n + s.querySelectorAll('path,line,polyline,polygon').length }, 0) + q('svg.recharts-surface').length,
+        outsideText: outside ? (outside.innerText || '').replace(/\\s+/g, ' ') : '',
+        tabTop: tab ? Math.round(tab.getBoundingClientRect().top) : window.innerHeight,
+        viewport: window.innerHeight,
+        overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    })()`
+    type Box = { top: number; bottom: number; h: number }
+    type Board = {
+      ranch: string; title: string; barn: string | null
+      total: { text: string; value: number; box: Box } | null; totalMove: string; pricedCount: string
+      rows: { id: string; name: string; detail: string; worth: string; value: number; move: string; thin: boolean; dots: number; joins: number; box: Box }[]
+      moreRows: number; classRows: { cls: string; text: string; dots: number }[]
+      barnLine: { text: string; tag: string; can: string | null; old: string | null; box: Box } | null; noLocal: string
+      all: { open: string | null; line: string; toggles: number } | null
+      gone: number; locked: number; addBunch: string
+      more: { open: string | null; summary: string; nested: number; top: number } | null
+      receiptsOutside: boolean | null; receiptEls: { inMore: boolean; text: string }[]; joins: number; outsideText: string
+      tabTop: number; viewport: number; overflowX: number
+    }
+    const openMarkets = async (p: Page, path = `/markets?fips=${HOME_FIPS}`): Promise<Board> => {
+      await p.goto(path, { waitUntil: 'domcontentloaded' })
+      await p.locator('[data-audit="markets-board"]').first().waitFor({ timeout: 60_000 }).catch(() => {})
+      await p.locator('[data-audit="markets-more"]').first().waitFor({ timeout: 30_000 }).catch(() => {})
+      await p.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
+      return await p.evaluate(READ_BOARD) as Board
+    }
+    const mine = (b: Board) => new RegExp(PREFIX, 'i').test(b.ranch) && b.title === 'Markets'
+    const cant = (b: Board) => `could not confirm this suite's ranch on Markets (header "${b.ranch}", title "${b.title}") — nothing read`
+    const MOVE = /^(▲ \+\$[\d,]+|▼ −\$[\d,]+|\$0)$/
+    const TELLS = /\b(best (barn|price|place|bet)|recommend|we suggest|you should|should (sell|send|haul)|send (them|your)|sell (them )?(at|to) |haul (them )?to|top pick|go with)\b/i
+    // What the database holds, so the barn line is checked against its subject.
+    const { data: snapRows } = await admin.from('mars_price_snapshots').select('slug_id, barn_name, report_date')
+    const snaps = (snapRows ?? []) as { slug_id: string; barn_name: string; report_date: string }[]
+    const daysOld = (iso: string) => Math.floor((Date.now() - Date.parse(`${iso}T00:00:00Z`)) / 86_400_000)   // lib/barn-geo ageDays, to the letter
+    const shortDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-    record('A2: auction figures carry a barn scope label', /(Local report|Preferred sale barn) — (Billings|Miles City)/.test(body), (body.match(/(Local report|Preferred sale barn) — [A-Za-z ]+/) ?? [''])[0])
-    record('A2: no county name attached to an auction figure', !/Petroleum (County )?auction/.test(body) && !/County auction/.test(body))
-    // Block 40: the other-classes board (A3/A5's auction rows and cull boards) came off Markets — nothing there was tied to a followed bunch.
-    record('40: no other-classes board, no national context, no barn-level since lines on Markets', (await page.locator('[data-audit="auction-card"], [data-audit="broader-context"], [data-audit="market-since"]').count()) === 0 && !/Other cattle markets|Beyond your barn/.test(body))
-    // Block 2.6G — never "range" beside a single price.
-    record('2.6G: no "range shown" and no collapsed range ($X–$X) anywhere', !/range shown/i.test(body) && !/\$(\d+)–\$?\1\b/.test(body), (body.match(/\$(\d+)–\$?\1\b/) ?? [''])[0])
-    record('A4: sensitivity line is exact for 300 head × 550 lb', /Every \$1\/cwt move is \$1,650/.test(body), (body.match(/Every \$1\/cwt move is \$[\d,]+[^.]*\./) ?? [''])[0])
-    record('B3: history card renders, points only', /Selected cattle/i.test(body) && /Points are reported sales/i.test(body))
-    // ── Block B — Markets paints its numbers before its chart ─────────────────
-    // The numbers and the bunch values are the point; the chart is context. Read
-    // off the stream as the member: the bunch value's segment must come before
-    // the history card's, the chart in a boundary of its own, and the space
-    // held for the chart must arrive with the numbers. Then the painted page:
-    // the card stands in exactly the space that was held, so nothing below it
-    // moved when it landed.
+    // ── Ruling 1 — the first screen reads like a stock app ───────────────────
+    const b1 = await openMarkets(page)
+    const body = b1.outsideText
+    if (!mine(b1)) {
+      for (const n of ['65 (ruling 1): the total is the sum of the bunch rows', '65 (ruling 1): every followed bunch is one row', '65 (ruling 1): a move is an arrow and a sign', '65 (ruling 1): the barn is one line under the rows', '65 (ruling 3): the old sections are gone', '65 (ruling 3): More is one closed fold']) record(n, false, cant(b1))
+    } else {
+      const sum = b1.rows.reduce((n, r) => n + (Number.isFinite(r.value) ? r.value : 0), 0)
+      const pricedN = b1.rows.filter(r => Number.isFinite(r.value)).length
+      record('65 (ruling 1): the total is the sum of the bunch rows, in dollars, and says "N of M bunches priced" only when one has no price',
+        !!b1.total && pricedN > 0 && b1.total.value === sum && /^(about )?\$[\d,]+$/.test(b1.total.text) && (pricedN < b1.rows.length ? b1.pricedCount === `${pricedN} of ${b1.rows.length} bunches priced` : b1.pricedCount === ''),
+        `total "${b1.total?.text}" (${b1.total?.value}) · rows sum ${sum} · ${pricedN} of ${b1.rows.length} priced · line "${b1.pricedCount}"`)
+      record('65 (ruling 1): every followed bunch is one row — name, head and weight, what it is worth, and a strip of at most six dots with nothing joining them',
+        b1.rows.length === 2 && b1.rows.every(r => r.name.length > 0 && /[\d,]+ head · [\d,]+ lb/.test(r.detail) && /^(\$[\d,]+|about \$[\d,]+k?|No price)$/.test(r.worth) && r.joins === 0 && (!Number.isFinite(r.value) || (r.dots >= 1 && r.dots <= 6))),
+        b1.rows.map(r => `${r.name} · ${r.detail} · ${r.worth} · ${r.dots} dots`).join(' | '))
+      const moves = [b1.totalMove.replace(/ since .*$/, ''), ...b1.rows.map(r => r.move)].filter(Boolean)
+      record('65 (ruling 1): a move is an arrow, a sign and dollars — never the color alone — and the total says since when',
+        moves.every(m => MOVE.test(m)) && (b1.totalMove === '' || / since ([A-Z][a-z]{2} \d{1,2}|the sale before)$/.test(b1.totalMove)),
+        `total "${b1.totalMove || 'no move'}" · rows ${b1.rows.map(r => `"${r.move || (r.thin ? 'thin' : 'no move')}"`).join(' ')}`)
+      const snap = snaps.find(s => s.slug_id === b1.barn)
+      const wantAge = snap ? (daysOld(snap.report_date) <= 0 ? 'today' : daysOld(snap.report_date) === 1 ? 'yesterday' : `${daysOld(snap.report_date)} days ago`) : ''
+      const wantLine = snap ? `${snap.barn_name} · ${shortDay(snap.report_date)} · ${wantAge}${daysOld(snap.report_date) > 8 ? ' · an old report' : ''}` : ''
+      record('65 (ruling 1): the barn is one line under the rows — barn · sale date · how old, as the database has it; past eight days it says so in words',
+        !!snap && !!b1.barnLine && b1.barnLine.text === wantLine && b1.barnLine.box.top >= Math.max(...b1.rows.map(r => r.box.bottom)) - 1 && b1.barnLine.old === String(daysOld(snap.report_date) > 8),
+        snap ? `painted "${b1.barnLine?.text}" · the database says "${wantLine}"` : `the board names barn "${b1.barn}", which the database does not hold`)
+      record('A2: a barn quote is never called a county price', !/Petroleum (County )?(auction|price)|County (auction|price)/i.test(body) && !/\bNearby\b/.test(body), (body.match(/.{0,30}County (auction|price).{0,20}/i) ?? ['absent'])[0])
+      record('65 (ruling 3): the price-history card and its hold, "Changes since you checked", the reported-sale block, the standing barn picker and the bunch select are gone; no locked teaser for a signed-in person',
+        b1.gone === 0 && b1.locked === 0 && !/changes since you checked/i.test(body) && !/price history/i.test(body), `${b1.gone} old surface(s) · ${b1.locked} teaser(s)`)
+      record('65 (ruling 3): More is one closed fold at the bottom, with no fold inside it, and receipts appear nowhere outside it',
+        !!b1.more && b1.more.open === 'false' && /^More\b/.test(b1.more.summary) && b1.more.nested === 0 && b1.more.top >= (b1.barnLine?.box.bottom ?? 0) && b1.receiptsOutside === false && b1.receiptEls.every(e => e.inMore),
+        `open ${b1.more?.open} · "${b1.more?.summary.slice(0, 60)}" · folds inside ${b1.more?.nested} · receipts outside ${b1.receiptsOutside} · ${b1.receiptEls.length} receipt line(s), all inside: ${b1.receiptEls.every(e => e.inMore)}`)
+      record('65: no sentence on Markets says which barn to use', !TELLS.test(body), (body.match(TELLS) ?? ['none'])[0])
+      record('B5: no correlation number anywhere', !/R²|R\^2|correlation|explains \d+%/i.test(body))
+      record('7.2: no dollar gain is stated without the sale it is measured from', b1.totalMove === '' || / since /.test(b1.totalMove), b1.totalMove || 'no move')
+    }
+
+    // ── Ruling 3 — the fold, opened ───────────────────────────────────────────
+    await page.locator('[data-audit="markets-more-summary"]').first().click().catch(() => {})
+    await page.locator('[data-audit="markets-more"][data-open="true"]').first().waitFor({ timeout: 10_000 }).catch(() => {})
     {
-      const cookie = (await ctx.cookies()).map(c => `${c.name}=${c.value}`).join('; ')
-      const tB = performance.now()
-      const resB = await fetch(`${BASE}/markets`, { headers: { cookie, ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS } : {}) }, redirect: 'manual' })
-      const firstByte = performance.now() - tB
-      let html = '', numbersAt = -1, chartAt = -1
-      const reader = resB.body!.getReader(); const dec = new TextDecoder()
-      while (true) {
-        const { value, done } = await reader.read(); if (done) break
-        html += dec.decode(value, { stream: true }); const t = performance.now() - tB
-        if (numbersAt < 0 && /data-audit="lot-value"/.test(html)) numbersAt = t
-        if (chartAt < 0 && /data-audit="history-card"[\s>]/.test(html)) chartAt = t
+      const m = await page.evaluate(`(function(){
+        var more = document.querySelector('[data-audit="markets-more"]'); if (!more) return null;
+        var q = function(s){ return Array.from(more.querySelectorAll(s)) };
+        var t = function(e){ return (e.textContent || '').replace(/\\s+/g, ' ').trim() };
+        return { open: more.getAttribute('data-open'), protection: q('[data-audit="price-protection"]').length, row: q('[data-audit="price-protection-row"]').map(t)[0] || '',
+          boards: q('[data-audit^="board-"]').map(function(e){ return e.getAttribute('data-audit') + ': ' + t(e.querySelector('p')) }),
+          lines: q('[data-audit="receipts-line"]').map(t), total: q('[data-audit="receipts-total"]').map(t)[0] || '',
+          links: q('[data-audit="report-link"]').map(function(a){ return { href: a.getAttribute('href'), text: t(a), h: Math.round(a.getBoundingClientRect().height) } }),
+          pageLinks: document.querySelectorAll('[data-audit="report-link"]').length };
+      })()`) as { open: string | null; protection: number; row: string; boards: string[]; lines: string[]; total: string; links: { href: string | null; text: string; h: number }[]; pageLinks: number } | null
+      if (!mine(b1) || !m || m.open !== 'true') record('65 (ruling 3): More holds price protection, the other classes, the receipts and the USDA report', false, m ? `the fold did not open (data-open ${m.open}) — nothing read` : cant(b1))
+      else {
+        record('65 (ruling 3): More holds price protection, the other classes, and one link to the full USDA report',
+          m.protection === 1 && /^LRP references · /.test(m.row) && m.boards.length >= 1 && m.links.length === 1 && m.pageLinks === 1 && /^https:\/\/mymarketnews\.ams\.usda\.gov\/viewReport\/\d+$/.test(m.links[0].href ?? '') && /^Full USDA report/.test(m.links[0].text) && m.links[0].h >= 48,
+          `protection "${m.row.slice(0, 60)}" · ${m.boards.length} boards · link "${m.links[0]?.text}" → ${m.links[0]?.href} (${m.links[0]?.h}px)`)
+        const nums = m.lines.map(l => Number((/receipts: ([\d,]+) head$/.exec(l)?.[1] ?? 'x').replace(/,/g, '')))
+        record('65 (ruling 3): every receipts figure is labelled as what it is — "<class> receipts: N head" — and the total is their sum',
+          m.lines.length > 0 && m.lines.every(l => /^(Feeder|Slaughter|Replacement) Cattle receipts: [\d,]+ head$/.test(l)) && (m.lines.length === 1 ? m.total === '' : m.total === `Total receipts: ${nums.reduce((a, c) => a + c, 0).toLocaleString('en-US')} head`),
+          `${m.lines.join(' | ')}${m.total ? ` | ${m.total}` : ''}`)
+        const bulls = m.boards.filter(x => /slaughter-bulls|cull-cows/.test(x))
+        record('A5: a slaughter price is never shown as breeding value — the cull boards say so in their headings', bulls.every(x => /slaughter prices, not breeding value/i.test(x)), bulls.join(' | ') || 'no cull board this week')
       }
-      const segs = html.split(/<div hidden id="S:([0-9a-z]+)">/)   // React numbers boundaries in base 36
-      const segOrder = (re: RegExp) => { for (let i = 2; i < segs.length; i += 2) if (re.test(segs[i])) return { id: segs[i - 1], order: (i - 2) / 2 }; return null }
-      const numbers = segOrder(/data-audit="lot-value"/), chart = segOrder(/data-audit="history-card"[\s>]/), hold = segOrder(/data-audit="history-card-hold"/)
-      const ours = resB.status === 200 && /data-audit="markets-title"/.test(html)
-      record('Block B: the numbers stream before the chart — the bunch value\'s segment first, the chart in a boundary of its own, its held space arriving with the numbers',
-        ours && numbers !== null && chart !== null && hold !== null && numbers.id !== chart.id && numbers.order < chart.order && hold.id === numbers.id,
-        `${ours ? 'our page' : `NOT our page (status ${resB.status})`} · first byte ${firstByte.toFixed(0)} ms · numbers at ${numbersAt.toFixed(0)} ms (segment ${numbers?.id}) · chart at ${chartAt.toFixed(0)} ms (segment ${chart?.id}) · hold with numbers ${hold !== null && hold.id === numbers?.id}`)
-      const HOLD = 767   // MarketsHistoryHold — the history card's painted box at 390 wide, measured 2026-10-06
-      const bctx = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
-      const bp = await signIn(bctx)
-      await bp.goto('/markets', { waitUntil: 'domcontentloaded' })
-      await bp.locator('[data-audit="history-card"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      await bp.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {})
-      await bp.waitForTimeout(800)
-      const painted = await bp.evaluate(`(function(){ var c = document.querySelector('[data-audit="history-card"]'); var v = document.querySelector('[data-audit="lot-value"]'); var n = performance.getEntriesByType('navigation')[0] || {}; return { card: c ? c.getBoundingClientRect().height : -1, value: v ? v.innerText.trim() : '', ttfb: n.responseStart || 0 } })()`) as { card: number; value: string; ttfb: number }
-      record('Block B: painted — the history card stands in exactly the space held for it, under the bunch value',
-        Math.abs(painted.card - HOLD) <= 1.5 && /\$[\d,]+/.test(painted.value) && painted.ttfb < 1000,
-        `card ${painted.card.toFixed(1)} px vs held ${HOLD} · bunch value "${painted.value}" · first byte ${painted.ttfb.toFixed(0)} ms`)
-      await bctx.close()
-    }
-    // Block 2.6E — steps default OFF and the copy follows the state.
-    const cattleCard = page.locator('[data-audit="history-card"]').first()   // the cattle chart; the Market-context instance is the second
-    // Block 7.3 — the carried-forward toggle is gone. What must be true now is
-    // that no control offers to draw between sales, and the copy says so once.
-    const stepCopy = cattleCard.locator('[data-audit="step-copy"]')
-    // ── 7.2: no gain without a real baseline ───────────────────────────────
-    // The aggregate "Your comparison over time / ▲ $N since {date}" is gone:
-    // herd_estimate_history stores one summed ranch total per day across unlike
-    // purposes, and Test Ranch's Sep 10 row was total_value 0 (every priced lot
-    // thin), which the old code differenced into a $481,564 gain. Per-lot
-    // "what changed" stays, because it compares like with like.
-    record('7.2: no aggregate herd-value change line anywhere', !/Your comparison over time/i.test(body), (body.match(/.{0,50}comparison over time.{0,50}/i) ?? ['absent'])[0])
-    record('7.2: no ranch-total dollar gain "since" a date', !/[▲▼]\s*\$[\d,]+\s+since/.test(body), (body.match(/[▲▼]\s*\$[\d,]+\s+since[^·]{0,30}/) ?? ['absent'])[0])
-    // 7C: the section is "What changed" (merged with the since-you-last-checked
-    // lines) and a row names its barn ONLY when that barn is not the page's, so
-    // "/cwt at " is no longer the right proof. What must survive is the per-lot
-    // line itself — like compared with like, one lot at a time.
-    record('7.2/7C/12.10: per-lot what-changed survives under "Changes since you checked", one labeled market-reference line per lot', /CHANGES SINCE YOU CHECKED/i.test(body) && /Market reference: /.test(body), (body.match(/Market reference:[^·]{0,60}/) ?? [''])[0])
-    record('7.3: no carried-forward control anywhere on Markets', (await page.getByRole('button', { name: /carried-forward/i }).count()) === 0)
-    record('7.3: the chart says points only, in one state', /Points are reported sales\. Nothing is drawn between them/.test((await stepCopy.innerText()).replace(/\s+/g, ' ')) && !/Dashed steps/.test(await stepCopy.innerText()), (await stepCopy.innerText()).replace(/\s+/g, ' ').slice(0, 80))
-    record('B4: honest framing on a short spine', /History begins .*no prior year to compare yet/.test(body) || /Prior year in gray/.test(body))
-    record('B5: no correlation number anywhere', !/R²|R\^2|correlation|explains \d+%/i.test(body))
-    const svgPoints = await page.locator('svg circle').count()
-    record('B3: observations render as points', svgPoints > 0, `${svgPoints} circles`)
-
-    // ── Block 2.6B — title unit = axis unit in every view × measure ──
-    // The chart title and the "Vertical axis · …" caption read the same `unit`;
-    // this walks every combination and checks the two RENDERED strings agree.
-    // Block 6B: period and comparison are separate controls. Block 40: the Corn
-    // context chart came off Markets with the rest of the national context.
-    await openChartControls(page)
-    for (const v of ['This year', '12 mo'] as const) {
-      await page.getByRole('radio', { name: v, exact: true }).click()
-      for (const m of ['$/cwt', '$/head', 'My lot'] as const) {
-        if (await page.getByRole('radio', { name: m, exact: true }).count() === 0) {
-          await openChartControls(page)
-          await page.getByRole('radio', { name: m, exact: true }).waitFor({ timeout: 5_000 }).catch(() => {})
-        }
-        await page.getByRole('radio', { name: m, exact: true }).click()
-        await page.locator('[data-audit="chart-title"]').first().waitFor({ timeout: 10_000 }).catch(() => {})
-        const titles = (await page.locator('[data-audit="chart-title"]').allInnerTexts()).map(t => t.trim())
-        // Block 7: the unit lives in the chart heading; the separate "Vertical axis" paragraph is gone.
-        const agree = titles.length > 0 && titles.every(t => /(\$\/cwt|\$\/head at \d+ lb|value of .+|\$\/bu)$/.test(t)) && !/Vertical axis/.test(await text(page))
-        record(`2.6B ${v} × ${m}: the unit is in every chart heading, and no axis paragraph`, agree, titles.map(t => `"${t.split(' · ').slice(-1)[0]}"`).join('; '))
-      }
-    }
-    await page.getByRole('radio', { name: '$/cwt', exact: true }).click()
-    await page.getByRole('radio', { name: 'This year', exact: true }).click()
-    // ── Block 6B — three independent controls: changing one never resets the others ──
-    {
-      await page.getByRole('radio', { name: 'National', exact: true }).click()
-      await page.getByRole('radio', { name: '12 mo', exact: true }).click()
-      const natStill = await page.getByRole('radio', { name: 'National', exact: true }).getAttribute('aria-checked')
-      const title12 = (await page.locator('[data-audit="chart-title"]').first().innerText()).trim()
-      // 7C: CLASS IS NO LONGER A CHART CONTROL. The Steers/Heifers chips went
-      // with "Change cattle" — the lot select at the top of the page drives the
-      // chart's class and weight band (6I). The independence rule is unchanged
-      // and still worth checking; the third control is now Measure, which moved
-      // into Compare and settings rather than being cut with the chips.
-      await page.getByRole('radio', { name: '$/head', exact: true }).click()
-      const natAfterMeasure = await page.getByRole('radio', { name: 'National', exact: true }).getAttribute('aria-checked')
-      const periodAfterMeasure = await page.getByRole('radio', { name: '12 mo', exact: true }).getAttribute('aria-checked')
-      const classChips = await page.getByRole('radio', { name: 'Heifers', exact: true }).count()
-      const legend = await page.locator('[data-audit="dot-legend"]').first().innerText().catch(() => '')
-      record('6B/7C: period · comparison · measure are independent — National survives a period change, both survive a measure change; class is the lot select\'s, not a chart chip; the legend names open dots', natStill === 'true' && natAfterMeasure === 'true' && periodAfterMeasure === 'true' && classChips === 0 && /national/i.test(title12) && /Each dot is a reported sale; open dots have fewer than 20 head/.test(legend), `title "${title12}" · class chips ${classChips} · legend "${legend}"`)
-      await page.getByRole('radio', { name: '$/cwt', exact: true }).click()
-      await page.getByRole('radio', { name: 'Local', exact: true }).click()
-      await page.getByRole('radio', { name: 'This year', exact: true }).click()
-    }
-
-    // ── Block 2.6H — points, the selection strip, the sheet, keyboard, the list ──
-    {
-      await page.getByRole('radio', { name: 'This year', exact: true }).click()
-      await page.locator('[data-audit="selection-strip"]').first().waitFor({ timeout: 10_000 }).catch(() => {})
-      const pts = await page.evaluate(`(function(){
-        return Array.from((document.querySelector('[data-audit="history-card"]') || document).querySelectorAll('[data-audit="chart"] [data-audit="point"]')).map(function(g){
-          var c = g.querySelectorAll('circle'); var dot = c[c.length - 1];
-          return { role: g.getAttribute('role'), tab: g.getAttribute('tabindex'), label: g.getAttribute('aria-label') || '', r: parseFloat(dot.getAttribute('r')), sw: parseFloat(dot.getAttribute('stroke-width')), fill: dot.getAttribute('fill') };
-        });
-      })()`) as { role: string | null; tab: string | null; label: string; r: number; sw: number; fill: string }[]
-      record('2.6H: every point group has role, tabindex, and a text label', pts.length > 0 && pts.every(x => x.role === 'button' && x.tab === '0' && /^Sale [A-Z][a-z]{2} \d{1,2}, \d{4} · \$/.test(x.label)), pts[0]?.label ?? 'no points')
-      record('2.6H: point size is 8 / 12 / 16 px by head with a 2 px outline; thin points are open', pts.length > 0 && pts.every(x => [4, 6, 8].includes(x.r) && x.sw === 2 && (x.r !== 4 || x.fill === '#FFFFFF')), [...new Set(pts.map(x => `${x.r * 2}px`))].join(', '))
-      const strip = page.locator('[data-audit="selection-strip"]').first()
-      await strip.scrollIntoViewIfNeeded().catch(() => {})
-      const sb = await strip.boundingBox()
-      record('2.6H: a 48 px selection strip under the chart (role slider)', !!sb && sb.height >= 48 && (await strip.getAttribute('role')) === 'slider', `${sb?.height ?? 0}px`)
-      if (sb) {
-        await strip.click({ position: { x: sb.width * 0.3, y: sb.height / 2 } })
-        const sheet = page.locator('[data-audit="point-sheet"]')
-        await sheet.waitFor({ timeout: 5_000 }).catch(() => {})
-        const opened = await sheet.isVisible().catch(() => false)
-        const first = opened ? (await sheet.innerText()).match(/sale ([A-Z][a-z]{2} \d{1,2}, \d{4})/)?.[1] : undefined
-        const nb = await page.locator('[data-audit="point-next"]').first().boundingBox({ timeout: 3_000 }).catch(() => null), pb = await page.locator('[data-audit="point-prev"]').first().boundingBox({ timeout: 3_000 }).catch(() => null)
-        record('2.6H: tapping the strip picks the nearest sale and opens the sheet with 48 px Previous / Next', opened && !!nb && nb.height >= 48 && !!pb && pb.height >= 48, `${first ?? 'no sheet'} · next ${nb?.height ?? 0}px · prev ${pb?.height ?? 0}px`)
-        const nextBtn = page.locator('[data-audit="point-next"]').first()
-        if (opened && !(await nextBtn.isDisabled())) {
-          await nextBtn.click()
-          const second = (await sheet.innerText()).match(/sale ([A-Z][a-z]{2} \d{1,2}, \d{4})/)?.[1]
-          record('2.6H: Next walks to the following sale', !!second && second !== first && Date.parse(second) > Date.parse(first!), `${first} → ${second}`)
-        } else skip('2.6H: Next walks to the following sale', 'only one sale on the chart')
-        await page.getByRole('button', { name: 'Close', exact: true }).first().click().catch(() => {})
-      }
-      // Keyboard: Enter on a focused point opens the sheet; ArrowRight moves the pick.
-      const firstPt = page.locator('[data-audit="history-card"]').first().locator('[data-audit="chart"] [data-audit="point"]').first()
-      await firstPt.focus()
-      await page.keyboard.press('Enter')
-      const kSheet = page.locator('[data-audit="point-sheet"]')
-      await kSheet.waitFor({ timeout: 5_000 }).catch(() => {})
-      await page.waitForTimeout(300)
-      const k1 = (await kSheet.innerText().catch(() => '')).match(/sale ([A-Z][a-z]{2} \d{1,2}, \d{4})/)?.[1]
-      await page.keyboard.press('ArrowRight')
-      await page.waitForTimeout(300)
-      const k2 = (await kSheet.innerText().catch(() => '')).match(/sale ([A-Z][a-z]{2} \d{1,2}, \d{4})/)?.[1]
-      await page.keyboard.press('ArrowRight')
-      await page.waitForTimeout(300)
-      const k3 = (await kSheet.innerText().catch(() => '')).match(/sale ([A-Z][a-z]{2} \d{1,2}, \d{4})/)?.[1]
-      record('2.6H: Enter picks the focused point; ArrowRight walks sale by sale', !!k1 && !!k2 && !!k3 && (pts.length === 1 || (k2 !== k1 && (pts.length === 2 || k3 !== k2))), `${k1 ?? '∅'} → ${k2 ?? '∅'} → ${k3 ?? '∅'}`)
-      await page.getByRole('button', { name: 'Close', exact: true }).first().click().catch(() => {})
-      // The list: one 48 px row per sale, in date order.
-      await page.getByRole('radio', { name: /^Sales \(\d+\)$/ }).first().click()   // Block 7: Chart | Sales, two views of one section
-      const rows = page.locator('[data-audit="sales-list"] li button')
-      const n = await rows.count()
-      const heights = await page.evaluate(`Array.from(document.querySelectorAll('[data-audit="sales-list"] li button')).map(function(e){ return e.getBoundingClientRect().height })`) as number[]
-      const dates = (await rows.allInnerTexts()).map(t => Date.parse(t.match(/[A-Z][a-z]{2} \d{1,2}, \d{4}/)?.[0] ?? ''))
-      record('2.6H: the Sales view — one 48 px row per point, chronological, focusable', n === pts.length && heights.every(h => h >= 48) && dates.every((d, i) => i === 0 || d >= dates[i - 1]), `${n} rows · min ${Math.min(...heights)}px`)
-      await page.getByRole('radio', { name: 'Chart', exact: true }).first().click()
-    }
-
-    // ── Block 2.6I — every price-bearing component links to its report ──
-    {
-      const linkIn = async (sel: string) => page.locator(`${sel} [data-audit="report-link"]`).count()
-      // 7C CHANGED THIS INVARIANT. 2.6I said every price-bearing component links
-      // to its report, which produced seven links to one report and six copies
-      // of one evidence line. The rule is now: the page states its evidence
-      // ONCE, in the reported-sale block, and that block carries the link. A
-      // picked sale is a DIFFERENT sale and still carries its own — that part
-      // of 2.6I is untouched and checked below.
-      const saleLinks = await linkIn('[data-audit="reported-sale"]')
-      const pageLinks = await page.locator('[data-audit="report-link"]').count()
-      const evidenceLines = await page.locator('[data-audit="report-evidence"]').count()
-      record('2.6I/7C: the reported-sale block links to its report', saleLinks === 1, `${saleLinks} link(s) in the block`)
-      record('2.6I/7C: the page states that report ONCE — one link on load, no repeated evidence line', pageLinks === 1 && evidenceLines === 0, `${pageLinks} report link(s) page-wide · ${evidenceLines} repeated evidence line(s)`)
-      await page.locator('[data-audit="history-card"]').first().locator('[data-audit="chart"] [data-audit="point"]').first().focus(); await page.keyboard.press('Enter')
-      const sheetLinks = await linkIn('[data-audit="point-sheet"]')
-      record('2.6I: a picked point links to its report', sheetLinks >= 1, `${sheetLinks} link(s)`)
-      const sheetEvidence = (await page.locator('[data-audit="point-sheet"] [data-audit="report-evidence"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      record('2.6I: the evidence line reads "Barn · Mon D · Reference sale: N head · Report ↗"', /^.+ · [A-Z][a-z]{2} \d{1,2} · Reference sale: [\d,]+ head( · rev \d+)? · Report ↗$/.test(sheetEvidence), sheetEvidence)
-      await page.getByRole('button', { name: 'Close', exact: true }).first().click().catch(() => {})
-      const hrefs = await page.evaluate(`Array.from(document.querySelectorAll('[data-audit="report-link"]')).map(function(e){ return e.getAttribute('href') })`) as string[]
-      record('2.6I: every report link points at the USDA AMS report page for its slug', hrefs.length > 0 && hrefs.every(h => /^https:\/\/mymarketnews\.ams\.usda\.gov\/viewReport\/\d+$/.test(h)), [...new Set(hrefs)].join(' '))
-      record('2.6I: no bare "USDA AMS report N" text is left on the page', !/USDA AMS report \d+/.test(await text(page)))
-      const probe = await page.request.get(hrefs[0] ?? 'https://mymarketnews.ams.usda.gov/viewReport/1777', { timeout: 20_000 }).catch(() => null)
+      const hrefs = (m?.links ?? []).map(l => l.href ?? '')
+      const probe = hrefs[0] ? await page.request.get(hrefs[0], { timeout: 20_000 }).catch(() => null) : null
       if (probe && probe.status() === 200) record('2.6I: the report page answers 200', true, hrefs[0])
-      else skip('2.6I: the report page answers 200', `USDA answered ${probe ? probe.status() : 'no response'} — their platform, not ours (eWAPS maintenance on 2026-09-06)`)
+      else skip('2.6I: the report page answers 200', `USDA answered ${probe ? probe.status() : 'no response'} — their platform, not ours`)
     }
 
-    // ── Block 2.6C — the LRP hero follows the picked term; chips are unambiguous ──
-    await openPriceProtection(page)
+    // ── Block 2.6C — the LRP hero follows the picked term; chips are unambiguous (inside More) ──
     if (await page.locator('[data-audit="lrp-hero"]').count() === 0) skip('2.6C: LRP card', 'LRP card not in an ok state')
     else {
       const lrpText = await text(page, '[data-audit="lrp-hero"] >> xpath=ancestor::*[contains(@class,"rounded")][1]').catch(() => '')
@@ -380,131 +287,199 @@ async function main() {
       await page.locator('[data-audit="lrp-term-select"]').selectOption({ index: 0 })
     }
 
-    // Event markers + Since (need migration 048)
-    const { error: evErr } = await admin.from('market_events').select('id').limit(1)
-    if (evErr) skip('B6/B7: event markers and Since you last checked', `migration 048 not applied (${evErr.message.slice(0, 50)})`)
-    else {
-      await openChartControls(page)
-      const evToggle = page.locator('[data-audit="events-toggle"]').first()
-      if ((await evToggle.getAttribute('aria-pressed')) !== 'true') await evToggle.click()
-      record('B6 / Block 7: dated events are off by default and live in Compare and settings — one toggle shows the markers and their chips', (await evToggle.count()) === 1 && (await evToggle.getAttribute('aria-pressed')) === 'true', (await evToggle.innerText()).trim())
-      // Block 2.6F — years on every closed chip, chronological, only in-period by default.
-      const chips = (await page.locator('[data-audit="event-chip"]').allInnerTexts()).map(t => t.replace(/^▾\s*/, '').trim())
-      const chipDates = chips.map(t => Date.parse(t))
-      record('2.6F: every closed event chip carries its year', chips.length > 0 && chips.every(t => /\b\d{4}$/.test(t)), chips.join(' | '))
-      record('2.6F: event chips run in date order', chipDates.every((d, i) => i === 0 || d >= chipDates[i - 1]))
-      // The chart's dashed marker lines are filtered by the same period as the chips:
-      // chips shown = markers drawn is the fact that the default list is in-period.
-      const markers = await page.locator('[data-audit="history-card"]').first().locator('[data-audit="chart"] .recharts-reference-line').count()
-      record('2.6F: default chips are the events on the chart; the rest sit behind a disclosure', chips.length === markers && (await page.locator('[data-audit="event-more"]').count()) === 1, `${chips.length} chips · ${markers} markers · ${(await page.locator('[data-audit="event-more"]').allInnerTexts()).join('') || 'no disclosure'}`)
-      await page.locator('[data-audit="event-more"]').click().catch(() => {})
-      const outside = (await page.locator('[data-audit="event-outside"] [data-audit="event-chip"]').allInnerTexts()).map(t => t.replace(/^▾\s*/, '').trim())
-      record('2.6F: the disclosure opens the out-of-period events, dated with years', outside.length > 0 && outside.every(t => /\b\d{4}$/.test(t)), outside.join(' | '))
-      await page.locator('[data-audit="event-more"]').click().catch(() => {})
+    // ── Ruling 2 — tap a bunch: where would they bring the most ───────────────
+    const READ_BUNCH = `(function(){
+      var q = function(s, r){ return Array.from((r || document).querySelectorAll(s)) };
+      var t = function(e){ return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : '' };
+      var view = document.querySelector('[data-audit="bunch-view"]'); if (!view) return null;
+      var cmp = view.querySelector('[data-audit="barn-compare"]');
+      var dots = view.querySelector('[data-audit="bunch-sale-dots"]');
+      return {
+        ranch: t(document.querySelector('[data-audit="header-ranch"]')), id: view.getAttribute('data-id'),
+        title: t(view.querySelector('[data-audit="bunch-title"]')), detail: t(view.querySelector('[data-audit="bunch-view-detail"]')),
+        worth: t(view.querySelector('[data-audit="bunch-view-worth"]')), value: Number((view.querySelector('[data-audit="bunch-view-worth"]') || view).getAttribute('data-value') || 'NaN'),
+        basis: t(view.querySelector('[data-audit="basis-line"]')), fixture: cmp ? cmp.getAttribute('data-fixture') : null,
+        rows: q('[data-audit="barn-row"]', view).map(function(r){ var price = r.querySelector('[data-audit="barn-price"]');
+          return { slug: r.getAttribute('data-slug'), own: r.getAttribute('data-own') === 'true', recent: r.getAttribute('data-recent') === 'true', name: t(r.querySelector('[data-audit="barn-name"]')),
+            ownMarks: r.querySelectorAll('[data-audit="barn-own"]').length, price: price ? t(price) : null, noSale: t(r.querySelector('[data-audit="barn-no-sale"]')),
+            miles: t(r.querySelector('[data-audit="barn-miles"]')), date: t(r.querySelector('[data-audit="barn-date"]')), head: t(r.querySelector('[data-audit="barn-head"]')),
+            thin: !!r.querySelector('[data-audit="barn-thin"]'), diff: t(r.querySelector('[data-audit="barn-diff"]')), perHead: t(r.querySelector('[data-audit="barn-per-head"]')), text: t(r) } }),
+        dots: dots ? dots.querySelectorAll('circle').length : 0, dotJoins: q('svg[data-dots]', view).reduce(function(n, s){ return n + s.querySelectorAll('path,line,polyline,polygon').length }, 0) + q('svg.recharts-surface', view).length,
+        newest: t(view.querySelector('[data-audit="bunch-sales-newest"]')), charts: q('svg.recharts-surface, [data-audit="chart"], select, input[type="range"]', view).length,
+        text: t(view), back: (view.querySelector('[data-audit="markets-back"]') || view).getAttribute('href'),
+        small: q('a[href], button', view).map(function(e){ return { t: t(e).slice(0, 24), h: Math.round(e.getBoundingClientRect().height) } }).filter(function(x){ return x.h > 0 && x.h < 48 }),
+        overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    })()`
+    type BarnRead = { slug: string; own: boolean; recent: boolean; name: string; ownMarks: number; price: string | null; noSale: string; miles: string; date: string; head: string; thin: boolean; diff: string; perHead: string; text: string }
+    type Bunch = { ranch: string; id: string; title: string; detail: string; worth: string; value: number; basis: string; fixture: string | null; rows: BarnRead[]; dots: number; dotJoins: number; newest: string; charts: number; text: string; back: string | null; small: { t: string; h: number }[]; overflowX: number }
+    const readBunch = async (p: Page): Promise<Bunch | null> => {
+      await p.locator('[data-audit="bunch-view"]').first().waitFor({ timeout: 60_000 }).catch(() => {})
+      await p.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
+      return await p.evaluate(READ_BUNCH) as Bunch | null
+    }
+    const cents = (s: string | null) => Number((/\$([\d,]+\.\d{2})/.exec(s ?? '')?.[1] ?? 'x').replace(/,/g, ''))
+    const dollars = (s: string) => { const m = /([+−])\$([\d,]+)/.exec(s); return m ? (m[1] === '−' ? -1 : 1) * Number(m[2].replace(/,/g, '')) : s.startsWith('$0') ? 0 : NaN }
+    await openMarkets(page)
+    await page.locator(`[data-audit="bunch-row"][data-id="${steerId}"]`).first().click({ timeout: 15_000 }).catch(() => {})
+    await page.waitForURL(u => u.searchParams.get('lot') === steerId, { timeout: 20_000 }).catch(() => {})
+    const bu = await readBunch(page)
+    const buMine = !!bu && new RegExp(PREFIX, 'i').test(bu.ranch) && bu.id === steerId
+    const buCant = bu ? `could not confirm the steer bunch's page (header "${bu.ranch}", bunch ${bu.id}) — nothing read` : 'tapping the bunch row did not open the bunch — nothing read'
+    if (!buMine || !bu) {
+      for (const n of ['65 (ruling 2): tapping a bunch row opens that bunch', '65 (ruling 2): one row per barn, highest price first', '65 (ruling 2): the difference from his own barn is exact arithmetic', '65 (ruling 2): the last eight sales are dots']) record(n, false, buCant)
+    } else {
+      const worthRow = b1.rows.find(r => r.id === steerId)
+      record('65 (ruling 2): tapping a bunch row opens that bunch — its name, head and weight, and the same worth the row showed',
+        bu.title === worthRow?.name && /300 head · 550 lb/.test(bu.detail) && bu.value === worthRow?.value && bu.back === '/markets', `"${bu.title}" · ${bu.detail} · ${bu.worth} (row ${worthRow?.worth}) · back → ${bu.back}`)
+      const priced = bu.rows.filter(r => r.recent), none = bu.rows.filter(r => !r.recent)
+      const prices = priced.map(r => cents(r.price))
+      record('65 (ruling 2): one row per barn, five at most, highest price first, every row with a date and miles; his own barn is marked once; a barn with no recent sale comes last with no price',
+        bu.fixture === 'false' && bu.rows.length >= 1 && bu.rows.length <= 5 && bu.rows.every(r => /^~[\d,]+ mi$/.test(r.miles) && /^(last sale )?[A-Z][a-z]{2} \d{1,2}$/.test(r.date))
+          && prices.every((p, i) => Number.isFinite(p) && (i === 0 || p <= prices[i - 1])) && bu.rows.filter(r => r.own).length <= 1 && bu.rows.every(r => r.ownMarks === (r.own ? 1 : 0))
+          && bu.rows.slice(priced.length).every(r => !r.recent) && none.every(r => r.price === null && r.noSale === 'No recent sale'),
+        bu.rows.map(r => `${r.name}${r.own ? ' [own]' : ''} ${r.price ?? r.noSale} · ${r.miles} · ${r.date}${r.thin ? ' · thin' : ''}`).join(' | '))
+      const own = priced.find(r => r.own)
+      const diffed = priced.filter(r => r.diff !== '')
+      const exact = diffed.every(r => {
+        const a = Math.round(cents(r.price) * 5.5 * 300), o = Math.round(cents(own?.price ?? null) * 5.5 * 300)
+        const parts = r.diff.split(' · ')
+        return dollars(r.perHead) === Math.round((cents(r.price) - cents(own?.price ?? null)) * 5.5) && dollars(parts[1] ?? '') === a - o && / on 300 head$/.test(r.diff) && (a === o || /^[▲▼] /.test(r.diff))
+      })
+      record('65 (ruling 2): the difference from his own barn is exact arithmetic on 300 head at 550 lb — dollars a head and for the bunch — and is on no thin row and not on his own',
+        (diffed.length === 0 || (!!own && exact)) && bu.rows.every(r => !(r.thin || r.own || !r.recent) || r.diff === '') && priced.filter(r => r.thin).every(r => r.price !== null && r.perHead === ''),
+        diffed.length ? diffed.map(r => `${r.name}: ${r.price} vs ${own?.price} → "${r.diff}"`).join(' | ') : `no barn to difference (${priced.length} priced, ${priced.filter(r => r.thin).length} thin${own ? '' : ', his own barn has no recent sale'})`)
+      record('65 (ruling 2): under the barns the last eight sales are dots — eight at most, nothing joining them, the price on the newest; no range picker, no overlay, no second axis',
+        bu.dots >= 1 && bu.dots <= 8 && bu.dotJoins === 0 && bu.charts === 0 && /^\$[\d,]+\.\d{2}\/(cwt|head) [A-Z][a-z]{2} \d{1,2}$/.test(bu.newest), `${bu.dots} dots · ${bu.dotJoins} joins · ${bu.charts} chart controls · newest "${bu.newest}"`)
+      record('65 (ruling 2): no sentence in the bunch says which barn to use', !TELLS.test(bu.text), (bu.text.match(TELLS) ?? ['none'])[0])
+      record('65 (ruling 2): every tap target in the bunch is at least 48 px', bu.small.length === 0, bu.small.map(s => `${s.t} ${s.h}px`).join(' | '))
     }
 
-    // Where I sell pin (needs migration 046).
-    //
-    // The pin only resolves to scope 'pinned' — the only state that prints
-    // "Preferred sale barn — Miles City" — while that barn's newest MARS report
-    // is inside FRESH_DAYS. It is real USDA data on a real sale calendar, so a
-    // barn that has not sold in a fortnight legitimately stops being the
-    // reference, and the page correctly falls back to the nearest fresh one.
-    //
-    // This check therefore had a data dependency it never declared: it passed
-    // only on days Miles City happened to be fresh. It went red on 2026-09-12
-    // with a report dated 2026-09-01 — eleven days, one past the window — after
-    // passing on 2026-09-11 at exactly ten. That is the barn's sale calendar,
-    // not a regression, and a suite that reports it as a failure is crying wolf
-    // about USDA's schedule. Freshness is checked first and the check SKIPS when
-    // the pin cannot resolve, naming the report date so the reason is legible.
-    const PIN_SLUG = '1773'
-    const { data: pinRows } = await admin.from('mars_price_history')
-      .select('report_date').eq('slug_id', PIN_SLUG)
-      .order('report_date', { ascending: false }).limit(1)
-    const pinDate = (pinRows ?? [])[0]?.report_date as string | undefined
-    // FRESH_DAYS and this arithmetic are lib/barn-geo.ts's own — the constant
-    // is imported, and the age is midnight-anchored and floored exactly as
-    // ageDays() does there. A guard that re-derives the app's rule gets to be
-    // wrong in its own way: the first cut anchored at noon, came out a day
-    // short of the app on the very case it was written for, and let the check
-    // fail anyway.
-    const pinAge = pinDate ? Math.floor((Date.now() - Date.parse(`${pinDate}T00:00:00Z`)) / 86_400_000) : Infinity
-    const pin = await page.request.patch('/api/operation-profile', { data: { sell_barn_slug: PIN_SLUG } })
-    if (pin.status() === 503 || pin.status() === 500) skip('A2: Where I sell pin', `PATCH ${pin.status()} — migration 046 not applied?`)
-    else if (pinAge > FRESH_DAYS) skip('A2: Preferred sale barn pin', `Miles City's newest report is ${pinDate ?? 'missing'} — ${Number.isFinite(pinAge) ? `${pinAge} days old` : 'no data'}, past the ${FRESH_DAYS}-day window, so the pin correctly does not resolve`)
-    else {
-      await page.goto(`/dashboard?fips=${HOME_FIPS}&view=markets`, { waitUntil: 'domcontentloaded' })
-      await page.getByText('Auction reference', { exact: true }).waitFor({ timeout: 30_000 }).catch(() => {})
-      const pinned = await text(page)
-      record('A2: Preferred sale barn pin → "Preferred sale barn — Miles City"', pin.ok() && /Preferred sale barn — Miles City/.test(pinned), `PATCH ${pin.status()} · ${(pinned.match(/Preferred sale barn — [A-Za-z ]+/) ?? [''])[0]}`)
+    // The fixture barns: a 30-day-old sale, and a sale of 12 head. Off production only.
+    {
+      const nOld = '65 (ruling 2): a fixture barn whose only sale is 30 days old renders "No recent sale" and no price, with its date and miles'
+      const nThin = '65 (ruling 2): a fixture barn that sold 12 head renders "thin" and its price, and no per-head dollars'
+      if (ON_PRODUCTION) { skip(nOld, 'CAPABILITY GAP — production ignores x-barn-fixture; read on a preview'); skip(nThin, 'CAPABILITY GAP — production ignores x-barn-fixture; read on a preview') }
+      else {
+        const fctx = await browser.newContext({ baseURL: BASE, viewport: { width: 420, height: 900 }, extraHTTPHeaders: { ...HEADERS, 'x-barn-fixture': '1' } })
+        const fp = await signIn(fctx)
+        await fp.goto(`/markets?lot=${steerId}`, { waitUntil: 'domcontentloaded' })
+        const fb = await readBunch(fp)
+        await fctx.close()
+        const sure = !!fb && new RegExp(PREFIX, 'i').test(fb.ranch) && fb.id === steerId && fb.fixture === 'true'
+        const old = fb?.rows.find(r => r.slug === 'fixture-old'), thin = fb?.rows.find(r => r.slug === 'fixture-thin')
+        const why = `could not confirm the fixture barns on the steer bunch (fixture ${fb?.fixture ?? 'no page'}) — nothing judged`
+        record(nOld, sure && !!old && !old.recent && old.price === null && old.noSale === 'No recent sale' && /^~61 mi$/.test(old.miles) && /^last sale [A-Z][a-z]{2} \d{1,2}$/.test(old.date) && /30 days ago/.test(old.text) && old.diff === '' && fb!.rows.indexOf(old) >= fb!.rows.filter(r => r.recent).length,
+          sure ? (old ? `"${old.text}"` : 'the old-sale fixture barn is not on the list') : why)
+        record(nThin, sure && !!thin && thin.recent && thin.thin && /^\$[\d,]+\.\d{2}\/(cwt|head)$/.test(thin.price ?? '') && /^12 head sold/.test(thin.head) && thin.perHead === '' && thin.diff === '',
+          sure ? (thin ? `"${thin.text}"` : 'the 12-head fixture barn is not on the list') : why)
+      }
     }
 
-    // ── Phone widths (Block 2.5 mobile audit): no horizontal scroll, 48 px targets,
-    //    15 px text floor inside the Markets cards, a full-width chart, a tappable point,
-    //    a tappable event marker — measured, not inferred from CSS. ──
-    const MEASURE = `(function(width){
-      var cards = Array.from(document.querySelectorAll('[data-audit="history-card"],[data-audit="auction-card"],[data-audit="herd-value-card"],[data-audit="reported-sale"],[data-audit="what-changed"],[data-audit="sell-pin"]'));
-      var overflowX = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-      var small = []; var tiny = [];
-      cards.forEach(function(card){
-        Array.from(card.querySelectorAll('button, select, a[href]')).forEach(function(el){ var b = el.getBoundingClientRect(); if (b.height > 0 && b.height < 48) small.push((el.textContent||'').trim().slice(0,24) + ' ' + Math.round(b.height) + 'px') });
-        Array.from(card.querySelectorAll('p, span, li, label, text, tspan, option')).forEach(function(el){ var t = (el.textContent||'').trim(); var f = parseFloat(getComputedStyle(el).fontSize); var caps = getComputedStyle(el).textTransform === 'uppercase'; if (t && f > 0 && f < 15 && !caps && el.tagName.toLowerCase() !== 'option') tiny.push(el.tagName.toLowerCase() + ' ' + f + 'px ' + t.slice(0,24)) });
-      });
-      var svg = (document.querySelector('[data-audit="history-card"]') || document).querySelector('[data-audit="chart"] svg.recharts-surface');
-      var chartW = svg ? Math.round(svg.getBoundingClientRect().width) : 0;
-      var hc = document.querySelector('[data-audit="history-card"]');
-      var cardW = hc ? Math.round(hc.getBoundingClientRect().width) : 0;
-      var cs = hc ? getComputedStyle(hc) : null;
-      var cardInner = hc ? Math.round(cardW - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth)) : 0;
-      var pts = document.querySelectorAll('[data-audit="point"]').length;
-      return { overflowX: overflowX, small: small.slice(0,8), smallCount: small.length, tiny: tiny.slice(0,8), tinyCount: tiny.length, chartW: chartW, cardW: cardW, cardInner: cardInner, pts: pts };
-    })`
+    // A replacement-heifer bunch states what its price is, and is not.
+    {
+      const { data: heiferForBasis } = await admin.from('herd_lots').select('id').eq('created_by', userId).eq('class', 'heifers').maybeSingle()
+      await page.goto(`/markets?fips=${HOME_FIPS}&lot=${heiferForBasis?.id}`, { waitUntil: 'domcontentloaded' })
+      const hb = await readBunch(page)
+      const sure = !!hb && new RegExp(PREFIX, 'i').test(hb.ranch) && hb.id === heiferForBasis?.id
+      record('6B: the replacement-heifer bunch states its basis — a feeder heifer reference, not a breeding value', sure && (Number.isFinite(hb!.value) ? hb!.basis === 'Feeder heifer reference — not a breeding value' : hb!.worth === 'No price' && hb!.basis === ''),
+        sure ? `${hb!.title} · ${hb!.worth} · "${hb!.basis}"` : 'could not confirm the heifer bunch — nothing read')
+    }
+
+    // ── The barn line is the only way to change the barn ──────────────────────
+    {
+      const PIN_SLUG = '1773'
+      const pinSnap = snaps.find(s => s.slug_id === PIN_SLUG)
+      const pinAge = pinSnap ? daysOld(pinSnap.report_date) : Infinity
+      const bb = await openMarkets(page)
+      await page.locator('[data-audit="barn-line"]').first().click({ timeout: 10_000 }).catch(() => {})
+      const sheet = page.locator('[data-audit="barn-sheet"]').first()
+      const opened = await sheet.waitFor({ timeout: 10_000 }).then(() => true).catch(() => false)
+      const opts = opened ? await sheet.locator('[data-audit="barn-option"]').evaluateAll(els => els.map(e => ({ slug: e.getAttribute('data-slug') ?? '', on: e.getAttribute('data-on'), h: Math.round(e.getBoundingClientRect().height), t: (e.textContent ?? '').replace(/\s+/g, ' ').trim() }))) : []
+      record('65 (ruling 1): tapping the barn line opens the list of barns — every barn the database holds, each with its miles, 48 px rows, the nearest marked',
+        mine(bb) && bb.barnLine?.tag === 'BUTTON' && opened && opts.length === new Set(snaps.map(s => s.slug_id)).size + 1 && opts.every(o => o.h >= 48 && (o.slug === '' || /~[\d,]+ mi/.test(o.t))) && opts.filter(o => o.on === 'true').length === 1 && opts.find(o => o.on === 'true')?.slug === '',
+        mine(bb) ? `${opts.length} options for ${snaps.length} barns · ${opts.map(o => `${o.t} ${o.h}px${o.on === 'true' ? ' ✓' : ''}`).join(' | ')}` : cant(bb))
+      if (pinAge > FRESH_DAYS) skip('A2: picking Miles City on the barn line prices the page at Miles City', `Miles City's newest report is ${pinSnap?.report_date ?? 'missing'} — ${Number.isFinite(pinAge) ? `${pinAge} days old` : 'no data'}, past the ${FRESH_DAYS}-day window, so the pick correctly does not hold the page`)
+      else {
+        await sheet.locator(`[data-audit="barn-option"][data-slug="${PIN_SLUG}"]`).first().click({ timeout: 10_000 }).catch(() => {})
+        await page.locator(`[data-audit="markets-board"][data-barn="${PIN_SLUG}"]`).first().waitFor({ timeout: 30_000 }).catch(() => {})
+        const { data: prof } = await admin.from('operation_profiles').select('sell_barn_slug').eq('user_id', userId).maybeSingle()
+        const pb = await openMarkets(page)
+        record('A2: picking Miles City on the barn line saves it and prices the page at Miles City', (prof as { sell_barn_slug?: string } | null)?.sell_barn_slug === PIN_SLUG && pb.barn === PIN_SLUG && /^Miles City Livestock Commission · /.test(pb.barnLine?.text ?? ''),
+          `saved ${(prof as { sell_barn_slug?: string } | null)?.sell_barn_slug} · board barn ${pb.barn} · "${pb.barnLine?.text}"`)
+      }
+      await page.request.patch('/api/operation-profile', { data: { sell_barn_slug: null } }).catch(() => {})
+    }
+
+    // ── The first screen holds four bunches (390 × 700) ───────────────────────
+    {
+      const { data: mem } = await admin.from('ranch_members').select('ranch_id').eq('user_id', userId).limit(1)
+      const ranchId = (mem?.[0] as { ranch_id?: string } | undefined)?.ranch_id ?? ''
+      const add = async (row: Record<string, unknown>) => String(((await admin.from('herd_lots').insert({ ranch_id: ranchId, weight_unit: 'lb', created_by: userId, updated_by: userId, ...row }).select('id').single()).data as { id?: string } | null)?.id ?? '')
+      const cowsId = await add({ class: 'cows', name: 'Smoke cows', head_count: 25, avg_weight: 1100 })
+      const bullsId = await add({ class: 'bulls', name: 'Smoke bulls', head_count: 4, avg_weight: 1900 })
+      const yearId = await add({ class: 'yearlings', name: 'Smoke yearlings', head_count: 50, avg_weight: 650 })
+      const sctx = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 700 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, extraHTTPHeaders: HEADERS })
+      const sp = await signIn(sctx)
+      await admin.from('operation_profiles').update({ herd: { followed: [steerId, heiferId, cowsId, bullsId] } }).eq('user_id', userId)
+      const four = await openMarkets(sp, '/markets')
+      const edge = four.tabTop
+      const inside = (b: Box | undefined) => !!b && b.top >= 0 && b.bottom <= edge
+      record('65 (ruling 1): at 390 × 700 with four bunches followed, the total, every bunch\'s worth and move, and the barn line are inside the first screen, above the tab bar, with no scroll',
+        mine(four) && four.rows.length === 4 && inside(four.total?.box) && four.rows.every(r => inside(r.box)) && inside(four.barnLine?.box) && four.overflowX === 0,
+        mine(four) ? `screen ends at ${edge}px (viewport ${four.viewport}) · total ${four.total?.box.top}–${four.total?.box.bottom} · rows ${four.rows.map(r => `${r.box.top}–${r.box.bottom}`).join(' ')} · barn line ${four.barnLine?.box.top}–${four.barnLine?.box.bottom}` : cant(four))
+      const cull = four.rows.filter(r => r.id === bullsId || r.id === cowsId)
+      record('65: cows and bulls are rows like any other — priced or saying "No price", never a blank', mine(four) && cull.length === 2 && cull.every(r => /^(\$[\d,]+|about \$[\d,]+k?|No price)$/.test(r.worth)), cull.map(r => `${r.name} ${r.worth}`).join(' | '))
+      await admin.from('operation_profiles').update({ herd: { followed: [steerId, heiferId, cowsId, bullsId, yearId] } }).eq('user_id', userId)
+      const five = await openMarkets(sp, '/markets')
+      await sp.locator('[data-audit="followed-line"]').first().click({ timeout: 10_000 }).catch(() => {})
+      await sp.locator('[data-audit="bunch-rows-more"]').first().waitFor({ timeout: 10_000 }).catch(() => {})
+      const after = await sp.evaluate(READ_BOARD) as Board
+      record('65 (ruling 1): a fifth followed bunch is not a fifth row — four rows, then "All bunches", which opens to the fifth and to every bunch on the ranch',
+        mine(five) && five.rows.length === 4 && five.moreRows === 0 && /^All bunches 5 of 5/.test(five.all?.line ?? '') && five.all?.open === 'false' && after.moreRows === 1 && after.all?.toggles === 5,
+        `closed: ${five.rows.length} rows · "${five.all?.line}" · open: ${after.moreRows} more row(s), ${after.all?.toggles} bunches listed`)
+      // The bull bunch, opened: a slaughter price says what it is.
+      await sp.goto(`/markets?lot=${bullsId}`, { waitUntil: 'domcontentloaded' })
+      const bull = await readBunch(sp)
+      record('A5: a bull bunch priced off slaughter bulls says "Slaughter bull reference — not a breeding value"', !!bull && bull.id === bullsId && (Number.isFinite(bull.value) ? bull.basis === 'Slaughter bull reference — not a breeding value' : bull.worth === 'No price'), bull ? `${bull.worth} · "${bull.basis}"` : 'no bunch page')
+      await sctx.close()
+      await admin.from('operation_profiles').update({ herd: { followed: [steerId, heiferId] } }).eq('user_id', userId)
+      await admin.from('herd_lots').delete().in('id', [cowsId, bullsId, yearId])
+    }
+
+    // ── Phone widths: no sideways scroll, 48 px targets, the text floor — measured ──
+    const MEASURE = `(function(){
+      var roots = Array.from(document.querySelectorAll('[data-audit="markets-board"],[data-audit="bunch-view"],[data-audit="markets-more"]'));
+      var small = [];
+      roots.forEach(function(root){ Array.from(root.querySelectorAll('button, select, a[href], summary')).forEach(function(el){ var b = el.getBoundingClientRect(); if (b.height > 0 && b.height < 48) small.push((el.textContent||'').trim().slice(0,24) + ' ' + Math.round(b.height) + 'px') }) });
+      return { roots: roots.length, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, small: small.slice(0, 8), smallCount: small.length };
+    })()`
     for (const width of [320, 360, 375, 390, 430]) {   // Block 6B: 360 added as its own check
-      const mctx = await browser.newContext({ baseURL: BASE, viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+      const mctx = await browser.newContext({ baseURL: BASE, viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, extraHTTPHeaders: HEADERS })
       const mp = await signIn(mctx)
-      await mp.goto(`/dashboard?fips=${HOME_FIPS}&view=markets`, { waitUntil: 'domcontentloaded' })
-      await mp.getByText(/Points are reported sales/).first().waitFor({ timeout: 45_000 }).catch(() => {})
-      await mp.waitForTimeout(1200)
-      const m = await mp.evaluate(`${MEASURE}(${width})`) as { overflowX: number; small: string[]; smallCount: number; tiny: string[]; tinyCount: number; chartW: number; cardW: number; cardInner: number; pts: number }
-      record(`${width}px: no horizontal page scroll`, m.overflowX === 0, `overflow ${m.overflowX}px`)
-      record(`${width}px: every Markets control ≥ 48 px`, m.smallCount === 0, m.small.join(' | '))
+      const mb = await openMarkets(mp)
+      await mp.locator('[data-audit="markets-more-summary"]').first().click().catch(() => {})
+      await mp.waitForTimeout(600)
+      const m = await mp.evaluate(MEASURE) as { roots: number; overflowX: number; small: string[]; smallCount: number }
+      const sure = mine(mb) && m.roots >= 2
+      record(`${width}px: no horizontal page scroll on Markets, the fold open`, sure && m.overflowX === 0, sure ? `overflow ${m.overflowX}px` : cant(mb))
+      record(`${width}px: every Markets control ≥ 48 px`, sure && m.smallCount === 0, sure ? m.small.join(' | ') : cant(mb))
       // Phase A1 — measured from the painted page: no text under 14 px, no text pair under
       // 4.5:1, and navigation / answers at 7:1 (computed color vs the composited backdrop).
       const ta = await mp.evaluate(`${TEXT_AUDIT}(${JSON.stringify({ minPx: 14, minRatio: 4.5, essentialRatio: 7, root: 'main' })})`) as TextAudit & { tinyCount: number; lowCount: number; lowEssentialCount: number }
       record(`${width}px: no text under 14 px on the Markets view`, ta.tinyCount === 0, ta.tiny.slice(0, 4).map(n => `${n.px}px "${n.text.slice(0, 24)}"`).join(' | '))
       record(`${width}px: every text pair ≥ 4.5:1 on the Markets view`, ta.lowCount === 0, ta.low.slice(0, 4).map(n => `${n.ratio}:1 "${n.text.slice(0, 24)}"`).join(' | '))
       record(`${width}px: navigation and answers ≥ 7:1 on the Markets view`, ta.lowEssentialCount === 0, ta.lowEssential.slice(0, 4).map(n => `${n.ratio}:1 "${n.text.slice(0, 24)}"`).join(' | '))
-      // The chart fills its card, and the card fills the page but for the 16 px gutters.
-      record(`${width}px: chart takes the width`, m.chartW >= m.cardInner - 2 && m.cardW >= width - 40, `chart ${m.chartW}px in a ${m.cardW}px card (inner ${m.cardInner}) of ${width}`)
-      // a point tap opens the detail panel; an event chip opens its source
-      const pt = mp.locator('[data-audit="point"]').first()
-      if (await pt.count()) {
-        await pt.tap().catch(() => pt.click())
-        const detail = await mp.locator('[data-audit="point-sheet"]').first().isVisible().catch(() => false)
-        record(`${width}px: tapping a point opens its evidence`, detail)
-        await mp.waitForTimeout(400)
-        const lingering = await mp.locator('.recharts-tooltip-wrapper:visible').count()
-        record(`${width}px: no tooltip lingers over the chart after the tap`, lingering === 0, `${lingering} tooltip(s)`)
-      }
-      else record(`${width}px: tapping a point opens its evidence`, false, 'no points')
-      // Block 7: dated events are opt-in from Compare and settings — open it and switch them on before looking for a chip.
-      await mp.locator('[data-audit="compare-settings"]').first().click().catch(() => {})
-      const evT = mp.locator('[data-audit="events-toggle"]').first()
-      if (await evT.count() && (await evT.getAttribute('aria-pressed')) !== 'true') await evT.click().catch(() => {})
-      const chip = mp.locator('[data-audit="event-chip"]').first()
-      if (await chip.count()) { await chip.tap().catch(() => chip.click()); const src = await mp.getByRole('link', { name: /^Source:/ }).first().isVisible().catch(() => false); record(`${width}px: tapping an event chip shows its source (events switched on from Compare and settings)`, src) }
-      else skip(`${width}px: tapping an event chip shows its source`, 'no events (migration 048?)')
-      if (width === 390 && process.env.SHOT_DIR) {
-        await mp.locator('[data-audit="history-card"]').first().screenshot({ path: `${process.env.SHOT_DIR}/markets-history-390.png` }).catch(() => {})
-        await mp.screenshot({ path: `${process.env.SHOT_DIR}/markets-full-390.png`, fullPage: true }).catch(() => {})
-      }
+      await mp.goto(`/markets?lot=${steerId}`, { waitUntil: 'domcontentloaded' })
+      const wb = await readBunch(mp)
+      record(`${width}px: the bunch — no horizontal scroll, every tap target ≥ 48 px`, !!wb && wb.id === steerId && wb.overflowX === 0 && wb.small.length === 0, wb ? `overflow ${wb.overflowX}px · ${wb.small.map(s => `${s.t} ${s.h}px`).join(' | ') || 'no small target'}` : 'no bunch page — nothing read')
+      if (width === 390 && process.env.SHOT_DIR) await mp.screenshot({ path: `${process.env.SHOT_DIR}/markets-bunch-390.png`, fullPage: true }).catch(() => {})
       await mctx.close()
     }
 
     // A4: My Counties (desktop header, signed in) is a 48 px target.
     {
-        const dc = await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+        const dc = await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, extraHTTPHeaders: HEADERS })
         const dp = await signIn(dc)
         // Block 6A: My Counties lives under Account → Preferences; the header carries the compact Account button.
         const ab = await dp.locator('header [data-audit="account-button"]').first().boundingBox().catch(() => null)
@@ -516,136 +491,6 @@ async function main() {
         await dc.close()
     }
 
-    // The herd estimate panel — on Markets since Block 6B (1); /ranch/cattle is lot identity only.
-    await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-    await page.getByText('Every $1/cwt').first().waitFor({ timeout: 30_000 }).catch(() => {})
-    const herd = await text(page)
-    record('A4: the Markets lot card carries the sensitivity line', /Every \$1\/cwt move is \$1,650 on this lot/.test(herd))
-    // 7C: the scope is stated in the reported-sale block ("… · ~95 mi · Local
-    // report · Report ↗"), not as a "Local report — Billings" label on the lot
-    // card. Still the barn, still never a county.
-    record('A2: the Markets page states its scope as the barn, never a county', /(Local report|Preferred sale barn|Regional reference)/.test(herd) && !/County auction/.test(herd))
-    record('2.6I/7C: exactly one report link on the default page', (await page.locator('[data-audit="report-link"]').count()) === 1)
-    // ── Block 6B — headline and basis rules, as rendered ──
-    {
-      // 7C: one lot at a time. The per-lot ROWS are gone — the hero is the
-      // selected lot and the select switches it — so the basis rule is checked
-      // by selecting the heifer lot and reading the hero, not by finding its row.
-      const { data: heiferForBasis } = await admin.from('herd_lots').select('id').eq('created_by', userId).eq('name', 'Replacement heifers').maybeSingle()
-      await page.goto(`/markets?fips=${HOME_FIPS}&lot=${heiferForBasis?.id}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="lot-value"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      const heroText = (await page.locator('[data-audit="herd-value-card"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
-      const basis = await page.locator('[data-audit="basis-line"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
-      const heiferPriced = /\$/.test(heroText) && !/Not priced|not priced/i.test(heroText)
-      record('6B: the replacement-heifer lot states its basis — a feeder heifer reference, not a breeding value', heiferPriced ? basis.some(b => /Feeder heifer reference — not a breeding value/.test(b)) : /Not priced/i.test(heroText), `basis [${basis.join(' | ')}] · hero "${heroText.slice(0, 90)}"`)
-      // No summed total exists in this layout at all. The no-gross SENTENCE
-      // appears only when a total would have been dishonest, so it is checked
-      // conditionally — printing a reason when the lots would have qualified
-      // would itself be the lie.
-      const gross = await page.locator('[data-audit="gross-total"]').count()
-      const noGross = (await page.locator('[data-audit="no-gross"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
-      record('6B/7C: no gross total anywhere, and the no-gross note states a reason when it appears', gross === 0 && (noGross === '' || /^No gross total: .+\.$/.test(noGross)), `gross ${gross} · "${noGross}"`)
-      const eyebrow = (await page.locator('[data-audit="your-cattle"] h2').first().innerText().catch(() => '')).trim()
-      record('6B/7C: the section reads "Your cattle", never "Herd value"', /^your cattle$/i.test(eyebrow) && !/Herd value/i.test(await text(page)), `"${eyebrow}"`)
-      // 7C: receipts are no longer behind "Sale detail" — they are open in the
-      // reported-sale block. No click needed, and none is made.
-      const receipts = (await page.locator('[data-audit="receipts-scope"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
-      record('6B: the receipts header reconciles its scope before the number', /^Receipts: [\d,]+ head (across .+ class(es)?|on the .+ report)/.test(receipts), `"${receipts.slice(0, 100)}"`)
-
-      // ── Block 6 (6I): one selection context — lot, chart, heading, source and receipts agree ──
-      const { data: heiferLot } = await admin.from('herd_lots').select('id').eq('created_by', userId).eq('name', 'Replacement heifers').maybeSingle()
-      await page.goto(`/markets?fips=${HOME_FIPS}&lot=${heiferLot?.id}`, { waitUntil: 'domcontentloaded' })
-      const chartTitleLoc = page.locator('[data-audit="history-card"]').first().locator('[data-audit="chart-title"]')
-      await chartTitleLoc.waitFor({ timeout: 30_000 }).catch(() => {})
-      const chartTitle = (await chartTitleLoc.innerText().catch(() => '')).trim()
-      const selLabel = (await page.locator('[data-audit="lot-selector"] option:checked').innerText().catch(() => '')).trim()
-      record('6I: selecting the heifer lot drives the chart too — class Heifers, the lot\'s own weight band', /^Heifers · 6\d\d/.test(chartTitle) && /Replacement heifers/.test(selLabel), `chart "${chartTitle.slice(0, 60)}" · selector "${selLabel}"`)
-      const marketLines = await page.locator('[data-audit="changed-market"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
-      const editLines = await page.locator('[data-audit="changed-edit"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
-      // Block 46: the edit line reads 'Edited {date}'.
-      record('6I: what changed is two labeled lines — the market reference, and the lot\'s own edit — each with its own date', marketLines.length > 0 && marketLines.every(t => /^Market reference: /.test(t)) && editLines.every(t => /^Edited /.test(t)), `${marketLines.length} market lines · ${editLines.length} edit lines · "${(editLines[0] ?? marketLines[0] ?? '').slice(0, 80)}"`)
-      // 7C: the thin rule now applies to the HERO — one lot in view, so the
-      // "about $Nk" headline and its exact arithmetic are the selected lot's.
-      const thinN = await page.locator('[data-audit="thin-about"]').count()
-      if (thinN === 0) skip('6I: a thin-sample headline reads "about $Nk" with the exact arithmetic one tap away', 'the selected lot is not priced off a thin sample this week')
-      else {
-        const about = (await page.locator('[data-audit="thin-about"]').first().innerText().catch(() => '')).trim()
-        // "One tap away" is literal: the arithmetic sits inside the closed
-        // "How this is figured" details, and a closed details paints nothing,
-        // so innerText read an empty string and this went red on a page that
-        // was right. Make the tap, then read what is painted.
-        const calc = page.locator('[data-audit="lot-calculation"]').first()
-        if (await calc.count() && !(await calc.evaluate(e => (e as HTMLDetailsElement).open))) await calc.locator('summary').click()
-        const exact = (await page.locator('[data-audit="thin-exact"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-        record('6I: a thin-sample headline reads "about $Nk" with the exact arithmetic one tap away', /^about \$[\d,]+k?$/.test(about) && /\$[\d,]+ = [\d,]+ head ×/.test(exact), `"${about}" · "${exact.slice(0, 90)}"`)
-      }
-      const phHeading = (await page.locator('#price-history-h').innerText().catch(() => '')).trim()
-      const spreadRows = await page.locator('[data-audit="spread-row"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
-      const deltaRows = await page.locator('[data-audit="delta-row"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
-      const phLines = [...spreadRows, ...deltaRows]
-      // 7C INVERTS THE ASSERTION, not the rule. 6I required every row to name
-      // its barn so a pinned barn never headed another barn's values. With the
-      // page's barn stated once at the top, repeating it on every row was the
-      // repetition this block set out to cut — so a row measured at the PAGE's
-      // barn must now be silent about it, and a row measured elsewhere must
-      // still say so. The exception is what 6I was protecting; the restatement
-      // was not.
-      const pageBarnName = (await page.locator('[data-audit="reported-sale-barn"]').first().innerText().catch(() => '')).split('·')[0].trim()
-      const namesPageBarn = phLines.filter(t => pageBarnName && t.includes(pageBarnName.replace(/,.*$/, '')))
-      record('6I/7C: Price history carries no barn in its heading, and no row restates the page\'s own barn', /^price history$/i.test(phHeading) && phLines.length > 0 && namesPageBarn.length === 0, `heading "${phHeading}" · page barn "${pageBarnName}" · ${phLines.length} lines, ${namesPageBarn.length} restating it · "${(phLines[0] ?? '').slice(0, 70)}"`)
-      // 7C: no "Sale detail" disclosure to open — receipts are in the open.
-      const rc = (await page.locator('[data-audit="receipts-scope"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
-      const headline = rc.match(/^Receipts: ([\d,]+) head (across|on the) /)
-      const parts = [...rc.matchAll(/: ([\d,]+) head/g)].map(m => parseInt(m[1].replace(/,/g, ''), 10)).slice(1)
-      const bound = !!headline && (headline[2] === 'on the' || parts.length === 0 || parts.reduce((a, b) => a + b, 0) === parseInt(headline[1].replace(/,/g, ''), 10))
-      record('6I: the receipts headline is bound to what it counts — the sum of the classes it spans, or the one report it came from', bound, rc.slice(0, 140))
-
-      // ── Block 7 (2): one cattle chart on the page by default; the feeder panel beside corn only when opened ──
-      await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="history-card"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      await openChartControls(page)
-      // 7C: "Compare with feeder cattle" is gone — a comparison inside a
-      // disclosure inside the last section, two taps deep. Corn draws corn
-      // alone, which is all it ever did by default, and the assertion is now
-      // simply that: one cattle chart on the page, corn in its own units, and
-      // no control left offering to overlay them.
-      const cattleTitles = () => page.locator('[data-audit="chart-title"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(t => /^(Steers|Heifers) · /.test(t)))
-      const cattle7 = await cattleTitles()
-      const contextCards = await page.locator('[data-audit="history-card"]').count()
-      const overlayControl = await page.locator('[data-audit="corn-compare"]').count()
-      record('7-2/7C/40: one cattle chart on the page and no other, no overlay control left', cattle7.length === 1 && contextCards === 1 && overlayControl === 0, `cattle titles ${cattle7.length} · history cards ${contextCards} · overlay controls ${overlayControl}`)
-
-      // ── Block 7 (Part 1): done-when, as rendered — on the DEFAULT page: the disclosures this run opened are
-      // remembered per browser (by design), so forget them first and measure what a first visit sees.
-      await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('dryline_disclosure_')) localStorage.removeItem(k) })
-      await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="lot-value"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      await page.locator('[data-audit="history-card"]').first().locator('[data-audit="chart"]').waitFor({ timeout: 15_000 }).catch(() => {})
-      const yOf = async (sel: string) => { const b = await page.locator(sel).first().boundingBox().catch(() => null); return b ? Math.round(b.y + Number(await page.evaluate('window.scrollY'))) : -1 }
-      // 7C: the first number on Markets is the LOT'S VALUE, not the class price.
-      // 7-P1 asserted the class price led the page; that was the thing this
-      // block set out to change, so the check now names the number that leads.
-      const priceText = (await page.locator('[data-audit="lot-value"]').first().innerText().catch(() => '')).trim()
-      const priceY = await yOf('[data-audit="lot-value"]'), chartY = await yOf('[data-audit="history-card"] [data-audit="chart"]')
-      const saleY = await yOf('[data-audit="reported-sale"]')
-      const staleness = (await page.locator('[data-audit="sale-age"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      const dateStrip = await page.locator('[data-audit="markets-report-dates"]').count()
-      const videoFeed = await page.locator('[data-audit="video-feed"]').count()
-      const title = (await page.locator('[data-audit="markets-title"]').first().innerText().catch(() => '')).trim()
-      // visible controls, in document order, with whether each precedes the price (no named inner functions: esbuild's keepNames breaks page.evaluate)
-      const controlRows = await page.locator('main [role="radiogroup"], main [role="radio"], main select').evaluateAll(els => els.map(e => ({ y: Math.round(e.getBoundingClientRect().top + window.scrollY), label: e.getAttribute('aria-label') ?? e.tagName.toLowerCase(), group: e.getAttribute('role') === 'radiogroup', visible: e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 && !e.closest('details:not([open])'), beforePrice: !!document.querySelector('main [data-audit="lot-value"]') && (e.compareDocumentPosition(document.querySelector('main [data-audit="lot-value"]')!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 })))
-      const firstControlBefore = controlRows.some(c => c.visible && c.beforePrice)
-      const groupsAboveChart = controlRows.filter(c => c.group && c.visible && chartY > 0 && c.y < chartY).map(c => c.label)
-      const cattleEyebrows = (await page.locator('main p').evaluateAll(els => els.filter(e => (e.textContent ?? '').trim() === 'Cattle markets' && e.getBoundingClientRect().height > 0 && !e.closest('details:not([open])')).length))
-      const boardState = async (sel: string) => { const n = await page.locator(sel).count(); if (n === 0) return 'absent'; return (await page.locator(sel).first().evaluate(e => e.getBoundingClientRect().height > 0 && !e.closest('details:not([open])'))) ? 'visible' : 'hidden' }
-      const firstThings = { priceText, priceY, chartY, firstControlBefore, groupsAboveChart, cattleEyebrows, cull: await boardState('[data-audit="board-cull-cows"]'), bulls: await boardState('[data-audit="board-slaughter-bulls"]'), vertical: /Vertical axis/.test(await text(page)) }
-      record('7-P1/7C: the LOT\'S value is the first thing on Markets — above every control and above the chart', /^(\$[\d,]+|about \$[\d,]+k?)$/.test(firstThings.priceText) && firstThings.priceY > 0 && firstThings.chartY > firstThings.priceY && !firstThings.firstControlBefore, `"${firstThings.priceText}" at y=${firstThings.priceY} · chart y=${firstThings.chartY} · a control before it: ${firstThings.firstControlBefore}`)
-      record('7C: the reported sale sits directly under the hero, above the chart', saleY > priceY && chartY > saleY, `hero y=${priceY} · reported sale y=${saleY} · chart y=${chartY}`)
-      record('7C: one staleness line replaces the three-date strip, and it names the barn and the age', /last reported .+ · (today|yesterday|\d+ days ago)/.test(staleness) && dateStrip === 0, `"${staleness}" · report-date strips ${dateStrip}`)
-      record('7C: the title is the page, not a place, and the empty sale-video line is gone', /^Markets$/.test(title) && videoFeed === 0, `title "${title}" · video-feed ${videoFeed}`)
-      record('7-P1: no row of controls between the price and the chart beyond the Chart | Sales view switch', firstThings.groupsAboveChart.every(l => l === 'View') && firstThings.groupsAboveChart.length <= 1, `above the chart: ${firstThings.groupsAboveChart.join(', ') || 'none'}`)
-      record('7-P1: no "Cattle markets" heading repeats on the default page, and no "Vertical axis" paragraph', firstThings.cattleEyebrows === 0 && !firstThings.vertical, `visible "Cattle markets" eyebrows ${firstThings.cattleEyebrows} · Vertical axis ${firstThings.vertical}`)
-    }
     await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
     const cattle = await text(page)
     record('6B: /ranch/cattle is lot identity only — no price, no sensitivity line, the market link instead', !/Every \$1\/cwt/.test(cattle) && !/\$[\d,]{3,}/.test(cattle) && (await page.locator('[data-audit="lot-market-link"]').count()) >= 1, cattle.slice(0, 120))
@@ -660,50 +505,58 @@ async function main() {
       const links = await page.locator('[data-audit="lot-market-link"]').evaluateAll(els => els.map(e => `${e.getAttribute('data-followed')}:${(e.textContent ?? '').trim()}`))
       record('40: a followed bunch\'s Cattle row links to Markets', links.length === 2 && links.every(l => l.startsWith('true:Markets')), links.join(' | '))
 
-      // Unfollow the heifers on Markets: the row is the control.
-      await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="followed-line"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      const lineBefore = (await page.locator('[data-audit="followed-line"]').first().innerText().catch(() => '')).trim()
+      // Unfollow the heifers on Markets: All bunches opens the list, and the row is the control.
+      const before = await openMarkets(page)
       await page.locator('[data-audit="followed-line"]').first().click().catch(() => {})
       await page.locator(`[data-audit="followed-row"][data-id="${heiferId}"]`).click({ timeout: 10_000 }).catch(() => {})
       const unfollowed = await waitDb(ids => ids.length === 1 && ids[0] === steerId)
-      await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="lot-value"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      const subject = (await page.locator('[data-audit="lot-subject"]').first().innerText().catch(() => '')).trim()
-      const selectors = await page.locator('[data-audit="lot-selector"]').count()
-      const changedRows = await page.locator('[data-audit="changed-row"]').count()
-      const lineAfter = (await page.locator('[data-audit="followed-line"]').first().innerText().catch(() => '')).trim()
-      record('40: unfollowing a bunch on Markets takes it off the page — one bunch priced, no selector, one changed row, the line counts it', unfollowed && /Steers/.test(subject) && !/heifer/i.test(subject) && selectors === 0 && changedRows === 1 && /^1 of 2 bunches/.test(lineAfter), `db ${unfollowed} · subject "${subject}" · selectors ${selectors} · changed rows ${changedRows} · line "${lineBefore}" → "${lineAfter}"`)
+      const one = await openMarkets(page)
+      record('40/65: unfollowing a bunch under All bunches takes it off the page — one row, the total is that bunch, the line counts it',
+        unfollowed && mine(one) && one.rows.length === 1 && one.rows[0].id === steerId && one.total?.value === one.rows[0].value && /^All bunches 1 of 2/.test(one.all?.line ?? ''),
+        `db ${unfollowed} · rows ${one.rows.map(r => r.name).join(', ')} · total ${one.total?.text} · line "${before.all?.line}" → "${one.all?.line}"`)
 
-      // The unfollowed bunch's Cattle row: one tap follows it and lands on Markets.
+      // The unfollowed bunch's Cattle row: one tap follows it and lands on Markets, on that bunch.
       await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
       const heiferLink = page.locator(`#lot-${heiferId} [data-audit="lot-market-link"]`).first()
       const heiferLinkText = (await heiferLink.innerText().catch(() => '')).trim()
       await heiferLink.click({ timeout: 10_000 }).catch(() => {})
       const landed = await page.waitForURL(/\/markets\?lot=/, { timeout: 20_000 }).then(() => true).catch(() => false)
       const refollowed = await waitDb(ids => ids.includes(heiferId) && ids.includes(steerId))
-      record('40: an unfollowed bunch\'s Cattle row says Follow on Markets — one tap follows it and lands on Markets with it selected', /^Follow on Markets/.test(heiferLinkText) && landed && refollowed && page.url().includes(`lot=${heiferId}`), `"${heiferLinkText}" · landed ${landed} · db ${refollowed} · ${page.url().replace(BASE, '')}`)
+      const landedOn = landed ? await readBunch(page) : null
+      record('40/65: an unfollowed bunch\'s Cattle row says Follow on Markets — one tap follows it and lands on that bunch', /^Follow on Markets/.test(heiferLinkText) && landed && refollowed && landedOn?.id === heiferId, `"${heiferLinkText}" · landed ${landed} on bunch ${landedOn?.id === heiferId ? 'heifers' : landedOn?.id ?? 'none'} · db ${refollowed} · ${page.url().replace(BASE, '')}`)
 
-      // Nothing followed: the list is the page; nothing is priced.
+      // Nothing followed: the barn's two classes, and the list of bunches standing open; nothing of his is priced.
       await admin.from('operation_profiles').update({ herd: { followed: [] } }).eq('user_id', userId)
-      await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="followed-bunches"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      const noneOpen = await page.locator('[data-audit="followed-bunches"]').first().getAttribute('data-open').catch(() => null)
-      const noneRows = await page.locator('[data-audit="followed-row"]').count()
-      const nonePriced = await page.locator('[data-audit="lot-value"], [data-audit="reported-sale"], [data-audit="history-card"], [data-audit="what-changed"], [data-audit="price-protection"]').count()
-      const noneBarn = await page.locator('[data-audit="sell-barn-picker"], [data-audit="sell-barn"]').count()
-      record('40: with nothing followed the list of bunches stands open where the price would be, nothing is priced, the barn setting stays', noneOpen === 'true' && noneRows === 2 && nonePriced === 0, `open ${noneOpen} · rows ${noneRows} · priced surfaces ${nonePriced} · barn setting ${noneBarn}`)
+      const none = await openMarkets(page)
+      record('40/65: with nothing followed the list of bunches stands open, no bunch is priced, and the page shows steers and heifers at 500–600 lb with the barn line',
+        mine(none) && none.all?.open === 'true' && none.all.toggles === 2 && none.rows.length === 0 && none.total === null && none.classRows.length >= 1 && none.classRows.every(c => / · 500–600 lb \$[\d,]+\.\d{2}\/cwt/.test(c.text) && c.dots >= 1 && c.dots <= 6) && !!none.barnLine,
+        `open ${none.all?.open} · ${none.all?.toggles} bunches listed · ${none.rows.length} priced rows · ${none.classRows.map(c => c.text).join(' | ')} · "${none.barnLine?.text}"`)
 
       // A stale id (a deleted or split bunch) never paints a row and never breaks the page.
       await admin.from('operation_profiles').update({ herd: { followed: [steerId, randomUUID()] } }).eq('user_id', userId)
-      await page.goto(`/markets?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-audit="lot-value"]').first().waitFor({ timeout: 45_000 }).catch(() => {})
-      const staleValue = (await page.locator('[data-audit="lot-value"]').first().innerText().catch(() => '')).trim()
-      const staleChanged = await page.locator('[data-audit="changed-row"]').count()
-      const staleLine = (await page.locator('[data-audit="followed-line"]').first().innerText().catch(() => '')).trim()
-      const staleEmpty = await page.locator('[data-audit="changed-row"]:empty, [data-audit="followed-row"]:empty').count()
-      record('40: a stale id in the followed list paints nothing — the live bunch is priced, no empty row, the line counts one', /\$/.test(staleValue) && staleChanged === 1 && /^1 of 2 bunches/.test(staleLine) && staleEmpty === 0, `value "${staleValue}" · changed rows ${staleChanged} · line "${staleLine}" · empty rows ${staleEmpty}`)
+      const stale = await openMarkets(page)
+      record('40: a stale id in the followed list paints nothing — the live bunch is priced, no empty row, the line counts one', mine(stale) && stale.rows.length === 1 && Number.isFinite(stale.rows[0].value) && /^All bunches 1 of 2/.test(stale.all?.line ?? '') && stale.pricedCount === '', `rows ${stale.rows.length} · worth "${stale.rows[0]?.worth}" · line "${stale.all?.line}" · "${stale.pricedCount}"`)
+
+      // A ranch with no bunches at all: the two classes, the barn line, and the one line.
+      const { data: keep } = await admin.from('herd_lots').select('*').eq('created_by', userId)
+      await admin.from('herd_lots').delete().eq('created_by', userId)
+      const empty = await openMarkets(page)
+      record('65 (ruling 1): a ranch with no bunches sees the barn line, steers and heifers at 500–600 lb with their dots, and "Add a bunch to see what yours are worth."',
+        mine(empty) && empty.rows.length === 0 && empty.total === null && empty.classRows.length >= 1 && !!empty.barnLine && /^Add a bunch to see what yours are worth\. New bunch$/.test(empty.addBunch) && empty.locked === 0,
+        `${empty.classRows.map(c => c.text).join(' | ')} · "${empty.barnLine?.text}" · "${empty.addBunch}"`)
+      if (keep?.length) await admin.from('herd_lots').insert(keep)
       await admin.from('operation_profiles').update({ herd: { followed: [steerId, heiferId] } }).eq('user_id', userId)
+    }
+
+    // ── Signed out: the same two classes and the barn line, then the invitation ──
+    {
+      const octx = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 700 }, extraHTTPHeaders: HEADERS })
+      const op = await octx.newPage()
+      const out = await openMarkets(op, `/dashboard?fips=${HOME_FIPS}&view=markets`)
+      await octx.close()
+      record('65 (ruling 1): signed out — steers and heifers at 500–600 lb, the barn line as plain words (nothing to tap that does nothing), then the one invitation; no bunch, no total',
+        out.title === 'Markets' && out.ranch === '' && out.classRows.length >= 1 && out.classRows.every(c => c.dots >= 1) && !!out.barnLine && out.barnLine.tag !== 'BUTTON' && out.barnLine.can === 'false' && out.locked === 1 && out.rows.length === 0 && out.total === null && out.joins === 0,
+        `title "${out.title}" · ${out.classRows.map(c => c.text).join(' | ')} · barn line <${out.barnLine?.tag.toLowerCase()}> "${out.barnLine?.text}" · ${out.locked} invitation`)
     }
 
     // ── Block 2.6A — out-of-state counties: never "Nearby", never contradicting ──
@@ -716,8 +569,8 @@ async function main() {
       for (const [fips, name] of [['48375', 'Potter TX'], ['31041', 'Custer NE'], ['19153', 'Polk IA'], ['41039', 'Lane OR']] as const) {
         const pp = await pub.newPage()
         await pp.goto(`/dashboard?fips=${fips}&view=markets`, { waitUntil: 'domcontentloaded' })
-        await pp.getByText('Auction reference', { exact: true }).waitFor({ timeout: 30_000 }).catch(() => {})
-        await pp.getByText(/Points are reported sales|No nearby barn|Regional reference/).first().waitFor({ timeout: 45_000 }).catch(() => {})
+        await pp.locator('[data-audit="markets-board"]').first().waitFor({ timeout: 60_000 }).catch(() => {})
+        await pp.locator('[data-audit="markets-more"]').first().waitFor({ timeout: 30_000 }).catch(() => {})
         const b = await text(pp)
         const nearby = /Local report —|Nearby auction reference|Nearby —/.test(b)
         const noLocal = /No reporting auction within \d+ approx\. straight-line miles/.test(b)

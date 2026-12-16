@@ -1,20 +1,20 @@
 'use client'
 
 import { requireSignIn } from '@/lib/sign-in-sheet'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Card } from '@/app/components/ui/Card'
-import { EYEBROW } from '@/app/components/ui/Eyebrow'
 
-// ─── What I'm selling (Block 40) ─────────────────────────────────────────────
+// ─── All bunches (Block 40; one line under the rows since Block 65) ──────────
 // Markets prices the bunches on this list and nothing else. One row per live
 // bunch — name · class · head — and the row is the control: tap follows, tap
 // again unfollows, saved to the ranch as you go. With nothing followed the list
-// stands open where the price would be; with bunches followed it folds to one
-// line that says how many and opens on a tap.
+// stands open where the price would be; with bunches followed it folds to the
+// one line "All bunches" under the priced rows and opens on a tap. `children`
+// are the followed bunches past the first screen's four — priced rows, shown
+// first when the fold is open.
 
-export default function FollowedBunches({ lots, followed }: { lots: { id: string; label: string }[]; followed: string[] }) {
+export default function FollowedBunches({ lots, followed, children = null }: { lots: { id: string; label: string }[]; followed: string[]; children?: ReactNode }) {
   const router = useRouter()
   const [open, setOpen] = useState(followed.length === 0)
   const [busy, setBusy] = useState<string | null>(null)
@@ -37,9 +37,8 @@ export default function FollowedBunches({ lots, followed }: { lots: { id: string
   }
 
   return (
-    <section aria-labelledby="following-h" data-audit="followed-bunches" data-open={open ? 'true' : 'false'}>
-      <h2 id="following-h" className={`${EYEBROW} !text-ink`}>What I&apos;m selling</h2>
-      <Card shadow="none" className="mt-2 px-5 py-2">
+    <section aria-label="All bunches" data-audit="followed-bunches" data-open={open ? 'true' : 'false'}>
+      <div>
         {lots.length === 0 ? (
           <p className="flex min-h-[48px] items-center justify-between gap-3 font-dm-sans text-[17px] text-ink" data-audit="followed-none">
             <span>No bunches yet</span>
@@ -48,9 +47,10 @@ export default function FollowedBunches({ lots, followed }: { lots: { id: string
         ) : (
           <>
             <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex min-h-[48px] w-full items-center justify-between gap-3 text-left font-dm-sans text-[17px] text-ink" data-audit="followed-line">
-              <span>{followed.length === 0 ? 'Pick what you’ll sell' : `${followed.length} of ${lots.length} ${lots.length === 1 ? 'bunch' : 'bunches'}`}</span>
-              <span aria-hidden className="text-secondary-ink">{open ? '▴' : '▾'}</span>
+              <span className="font-semibold">{followed.length === 0 ? 'Pick what you’ll sell' : 'All bunches'}</span>
+              <span className="shrink-0 text-secondary-ink"><span data-audit="followed-count">{followed.length} of {lots.length}</span> <span aria-hidden>{open ? '▴' : '▾'}</span></span>
             </button>
+            {open && children}
             {open && (
               <ul className="divide-y divide-rule border-t border-rule" data-audit="followed-rows">
                 {lots.map(l => {
@@ -72,7 +72,7 @@ export default function FollowedBunches({ lots, followed }: { lots: { id: string
             )}
           </>
         )}
-      </Card>
+      </div>
     </section>
   )
 }

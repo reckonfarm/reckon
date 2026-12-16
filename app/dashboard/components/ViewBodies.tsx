@@ -18,10 +18,9 @@ import { getLocalAuctionRead, type LocalAuctionResult } from '@/lib/local-auctio
 import { flagEnabled } from '@/lib/flags'
 import { bunchLabel, type Lot } from '@/lib/herd'
 import { getHerdAnchor } from '@/lib/herd-anchor'
-import { resolveBarns } from '@/lib/barn-resolver'
+import { resolveBarns, DISCOVERY_RADIUS_MI, DISTANCE_BASIS } from '@/lib/barn-resolver'
 import { getHomeCountyFips } from '@/lib/concierge-service'
-import { PriceHistoryPanel, PriceProtectionPanel } from './HerdEstimatePanel'
-import MarketComparisons from './MarketComparisons'
+import { PriceProtectionPanel } from './HerdEstimatePanel'
 import type { MapListing } from '@/app/hay/map/HayMapClient'
 import LfpEstimateNote from '@/app/components/LfpEstimateNote'
 import { Card } from '@/app/components/ui/Card'
@@ -40,16 +39,19 @@ import HayNearbyCards, { type NearbyHayCard } from './HayNearbyCards'
 import HayMapLoader from './HayMapLoader'
 import DashboardAccordion from './DashboardAccordion'
 import LrpMarketsCard from './LrpMarketsCard'
-import ReportedSale from './ReportedSale'
-import { saleAge } from '@/lib/market-scope'
+import { noSaleLine } from './ReportedSale'
+import { reportUrl, scopeLabel, THIN_HEAD_THRESHOLD } from '@/lib/market-scope'
+import LocalAuctionCard from './LocalAuctionCard'
+import BarnLine from './BarnLine'
+import { BoardTotalBlock, BunchRows, ClassRows, BarnRows, BunchSales } from './MarketsBoard'
+import { arrow, basisLine, boardTotal, bunchRow, compareBarns, fixtureBarns, pinOf, saleAgeWords, signed, usd, usdAbout, COMPARE_RADIUS_MI, FIRST_SCREEN_ROWS } from '@/lib/markets/board'
+import { barnFixtureAsked, classRows, readSaleHistory } from '@/lib/markets/board-read'
 import Disclosure from '@/app/components/ui/Disclosure'
 import ActiveWarningCard from './ActiveWarningCard'
 import JobsView, { JobsViewSkeleton } from './JobsView'
 import type { DashboardViewKey, ViewParams } from './DashboardViews'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import { signHayPhotosForRows } from '@/lib/hay-photos'
-import SellBarnPicker from './SellBarnPicker'
-import MarketsHistory from './MarketsHistory'
 import FollowedBunches from './FollowedBunches'
 import { followedLive } from '@/lib/herd-follow'
 
@@ -869,10 +871,27 @@ export async function HayViewBody({
   )
 }
 
-/** The history card's painted box (767 px at 390 wide, measured 2026-10-06), held until the chart's series are read. */
-function MarketsHistoryHold() {
-  return <div className="h-[767px] rounded-xl border border-forest-green/10 bg-white" aria-hidden data-audit="history-card-hold" />
-}
+// ─── Markets (Block 65) — what mine are worth, and where to sell them ────────
+// PK, Dec 16, 2026: the page was cluttered; a person gets what he came for in
+// ten to fifteen seconds. So the first screen is the total, his bunches one row
+// each, and the barn those numbers come from. Tapping a bunch answers one
+// question — where would they bring the most — with a row per barn. Everything
+// else (price protection, other classes, receipts, the USDA report) is one tap
+// away in a single closed fold at the bottom.
+//
+// The old price-history card and its 767 px hold are gone; the dots replace it.
+// "Changes since you checked" is gone as a section; its content is the move on
+// each row. The barn picker lives behind the barn line and nowhere else.
+//
+// ONE BARN PRICES THE PAGE. A bunch's worth is lib/herd-estimate's figure, as
+// before, read at HIS barn — the one on the barn line (his pin when it has a
+// fresh sale, else the nearest barn that has one). It used to be read across
+// every local barn at once, so a bunch could be priced at Miles City under a
+// page that named Billings; with a row per barn one tap away, the other barns'
+// prices have their own place and the worth stands on one.
+const NO_LOCAL_LINE = `No reporting auction within ${DISCOVERY_RADIUS_MI} ${DISTANCE_BASIS} of the county center`
+const shortTown = (t: string) => t.replace(/,\s*[A-Z]{2}$/, '')
+const fmtDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
 export async function MarketsViewBody({
   selectedCounty, lots: allLots, followed, signedIn, homeFips, supabase, sellBarn = null, ranchId = null, selectedLotId = null, titled = false,
@@ -880,188 +899,203 @@ export async function MarketsViewBody({
   followed: string[]   // Block 40 — the ids Markets prices; already read against the live lots
   signedIn: boolean    // Block 40 — a visitor with no account reads the county's barn, not a list of bunches
   ranchId?: string | null   // Block 4A — the ranch whose herd value history the anchor reads
-  selectedLotId?: string | null   // Block 6B — ?lot= from Ranch → Cattle; the comparison and the chart follow it
-  titled?: boolean                // Block 6B — the private /markets route owns the page's h1 ("Markets · {area}")
+  selectedLotId?: string | null   // Block 65 — ?lot= opens that bunch: where would they bring the most
+  titled?: boolean                // Block 6B — the private /markets route owns the page's h1
   selectedCounty: CountyRow
   sellBarn?: string | null   // Block 2.5 A2 — the "where I sell" pin (operation_profiles.sell_barn_slug)
-  // The herd anchor is THIS body's (views2, commit 2): the profile's lots, the
-  // home county, and the user-scoped client come from whoever renders it —
-  // the page (eager ?view=markets) or the deferred loader — and the anchor is
-  // computed here, once, for both paths. hasHerd = the anchor exists.
   lots: Lot[]
   homeFips: string | null
   supabase: Awaited<ReturnType<typeof createClient>>
 }) {
   // Block 40: Markets prices what a person says they will sell. The followed
-  // list is read against the live lots upstream, so a deleted or split bunch
-  // is simply not here — never an empty row.
+  // list is read against the live lots, so a deleted or split bunch is simply
+  // not here — never an empty row.
   const lots = followedLive(followed, allLots)
-  const chooser = <FollowedBunches lots={allLots.map(l => ({ id: l.id, label: bunchLabel(l) }))} followed={lots.map(l => l.id)} />
-  // Barns for the county in view, resolved ONCE: the reported sale reads them,
-  // and when the county in view is the home county the herd anchor reuses them
-  // instead of resolving the same barns a second time. A different home county
-  // resolves its own set, concurrently.
-  const viewedBarns = resolveBarns(selectedCounty.fips, sellBarn)
-  const canAnchor = lots.length > 0 && !!homeFips
-  const anchorPromise = canAnchor
-    ? (homeFips === selectedCounty.fips ? viewedBarns : resolveBarns(homeFips!, sellBarn))
-        .then(resolved => getHerdAnchor({ lots, homeFips: homeFips!, supabase, resolved, ranchId }))
-        .catch(() => null)
-    : Promise.resolve(null)
-  // LRP coverage-price floor — gated to the Markets view so news/drought/hay never pay
-  // for it. getLatestLrp is a fast Supabase SELECT (the RMA fetch is the offline seed,
-  // not a request-path call), so a direct await is fine — no Suspense needed. 'MT' is the
-  // seeded national-index snapshot; the card frames it as the CME national floor, never a
-  // state-specific claim. A miss degrades to 'none'/'data_unavailable', never a fake price.
-  let lrpResult: LrpResult = { status: 'none' }
-  // The reported sale (Block 2) — same gating and same character as LRP: a pure
-  // Supabase SELECT (the external fetch lives in the snapshot cron, never the
-  // request path), degrading to its own honest state.
-  let localAuction: LocalAuctionResult = { status: 'no_coverage' }
+  const selLot = signedIn && selectedLotId ? allLots.find(l => l.id === selectedLotId) ?? null : null
+  // The board is the ranch's when there is a bunch to price; a visitor, or a
+  // ranch with nothing followed, reads the barn of the county in view.
+  const pricing = (lots.length > 0 || selLot != null) && !!homeFips
+  const boardFips = pricing ? homeFips! : selectedCounty.fips
+  const resolved = await resolveBarns(boardFips, sellBarn)
+  const own = resolved.local[0] ?? null
+  const refBarn = own ?? resolved.nearest_comp ?? resolved.stale.find(b => b.miles <= DISCOVERY_RADIUS_MI) ?? null
+  const carried = [...resolved.ranked, ...resolved.stale].filter((b, i, arr) => arr.findIndex(x => x.slug_id === b.slug_id) === i)
+  const nearby = carried.filter(b => b.miles <= COMPARE_RADIUS_MI)
+  const slugs = [...new Set([...(refBarn ? [refBarn.slug_id] : []), ...nearby.map(b => b.slug_id)])]
+  const pricedLots = selLot && !lots.some(l => l.id === selLot.id) ? [...lots, selLot] : lots
 
-  // Block 40: national beef, corn, moisture, crop condition and the cattle
-  // cycle are no longer fetched — nothing on this page was tied to a bunch.
-  const [lrpRes, localRes, anchor] = await Promise.all([
-    getLatestLrp('MT'),
-    viewedBarns.then(resolved => getLocalAuctionRead(selectedCounty.fips, resolved)),
-    anchorPromise,
+  // Pure Supabase reads, side by side: every nearby barn's sales (once, for the
+  // worth, the dots and the comparison), the LRP floor, and the barn's boards.
+  const [history, lrpResult, localAuction] = await Promise.all([
+    readSaleHistory(slugs),
+    getLatestLrp('MT').catch((): LrpResult => ({ status: 'none' })),
+    getLocalAuctionRead(boardFips, resolved).catch((): LocalAuctionResult => ({ status: 'data_unavailable' })),
   ])
-  lrpResult = lrpRes
-  localAuction = localRes
-  // The barns we carry, for the "Where I sell" pin — every geocoded barn, fresh or stale.
-  const resolvedView = await viewedBarns
-  const barnOptions = [...resolvedView.ranked, ...resolvedView.stale]
-    .map(b => ({ slug: b.slug_id, name: b.barn_name, town: b.town.replace(/,\s*[A-Z]{2}$/, '') }))
-    .filter((o, i, arr) => arr.findIndex(x => x.slug === o.slug) === i)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const anchor = pricing && pricedLots.length > 0
+    ? await getHerdAnchor({
+        lots: pricedLots, homeFips: homeFips!, supabase, ranchId,
+        resolved: own ? { ...resolved, local: [own] } : resolved,
+        priceHistory: history ? history.filter(h => h.slug_id === own?.slug_id) : null,
+      }).catch(() => null)
+    : null
+  const valuation = (id: string) => anchor?.estimate.perLot.find(v => v.lotId === id)
 
-  const area = (resolvedView.local[0] ?? resolvedView.nearest_comp)?.town.replace(/,\s*[A-Z]{2}$/, '') ?? selectedCounty.name
-  const localSlug = (resolvedView.local[0] ?? resolvedView.nearest_comp)?.slug_id ?? null
-  const refStale = localAuction.status === 'ok' ? saleAge(area, localAuction.saleDate).stale : false
+  const barnOptions = carried
+    .map(b => ({ slug: b.slug_id, name: b.barn_name, town: shortTown(b.town), miles: b.miles }))
+    .sort((a, b) => a.miles - b.miles)
+  const beyond = !own && !!resolved.nearest_comp
+  const age = refBarn ? saleAgeWords(refBarn.report_date) : null
+  const barnLine = refBarn && age ? (
+    <div data-audit="markets-barn">
+      {beyond && <p className="font-dm-sans text-[16px] text-ink" data-audit="barn-no-local">{NO_LOCAL_LINE}.</p>}
+      {!own && !beyond && localAuction.status !== 'ok' && <p className="font-dm-sans text-[16px] text-ink" data-audit="barn-no-sale-line">{noSaleLine(localAuction)}</p>}
+      <BarnLine
+        barn={refBarn.barn_name} on={age.on} when={age.when} old={age.old}
+        scope={beyond ? scopeLabel({ kind: 'reference', town: refBarn.town, miles: refBarn.miles }) : null}
+        options={barnOptions} current={sellBarn} canChange={signedIn && !!homeFips}
+      />
+    </div>
+  ) : (
+    <p className="font-dm-sans text-[17px] text-ink" data-audit="markets-barn-none">{noSaleLine(localAuction.status === 'ok' ? { status: 'no_coverage' } : localAuction)}</p>
+  )
+
+  // ── Tap a bunch: where would they bring the most ──────────────────────────
+  if (selLot) {
+    const v = valuation(selLot.id)
+    const row = bunchRow(selLot, v, own, history)
+    const ownRef = v?.value != null && v.source
+      ? { value: v.value, price: v.source.avg_price, thin: v.thin, pin: pinOf(v.source), basis: v.source.price_basis }
+      : null
+    const fixture = ownRef != null && v?.source != null && await barnFixtureAsked()
+    const barns = compareBarns({
+      lot: selLot, ownSlug: own?.slug_id ?? null, history, own: ownRef,
+      barns: fixture ? [...nearby, ...fixtureBarns(selLot, { ...ownRef!, marsClass: v!.source!.mars_class })] : nearby,
+    })
+    const basis = row.value != null ? basisLine(selLot, row.cull) : null
+    const noWeight = selLot.avg_weight == null
+    return (
+      <div className="space-y-4" data-audit="bunch-view" data-id={selLot.id}>
+        <div>
+          <Link href="/markets" className="inline-flex min-h-[48px] items-center font-dm-sans text-[16px] font-semibold text-brand" data-audit="markets-back"><span aria-hidden>‹&nbsp;</span>Markets</Link>
+          {titled
+            ? <h1 className="type-page-heading text-ink" data-audit="bunch-title">{row.name}</h1>
+            : <p className="type-page-heading text-ink" data-audit="bunch-title">{row.name}</p>}
+          <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="bunch-view-detail">{row.detail}</p>
+          <p className="mt-1 type-main-number text-ink" data-audit="bunch-view-worth" data-value={row.value ?? ''}>
+            {row.value == null ? 'No price' : row.thin ? usdAbout(row.value) : usd(row.value)}
+          </p>
+          {row.move != null && row.since && (
+            <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="bunch-view-move">
+              <span className={`font-semibold tabular-nums ${Math.round(row.move) === 0 ? '' : row.move > 0 ? 'text-up' : 'text-down'}`}>{arrow(row.move) && <span aria-hidden>{arrow(row.move)} </span>}{signed(row.move)}</span> since {fmtDay(row.since)}
+            </p>
+          )}
+          {row.thin && <p className="font-dm-sans text-[16px] font-semibold text-amber-900" data-audit="bunch-view-thin">thin: priced off under {THIN_HEAD_THRESHOLD} head sold</p>}
+          {basis && <p className="font-dm-sans text-[16px] font-medium text-amber-900" data-audit="basis-line">{basis}</p>}
+          {row.reason && <p className="font-dm-sans text-[16px] text-ink" data-audit="bunch-view-reason">{row.reason}</p>}
+          {noWeight && <p><Link href="/ranch/cattle" className="inline-flex min-h-[48px] items-center font-dm-sans text-[16px] font-semibold text-brand underline underline-offset-2" data-audit="bunch-set-weight">Set a weight</Link></p>}
+        </div>
+        {!noWeight && <BarnRows rows={barns} head={selLot.head_count} fixture={fixture} />}
+        {own && <BunchSales row={row} barn={own.barn_name} />}
+      </div>
+    )
+  }
+
+  // ── The first screen ──────────────────────────────────────────────────────
+  const rows = pricing ? lots.map(l => bunchRow(l, valuation(l.id), own, history)) : []
+  const chooserLots = allLots.map(l => ({ id: l.id, label: bunchLabel(l) }))
+  const lrp = lrpResult.status === 'ok' ? lrpResult.lrp : null
+  const outlookOk = anchor?.outlook && anchor.outlook.status === 'ok' ? anchor.outlook : null
+  const floorLot = outlookOk?.lots.find(l => l.state === 'priced') ?? null
+  const receipts = (() => {
+    const seen = new Map<string, number>()
+    for (const r of refBarn?.rows ?? []) if (r.commodity && r.receipts != null && !seen.has(r.commodity)) seen.set(r.commodity, r.receipts)
+    return [...seen.entries()]
+  })()
 
   return (
     <>
-      {/* ── Block 7C — the page reads top to bottom, and nothing is said twice ──
-          1 Your cattle · 2 Reported sale · 3 Price history · 4 What changed ·
-          5 Other cattle markets · 6 Price protection · 7 Broader context ·
-          8 Preferred sale barn.
-
-          The order inverts what was here. Markets used to open with the class
-          price and put this rancher's own money three screens down; now the
-          ledger's answer leads and the market facts support it. The title lost
-          "· Billings" (ReportedSale names the barn, and "Markets · Billings"
-          read as a place rather than a page) and the three-date strip is gone —
-          each section carries its own as-of, and the one that dates the page's
-          figures is the staleness line in the reported-sale block. */}
       {titled
         ? <h1 className="type-page-heading text-ink" data-audit="markets-title">Markets</h1>
         : <p className="type-page-heading text-ink" data-audit="markets-title">Markets</p>}
 
-      {/* Block 40: nothing followed → the list of bunches is the page, the barn
-          setting under it; nothing is priced that nobody said they would sell.
-          A visitor with no account has no bunches to follow: the county's
-          reported sale and its history are the public read, as the front door
-          promises. */}
-      {lots.length === 0 && signedIn && (
-        <>
-          {chooser}
-          {homeFips && barnOptions.length > 0 && <SellBarnPicker options={barnOptions} current={sellBarn} />}
-        </>
-      )}
-      {lots.length === 0 && !signedIn && (
-        <>
-          {/* Block 49 (R1): the bunch block's place, held by the one teaser. */}
-          <LockedTeaser label="Your bunches priced here" audit="locked-markets-bunches" />
-          <ReportedSale result={localAuction} volume={null} />
-          <section aria-labelledby="price-history-h" data-audit="price-history-section" className="space-y-3">
-            <Suspense fallback={<MarketsHistoryHold />}>
-              <MarketsHistory resolved={resolvedView} lots={lots} selectedLotId={null} />
-            </Suspense>
-          </section>
-        </>
-      )}
-      {lots.length > 0 && <>
-
-      {/* 1 — the answer. One lot, the select beneath it, no summed total. */}
-      {anchor && (
-        <MarketComparisons
-          estimate={anchor.estimate}
-          lots={lots}
-          trend={anchor.trend}
-          selectedLotId={selectedLotId}
-          area={area}
-          localSlug={localSlug}
-          part="cattle"
-          stale={refStale}
-        />
-      )}
-
-      {/* 2 — the evidence, once, directly under the number it backs. */}
-      <ReportedSale result={localAuction} volume={anchor?.trend?.volume ?? null} />
-
-      {/* 3 — price history: the chart, its selection strip, and the spread and
-          movement rows that belong to the same question. */}
-      <section aria-labelledby="price-history-h" data-audit="price-history-section" className="space-y-3">
-        {/* Block B: the chart is context; the numbers above are the point. Its own
-            boundary, and its own held space — the history card's painted box — so
-            what changed and price protection below do not move when it lands. */}
-        <Suspense fallback={<MarketsHistoryHold />}>
-          <MarketsHistory resolved={resolvedView} lots={lots} selectedLotId={selectedLotId} />
-        </Suspense>
-        {anchor && <PriceHistoryPanel trend={anchor.trend} pageBarn={localAuction.status === 'ok' ? localAuction.barnName : null} />}
-      </section>
-
-      {/* 4 — what changed, per followed bunch. Block 40: the barn's own
-          "since you checked" lines are gone — not tied to a bunch. */}
-      {anchor && (
-        <section aria-labelledby="what-changed-h" data-audit="what-changed">
-          <h2 id="what-changed-h" className={`${EYEBROW} !text-ink`}>Changes since you checked</h2>
-          <Card shadow="none" className="mt-2 px-5 py-4">
-            {anchor && (
-              <MarketComparisons
-                estimate={anchor.estimate}
-                lots={lots}
-                trend={anchor.trend}
-                selectedLotId={selectedLotId}
-                area={area}
-                localSlug={localSlug}
-                part="changed"
-              />
+      <div className="space-y-2" data-audit="markets-board" data-barn={refBarn?.slug_id ?? ''}>
+        {rows.length > 0 ? (
+          <>
+            {/* 1 — the total, big · 2 — his bunches, four at most, then All bunches */}
+            <BoardTotalBlock total={boardTotal(rows)} />
+            <BunchRows rows={rows.slice(0, FIRST_SCREEN_ROWS)} barnDate={own?.report_date ?? null} />
+            <FollowedBunches lots={chooserLots} followed={lots.map(l => l.id)}>
+              {rows.length > FIRST_SCREEN_ROWS && <BunchRows rows={rows.slice(FIRST_SCREEN_ROWS)} barnDate={own?.report_date ?? null} audit="bunch-rows-more" />}
+            </FollowedBunches>
+            {/* 3 — the barn, one quiet line under the rows */}
+            {barnLine}
+          </>
+        ) : (
+          <>
+            {/* No bunch priced on this page: the barn, and steers and heifers at 500–600 lb with their dots. */}
+            <ClassRows rows={classRows(history, refBarn?.slug_id ?? null)} />
+            {barnLine}
+            {!signedIn && <LockedTeaser label="Your bunches priced here" audit="locked-markets-bunches" />}
+            {signedIn && allLots.length === 0 && (
+              <p className="flex min-h-[48px] items-center justify-between gap-3 font-dm-sans text-[17px] text-ink" data-audit="markets-add-bunch">
+                <span>Add a bunch to see what yours are worth.</span>
+                <Link href="/ranch/cattle" className="shrink-0 font-semibold text-brand underline underline-offset-2">New bunch</Link>
+              </p>
             )}
-          </Card>
-        </section>
-      )}
+            {signedIn && allLots.length > 0 && !homeFips && lots.length > 0 && (
+              <p className="flex min-h-[48px] items-center justify-between gap-3 font-dm-sans text-[17px] text-ink" data-audit="markets-needs-county">
+                <span>Pick your home county to price your bunches.</span>
+                <Link href="/account" className="shrink-0 font-semibold text-brand underline underline-offset-2">Account</Link>
+              </p>
+            )}
+            {signedIn && allLots.length > 0 && <FollowedBunches lots={chooserLots} followed={lots.map(l => l.id)} />}
+          </>
+        )}
+      </div>
 
-      {/* 6 — price protection. One row is the answer; the calculator, per-lot
-          floors, endorsements, premiums and basis sit behind one disclosure. */}
-      <section className="space-y-3" aria-labelledby="price-protection-h" data-audit="price-protection">
-        <h2 id="price-protection-h" className={`${EYEBROW} !text-ink`}>Price protection</h2>
-        {(() => {
-          const ok = anchor?.outlook && anchor.outlook.status === 'ok' ? anchor.outlook : null
-          const selLot = ok ? (ok.lots.find(l => l.lotId === selectedLotId && l.state === 'priced') ?? ok.lots.find(l => l.state === 'priced') ?? null) : null
-          const lrp = lrpResult.status === 'ok' ? lrpResult.lrp : null
-          const fmt = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-          const line = selLot?.floor
-            ? `LRP references · ${selLot.label}: reference floor $${selLot.floor.coverage_price.toFixed(2)}/cwt · ${selLot.floor.endorsement_length_weeks}-wk`
-            : lrp ? `LRP references · floor $${lrp.coverage_price.toFixed(2)}/cwt · ${lrp.endorsement_length_weeks}-wk endorsement` : 'LRP references · temporarily unavailable'
-          const stale = lrp?.stale ? ` · latest available, as of ${fmt(lrp.effective_date)}` : ''
-          return <p className="font-dm-sans text-[17px] text-ink" data-audit="price-protection-row">{line}{stale}<span className="block text-[14px] text-secondary-ink">A CME national index floor, not your local cash price — basis varies.</span></p>
-        })()}
-        <Disclosure title="Calculator and endorsements" audit="price-protection-more" remember="price-protection" summary="Per-bunch reference floors, the endorsement ladder, premiums, basis">
-          <div className="space-y-3">
+      {/* Ruling 3 — the rest is one tap away, closed. No fold inside it. */}
+      <Disclosure title="More" audit="markets-more" summary="Price protection · other classes · USDA report">
+        <div className="space-y-6">
+          <section className="space-y-3" aria-labelledby="price-protection-h" data-audit="price-protection">
+            <h2 id="price-protection-h" className={`${EYEBROW} !text-ink`}>Price protection</h2>
+            <p className="font-dm-sans text-[17px] text-ink" data-audit="price-protection-row">
+              {floorLot?.floor
+                ? `LRP references · ${floorLot.label}: reference floor $${floorLot.floor.coverage_price.toFixed(2)}/cwt · ${floorLot.floor.endorsement_length_weeks}-wk`
+                : lrp ? `LRP references · floor $${lrp.coverage_price.toFixed(2)}/cwt · ${lrp.endorsement_length_weeks}-wk endorsement` : 'LRP references · temporarily unavailable'}
+              {lrp?.stale ? ` · latest available, as of ${fmtDay(lrp.effective_date)}` : ''}
+              <span className="block text-[14px] text-secondary-ink">A CME national index floor, not your local cash price — basis varies.</span>
+            </p>
             {anchor && <PriceProtectionPanel outlook={anchor.outlook} />}
             <LrpMarketsCard result={lrpResult} />
-          </div>
-        </Disclosure>
-      </section>
+          </section>
 
-      {/* Block 40: which bunches this page prices — the list, folded to one line. */}
-      {chooser}
+          <section className="space-y-3" aria-labelledby="other-classes-h" data-audit="more-other-classes">
+            <h2 id="other-classes-h" className={`${EYEBROW} !text-ink`}>Other classes{localAuction.status === 'ok' ? ` · ${shortTown(localAuction.town)} · ${fmtDay(localAuction.saleDate)}` : ''}</h2>
+            {localAuction.status === 'ok'
+              ? <LocalAuctionCard result={localAuction} flat />
+              : <p className="font-dm-sans text-[17px] text-ink" data-audit="other-classes-none">{noSaleLine(localAuction)}</p>}
+          </section>
 
-      {/* 8 — the setting, at the bottom with the other settings, not above the
-          data it configures. */}
-      {homeFips && barnOptions.length > 0 && <SellBarnPicker options={barnOptions} current={sellBarn} />}
-      </>}
+          {refBarn && receipts.length > 0 && (
+            <section className="space-y-1" aria-labelledby="receipts-h" data-audit="more-receipts">
+              <h2 id="receipts-h" className={`${EYEBROW} !text-ink`}>Receipts · {refBarn.barn_name} · {fmtDay(refBarn.report_date)}</h2>
+              {receipts.length > 1 && <p className="font-dm-sans text-[17px] text-ink" data-audit="receipts-total">Total receipts: {receipts.reduce((n, [, r]) => n + r, 0).toLocaleString('en-US')} head</p>}
+              {receipts.map(([commodity, n]) => (
+                <p key={commodity} className="font-dm-sans text-[17px] text-ink" data-audit="receipts-line" data-commodity={commodity}>{commodity} receipts: {n.toLocaleString('en-US')} head</p>
+              ))}
+            </section>
+          )}
+
+          {refBarn && (
+            <p>
+              <a href={reportUrl(refBarn.slug_id)} target="_blank" rel="noopener noreferrer" aria-label={`Full USDA report for ${refBarn.barn_name} — opens in a new tab`}
+                className="inline-flex min-h-[48px] items-center font-dm-sans text-[17px] font-semibold text-forest-green underline underline-offset-2" data-audit="report-link">
+                Full USDA report ↗
+              </a>
+            </p>
+          )}
+        </div>
+      </Disclosure>
     </>
   )
 }

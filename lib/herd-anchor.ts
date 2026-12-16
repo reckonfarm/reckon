@@ -34,6 +34,9 @@ export async function getHerdAnchor(input: {
   // The ranch whose history to read (050). Without it the membership policy still
   // scopes the read, but a person on two ranches would see both.
   ranchId?: string | null
+  // Block 65 — the local barns' sale history, when the caller has already read it
+  // (Markets reads every nearby barn's once). null = that read failed.
+  priceHistory?: PriceHistoryRow[] | null
 }): Promise<HerdAnchor> {
   const { lots, homeFips, supabase, ranchId = null } = input
 
@@ -59,6 +62,7 @@ export async function getHerdAnchor(input: {
       } catch { return null }
     })(),
     (async (): Promise<PriceHistoryRow[] | null> => {
+      if (input.priceHistory !== undefined) return input.priceHistory
       if (localSlugs.length === 0) return []
       try {
         const { data, error } = await createServiceClient()
