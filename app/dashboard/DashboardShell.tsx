@@ -516,7 +516,7 @@ export async function DashboardShell({
             <MorningPlaceSection supabase={supabase} />
             {/* The floor is measured (Block 7.7): a repeat card renders 232 px at 390 and 253 at 320. */}
             <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>
-              <RepeatLastFeeding />
+              <RepeatLastFeeding supabase={supabase} userId={user.id} />
             </Suspense>
             <LogIt sheet={false} />
             {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} />}

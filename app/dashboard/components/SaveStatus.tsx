@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useOutbox, cancel, STATE_LABEL, type OutboxState } from '@/lib/outbox'
 import SaveReceipt from '@/app/components/SaveReceipt'
 import FollowUpButton from '@/app/components/FollowUpButton'
@@ -29,6 +29,21 @@ function Dot({ state }: { state: OutboxState }) {
   const color = state === 'failed' ? 'bg-red-600' : state === 'queued' ? 'bg-amber-500' : 'bg-forest-green'
   return <span aria-hidden className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${color} ${state === 'queued' ? 'animate-pulse' : ''}`} />
 }
+
+// ─── Block 59: ONE STRIP PER RECORD ───────────────────────────────────────────
+// A strip pinned to one record (Repeat's, a tapped number's) says so here while
+// it is painting, and the unpinned strip — Today's under the card, the floating
+// one everywhere else — stands down for that record. A repeat used to paint
+// both, each with its own Undo counting down over one row in the ledger.
+const pinned = new Map<string, number>()
+const pinListeners = new Set<() => void>()
+let pinVersion = 0
+function pin(id: string): () => void {
+  const bump = () => { pinVersion++; for (const l of pinListeners) l() }
+  pinned.set(id, (pinned.get(id) ?? 0) + 1); bump()
+  return () => { const n = (pinned.get(id) ?? 1) - 1; if (n > 0) pinned.set(id, n); else pinned.delete(id); bump() }
+}
+function subscribePins(l: () => void) { pinListeners.add(l); return () => { pinListeners.delete(l) } }
 
 // `itemId` pins the strip to one entry (Repeat last shows the entry it just
 // made, with its undo, right where the tap happened); default = the latest.
@@ -74,12 +89,17 @@ export default function SaveStatus({ itemId, fadeAfterMs = 10 * 60 * 1000, compa
   }, [holding, item?.id])
   const held = item && item.undoable && item.holdUntil && now > 0 && item.holdUntil > now && item.state === 'local' ? item : null
 
-  if (!item || !shown) return null
   // Block 15 (ruling 2): a refused record is shown ONCE, in the waiting list
   // with its reason and Fix — never also here.
-  if (item.state === 'failed') return null
   // Synced before this view existed → it is history, not a receipt.
-  if (item.state === 'synced' && (!item.syncedAt || item.syncedAt < viewOpenedAt)) return null
+  const painting = !!item && !!shown && item.state !== 'failed'
+    && !(item.state === 'synced' && (!item.syncedAt || item.syncedAt < viewOpenedAt))
+  // Block 59: a pinned strip owns its record while it paints; the unpinned one yields.
+  const pinId = itemId && painting ? itemId : null
+  useEffect(() => (pinId ? pin(pinId) : undefined), [pinId])
+  useSyncExternalStore(subscribePins, () => pinVersion, () => 0)
+  if (!item || !shown || !painting) return null
+  if (!itemId && pinned.has(item.id)) return null
   // And even within a view, a receipt has said its piece after a while.
   // Block 23 (ruling 4): ANY TOUCH HOLDS IT. A receipt that fades while a
   // person is deciding whether to take something back is a receipt that

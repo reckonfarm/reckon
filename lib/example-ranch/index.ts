@@ -274,7 +274,7 @@ export function exampleFeedings(): LastFeeding[] {
   return [...chosen.values()].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 4).map(r => {
     const lotId = str(r.payload.herd_lot_id), placeId = str(r.payload.place_id)
     const lot = lotId ? lots.find(l => l.id === lotId) : undefined
-    return { id: r.id, bales: num(r.payload.bales)!, lotId: lot ? lotId : null, lotLabel: lot ? lotLabel(lot) : null, placeId: names.place(placeId) ? placeId : null, placeName: names.place(placeId), whenLabel: when(r.ts) }
+    return { id: r.id, bales: num(r.payload.bales)!, lotId: lot ? lotId : null, lotLabel: lot ? lotLabel(lot) : null, placeId: names.place(placeId) ? placeId : null, placeName: names.place(placeId), whenLabel: when(r.ts), fedToday: null }
   })
 }
 

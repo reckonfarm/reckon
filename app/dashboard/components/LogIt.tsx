@@ -579,21 +579,6 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     return () => { cancelled = true }
   }, [open])
 
-  // Typed input is never dropped by an accident: once anything has been typed
-  // (a number, a "what", a new place name, or a changed time) a backdrop tap
-  // does nothing and Escape asks before discarding; Cancel stays the explicit
-  // way out. Picking an existing place from the list is a choice, not typing —
-  // an otherwise untouched sheet still closes freely. No dialog on the
-  // backdrop: on a phone that's the accidental path, and a prompt there is
-  // one more tap in the way.
-  const dirty =
-    n1.trim() !== '' || pcChecked.trim() !== '' || pcOpen.trim() !== '' ||
-    what.trim() !== '' ||
-    editWhen ||
-    asOf !== '' ||
-    [place, fromPlace, toPlace].some(s => s.newName !== null && s.newName.trim() !== '')
-  // Block 15 (ruling 6): a pull down on the sheet closes it — asking first if something was typed.
-
   useEffect(() => {
     if (!open) return
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -609,11 +594,14 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         else if (!e.shiftKey && document.activeElement === lastNode) { e.preventDefault(); firstNode.focus() }
         return
       }
-      // Block 26c: Escape is the sheet's (BottomSheet), with the same dirty check.
+      // Block 26c: Escape is the sheet's (BottomSheet).
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey); requestAnimationFrame(() => opener?.focus()) }
-  }, [open, dirty, close])
+    // Block 59: ONCE PER OPENING, and nothing else. This used to re-run when the
+    // sheet first held something typed — so the first key in any box moved focus
+    // to Back, and "200" was saved as 2.
+  }, [open])
 
   const addPlace = (p: Place) => setPlaces(prev => [...prev, p].sort((a, b) => a.name.localeCompare(b.name)))
 
@@ -803,7 +791,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {lotsError && (
       <button type="button" onClick={() => { setLots(null); setLotsError(false) }} className="-mt-2 self-start min-h-[48px] font-dm-sans text-[16px] font-semibold text-forest-green underline underline-offset-2" data-audit="lots-retry">Try loading bunches again</button>
     )}
-    {placeField()}
+    {placeField('Fed at')}
     {n1.trim() !== '' && Number.isFinite(Number(n1)) && (
       <p className="font-dm-sans text-[16px] leading-snug text-ink" data-audit="feed-preview">
         {Number(n1)} {Number(n1) === 1 ? 'bale' : 'bales'}{lots?.find(l => l.id === lot) ? ` to ${lotLabel(lots.find(l => l.id === lot)!)}` : ''}{place.newName !== null ? (place.newName.trim() ? ` at ${place.newName.trim()}` : '') : (places.find(p => p.id === place.id)?.name ? ` at ${places.find(p => p.id === place.id)!.name}` : '')}, {editWhen && when ? new Date(when).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : `today ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`}

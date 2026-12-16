@@ -304,7 +304,7 @@ async function logFeed(page: Page, bales: number, opts: { doubleTap?: boolean; p
   await recordControl(page).click()
   await page.getByRole('button', { name: /^Feed hay/ }).click()
   await page.getByLabel('Hay fed').fill(String(bales))
-  if (opts.place) await page.getByLabel('Where').selectOption({ label: opts.place })
+  if (opts.place) await page.getByLabel('Fed at').selectOption({ label: opts.place })   // Block 59: the feeding form's place is "Fed at"
   if (opts.lot) { await page.locator('[data-audit="fed-to"]').waitFor({ timeout: 15_000 }).catch(() => {}); await selectBunch(page, '[data-audit="fed-to"]', opts.lot) }
   const save = page.getByRole('button', { name: 'Record feeding', exact: true })
   await save.waitFor({ timeout: 15_000 }).catch(() => {})   // Block 6A: Save waits for the lots to load
@@ -669,8 +669,8 @@ async function main() {
     await feedHere.click()
     await page.locator('[data-audit="tile-hay_fed"]').click()
     // The place list loads when the sheet opens; the pre-filled value shows once its option exists.
-    await page.getByLabel('Where').locator('option', { hasText: placeName }).waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {})
-    const prefilled = await page.getByLabel('Where').inputValue().catch(() => '')
+    await page.getByLabel('Fed at').locator('option', { hasText: placeName }).waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {})
+    const prefilled = await page.getByLabel('Fed at').inputValue().catch(() => '')
     record('2F: "Record here" opens the sheet with this place', prefilled === placeId, `Where=${prefilled.slice(0, 8)}…`)
     await page.getByRole('button', { name: 'Cancel' }).click()
 
@@ -678,7 +678,7 @@ async function main() {
     const beforeRepeat = await feedRows()
     await page.goto('/home', { waitUntil: 'domcontentloaded' })
     await page.waitForURL(/\/(today|dashboard)/, { timeout: 30_000 })
-    const same = page.getByRole('button', { name: /^Record \d+ bales? now$/ })
+    const same = page.locator('[data-audit="repeat-now"]')
     await same.waitFor({ timeout: 20_000 }).catch(() => {})
     const cardText = (await page.getByText(/^Repeat (last|a) feeding$/).locator('xpath=ancestor::div[1]').innerText().catch(() => '')).replace(/\s+/g, ' ')
     record('2B: Repeat last feeding card shows the last feeding', await same.count() > 0 && /2 bales/.test(cardText) && cardText.includes(placeName), cardText.slice(0, 100))
@@ -689,10 +689,10 @@ async function main() {
     record('2B: Same today → Saved with Undo, then Synced — one row', sawUndo && seqRepeat[0] === 'Saved' && seqRepeat.includes('Sent') && (await feedRows()) === beforeRepeat + 1, `${seqRepeat.join(' → ')} feeds ${beforeRepeat} → ${await feedRows()}`)
     // Undo within the window: nothing leaves the phone.
     const beforeUndo = await feedRows()
-    await page.getByRole('button', { name: /^Record \d+ bales? now$/ }).click()
+    await page.locator('[data-audit="repeat-now"]').click()
     await page.getByRole('button', { name: /^Undo/ }).click()
     await page.waitForTimeout(13_000)
-    record('2B: Undo inside 10 s → no row', (await feedRows()) === beforeUndo && await page.getByRole('button', { name: /^Record \d+ bales? now$/ }).count() > 0, `feeds ${beforeUndo} → ${await feedRows()}`)
+    record('2B: Undo inside 10 s → no row', (await feedRows()) === beforeUndo && await page.locator('[data-audit="repeat-now"]').count() > 0, `feeds ${beforeUndo} → ${await feedRows()}`)
     await page.getByRole('button', { name: 'Adjust first' }).click()
     const changed = await page.getByLabel('Hay fed').inputValue().catch(() => '')
     record('2B: Change opens the sheet pre-filled', changed === '2', `bales "${changed}"`)
@@ -916,7 +916,7 @@ async function main() {
       await page.locator('[data-audit="tile-hay_fed"]').click()
       await page.locator('[data-audit="fed-to"]').waitFor({ timeout: 15_000 }).catch(() => {})
       const labels = await page.locator('form label, form [data-audit="feed-preview"], form p').evaluateAll(els => els.map(e => (e.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean))
-      const order = ['Hay fed', 'Fed to', 'Where'].map(l => labels.findIndex(x => x.startsWith(l)))
+      const order = ['Hay fed', 'Fed to', 'Fed at'].map(l => labels.findIndex(x => x.startsWith(l)))
       const noLot = await page.locator('[data-audit="fed-to"] option').first().innerText().catch(() => '')
       await page.getByLabel('Hay fed').fill('3')
       const preview = (await page.locator('[data-audit="feed-preview"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
@@ -932,7 +932,7 @@ async function main() {
       // (Hay is Ranch › Hay, the season's totals Ranch › Work). What Today still says: the repeat buttons.
       await page.locator('[data-audit="repeat-row"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
       const tabs = await page.locator('[role="tablist"][aria-label="Ledgers"] [role="tab"]').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
-      const repeatButtons = await page.locator('button').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(t => /^Record \d+ bales? now$/.test(t) || t === 'Adjust first'))
+      const repeatButtons = await page.locator('button').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(t => /^Record \d+ bales? now$/.test(t) || t === 'Feed again' || t === 'Adjust first'))
       await page.goto(`/weather?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       // The weather body streams behind Suspense — the forecast leads, the drought card lands later. Wait for it
       // before counting (the count is the fact; the wait only gives the page time to say it).
@@ -1969,7 +1969,7 @@ async function main() {
       // Make the last-used place a wrong answer on purpose: the West stack.
       await logFeed(page, 1, { place: `${PREFIX} West stack` })
       await watchStates(page, 'Sent', 45_000, 'Fed 1 bale')
-      const whereOf = async () => page.getByLabel('Where').inputValue().catch(() => '')
+      const whereOf = async () => page.getByLabel('Fed at').inputValue().catch(() => '')
       const fedToOf = async () => page.locator('[data-audit="fed-to"]').inputValue().catch(() => '')
       const rowPlace = async (bales: number) => { const { data } = await admin.from('events').select('payload').eq('user_id', userId).eq('type', 'hay_fed').eq('payload->>bales', String(bales)).order('ingested_at', { ascending: false }).limit(1).maybeSingle(); return ((data as { payload?: { place_id?: string | null; herd_lot_id?: string | null } } | null)?.payload) ?? null }
 
@@ -2022,7 +2022,7 @@ async function main() {
       await page.locator('[data-audit="row-actions-sheet"] [data-audit="row-action-extra"]', { hasText: 'Feed' }).first().click({ timeout: 10_000 }).catch(() => {})
       await page.locator('[data-audit="fed-to"]').waitFor({ timeout: 15_000 }).catch(() => {})
       await page.waitForFunction((pid: string) => Array.from(document.querySelectorAll('select')).some(s => (s as HTMLSelectElement).value === pid), trio[2].placeId, { timeout: 10_000 }).catch(() => {})
-      await page.getByLabel('Where').selectOption({ label: trio[0].placeName })
+      await page.getByLabel('Fed at').selectOption({ label: trio[0].placeName })
       await page.getByLabel('Hay fed').fill('6')
       await page.getByRole('button', { name: 'Record feeding', exact: true }).click({ timeout: 10_000 }).catch(() => {})
       const states3 = await watchStates(page, 'Sent', 45_000, 'Fed 6 bales')
@@ -2040,7 +2040,7 @@ async function main() {
       // Tap bunch 1's row: the feeding it records is bunch 1's, at bunch 1's place.
       const row1 = page.locator(`[data-audit="repeat-row"][data-lot="${trio[0].lotId}"]`)
       const before1 = await page.locator(`[data-audit="repeat-row"][data-lot="${trio[0].lotId}"] [data-audit="repeat-preview"]`).innerText().catch(() => '')
-      await row1.getByRole('button', { name: /^Record \d+ bales? now$/ }).click({ timeout: 10_000 }).catch(() => {})
+      await row1.locator('[data-audit="repeat-now"]').click({ timeout: 10_000 }).catch(() => {})
       const states4 = await watchStates(page, 'Sent', 45_000, 'Fed 7 bales')
       const p4 = await rowPlace(7)
       record('33: Today\'s repeat card offers every regularly fed bunch, and a row records ITS bunch at ITS place', covers && rowsOn.length <= 4 && states4.includes('Sent') && p4?.herd_lot_id === trio[0].lotId && p4?.place_id === trio[0].placeId, `rows for ${rowsOn.length} feeding(s) · all three bunches on the card ${covers} · preview "${before1.slice(0, 60)}" · [${states4.join(' → ')}] · row bunch ${p4?.herd_lot_id === trio[0].lotId ? 'bunch 1' : 'other'} at ${p4?.place_id === trio[0].placeId ? 'its place' : p4?.place_id ?? 'no place'}`)

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Card } from '@/app/components/ui/Card'
 import { enqueue, newEventId, useOutbox } from '@/lib/outbox'
 import { isSignInRequired } from '@/lib/sign-in-sheet'
@@ -32,9 +33,15 @@ export interface LastFeeding {
   placeId: string | null
   placeName: string | null
   whenLabel: string          // "yesterday 7:10 AM"
+  /** Block 59: set when this feeding was TODAY — who recorded it ("You" for the reader) and the time. */
+  fedToday: { who: string; time: string } | null
 }
 
-function RepeatRow({ last }: { last: LastFeeding }) {
+// Block 59 (ruling 2): a feeding from today leads with WHO — the name, the time,
+// then the bales, the bunch, the place and (on the first row) what is on hand.
+// The lines are one link to the entry; the main button says Feed again. A
+// feeding from another day is the row exactly as it was.
+function RepeatRow({ last, onHand }: { last: LastFeeding; onHand: number | null }) {
   const [madeId, setMadeId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const items = useOutbox()
@@ -59,14 +66,28 @@ function RepeatRow({ last }: { last: LastFeeding }) {
 
   return (
     <div className="py-3 first:pt-2 last:pb-0" data-audit="repeat-row" data-lot={last.lotId ?? ''}>
-      <p className="font-fraunces text-[28px] font-semibold leading-tight text-forest-green sm:text-[32px]">
-        {last.bales} {last.bales === 1 ? 'bale' : 'bales'}
-        {last.lotLabel && <span className="font-dm-sans text-[17px] font-medium text-ink"> · {last.lotLabel}</span>}
-      </p>
-      <p className="mt-1 font-dm-sans text-[16px] text-ink">
-        {last.placeName ? `${last.placeName} · ` : ''}last logged {last.whenLabel}
-      </p>
-
+      {last.fedToday ? (
+        <Link href={`/ranch/activity/${last.id}`} className="-mx-2 block rounded-lg px-2 py-1 hover:bg-forest-green/5" data-audit="fed-today" data-entry={last.id}>
+          <p className="font-dm-sans text-[17px] font-semibold text-ink" data-audit="fed-today-who">{last.fedToday.who} · {last.fedToday.time}</p>
+          <p className="font-fraunces text-[28px] font-semibold leading-tight text-forest-green sm:text-[32px]">
+            {last.bales} {last.bales === 1 ? 'bale' : 'bales'}
+            {last.lotLabel && <span className="font-dm-sans text-[17px] font-medium text-ink"> · {last.lotLabel}</span>}
+          </p>
+          {(last.placeName || onHand != null) && (
+            <p className="mt-1 font-dm-sans text-[16px] text-ink">
+              {last.placeName}{last.placeName && onHand != null ? ' · ' : ''}{onHand != null && <span data-audit="fed-today-on-hand"><span className="font-semibold tabular-nums">{onHand.toLocaleString('en-US')}</span> {onHand === 1 ? 'bale' : 'bales'} on hand</span>}
+            </p>
+          )}
+        </Link>
+      ) : (<>
+        <p className="font-fraunces text-[28px] font-semibold leading-tight text-forest-green sm:text-[32px]">
+          {last.bales} {last.bales === 1 ? 'bale' : 'bales'}
+          {last.lotLabel && <span className="font-dm-sans text-[17px] font-medium text-ink"> · {last.lotLabel}</span>}
+        </p>
+        <p className="mt-1 font-dm-sans text-[16px] text-ink">
+          {last.placeName ? `${last.placeName} · ` : ''}last logged {last.whenLabel}
+        </p>
+      </>)}
 
       {active ? (
         <div className="mt-4"><SaveStatus itemId={madeId!} /></div>
@@ -76,8 +97,9 @@ function RepeatRow({ last }: { last: LastFeeding }) {
             type="button"
             onClick={sameToday}
             className="min-h-[56px] flex-1 rounded-lg bg-forest-green px-4 font-dm-sans text-[17px] font-semibold text-white hover:bg-forest-green/90"
+            data-audit="repeat-now"
           >
-            Record {last.bales} {last.bales === 1 ? 'bale' : 'bales'} now
+            {last.fedToday ? 'Feed again' : `Record ${last.bales} ${last.bales === 1 ? 'bale' : 'bales'} now`}
           </button>
           <button
             type="button"
@@ -96,13 +118,13 @@ function RepeatRow({ last }: { last: LastFeeding }) {
   )
 }
 
-export default function RepeatLastCard({ feedings }: { feedings: LastFeeding[] }) {
+export default function RepeatLastCard({ feedings, onHand = null }: { feedings: LastFeeding[]; onHand?: number | null }) {
   if (feedings.length === 0) return null
   return (
     <Card shadow="soft" className="p-4 sm:p-5">
       <p className={EYEBROW}>{feedings.length > 1 ? 'Repeat a feeding' : 'Repeat last feeding'}</p>
       <div className="divide-y divide-forest-green/10">
-        {feedings.map(f => <RepeatRow key={f.id} last={f} />)}
+        {feedings.map((f, i) => <RepeatRow key={f.id} last={f} onHand={i === 0 && f.fedToday ? onHand : null} />)}
       </div>
     </Card>
   )

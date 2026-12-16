@@ -45,6 +45,9 @@
 //      cattle row are within one screen of scrolling; and every section that
 //      left is reached from the Ranch or Weather tab in two taps or fewer and
 //      paints content there. What the Test Ranch cannot show is named a GAP.
+//  19. A BOX KEEPS WHAT YOU TYPE, TODAY SAYS WHO FED, ONE SAVE IS ONE STRIP
+//      (Block 59). Real key events, one at a time — never fill, which sets the
+//      value whole and cannot see a field lose focus after its first key.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -71,6 +74,7 @@ const BASE = process.env.BASE ?? 'https://www.dryline.farm'
 const BYPASS = BASE.includes('vercel.app') ? process.env.VERCEL_BYPASS : undefined
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { autoRefreshToken: false, persistSession: false } })
 const EMAIL = 'smoke-fast@dryline.farm'
+const HAND_EMAIL = 'smoke-fast-hand@dryline.farm'   // Block 59: the second person, whose feeding the owner reads on Today
 const PREFIX = 'SMOKE-FAST'
 const FOUR = ['Saved', 'Waiting for signal', 'Sent', "Couldn't send"]
 
@@ -84,7 +88,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -925,6 +929,136 @@ async function main() {
     record('every painted save word is one of the four, untransformed',
       words.length > 0 && wrong.length === 0,
       `${words.length} painted · ${wrong.length ? wrong.map(w => `"${w.text}" (${w.transform})`).join(', ') : 'all four, untransformed'}`)
+
+    // ── Block 59 — a box keeps what you type · Today says who fed · one strip ──
+    // Identity: this is the fixture owner's own Today (the sign-in check above),
+    // and the record sheet named by its own data-audit before a key is pressed.
+    {
+      const FOCUS = `(function(){ var a = document.activeElement; return a ? (a.getAttribute('data-audit') || a.getAttribute('aria-label') || a.tagName + ' "' + (a.innerText || '').trim().slice(0, 24) + '"') : 'nothing' })()`
+      const clearDraft = () => page.evaluate("(function(){ try { localStorage.removeItem('manual_log_draft_v1') } catch (e) {} })()").catch(() => {})
+      const openTile = async (tile: string) => {
+        await clearDraft()
+        await page.goto('/today', { waitUntil: 'domcontentloaded' })
+        await page.locator('[data-audit="record-fab"]').first().click({ timeout: 15_000 }).catch(() => {})
+        await page.locator(`[data-audit="record-sheet"] [data-audit="tile-${tile}"]`).click({ timeout: 10_000 }).catch(() => {})
+        return page.locator('[data-audit="record-sheet"] form').waitFor({ timeout: 8_000 }).then(() => true).catch(() => false)
+      }
+      // Ruling 1 — Count hay: 2-0-0, one real key at a time.
+      {
+        const up = await openTile('hay_inventory')
+        const box = page.locator('[data-audit="num-on-hand-input"]')
+        await box.click({ timeout: 8_000 }).catch(() => {})
+        const seen: string[] = []
+        for (const k of ['2', '0', '0']) { await page.keyboard.press(k); await page.waitForTimeout(120); seen.push(`${await box.inputValue().catch(() => '?')}@${await page.evaluate(FOCUS)}`) }
+        const value = await box.inputValue().catch(() => '')
+        const focus = await page.evaluate(FOCUS) as string
+        record('59 (ruling 1): on Count hay, the keys 2-0-0 leave "200" in the box and the focus in the box',
+          up && value === '200' && focus === 'num-on-hand-input',
+          up ? `box "${value}" · focus on ${focus} · key by key: ${seen.join(' → ')}` : 'the Count hay form did not open — nothing typed')
+        await page.locator('[data-audit="record-throw-away"]').first().click().catch(() => {})
+      }
+      // Ruling 1 — cattle work: a ten-word sentence in What.
+      {
+        const SENTENCE = 'vaccinated the fall cows and poured them at home corral'
+        const up = await openTile('cattle_worked')
+        const what = page.locator('[data-audit="record-sheet"]').getByLabel('What')
+        await what.click({ timeout: 8_000 }).catch(() => {})
+        await page.keyboard.type(SENTENCE, { delay: 25 })
+        const value = await what.inputValue({ timeout: 3_000 }).catch(() => '(the field is gone)')
+        const focused = await what.evaluate(el => el === document.activeElement).catch(() => false)
+        record('59 (ruling 1): on cattle work, a ten-word sentence typed key by key is all in the What box, and the focus is still there',
+          up && SENTENCE.split(' ').length === 10 && value === SENTENCE && focused,
+          up ? `What "${value}" · focus ${focused ? 'in the box' : `on ${await page.evaluate(FOCUS)}`}` : 'the cattle work form did not open — nothing typed')
+        await page.locator('[data-audit="record-throw-away"]').first().click().catch(() => {})
+        await clearDraft()
+      }
+
+      // Ruling 2 — a hand fed today; the owner opens Today. A count first, so
+      // there is an on-hand number to say; then the hand's feeding, by the hand.
+      const HAND_NAME = `${PREFIX} Hand`
+      const ranchDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Denver' }).format(new Date())
+      const { data: stack } = await admin.from('places').select('id, name').eq('ranch_id', ranchId).limit(1).maybeSingle()
+      const { data: hand, error: hErr } = await admin.auth.admin.createUser({ email: HAND_EMAIL, email_confirm: true, user_metadata: { smoke: true } })
+      const handId = hand?.user?.id ?? null
+      const fedId = randomUUID()
+      let seedErr = hErr?.message ?? ''
+      if (handId && stack) {
+        await admin.from('profiles').upsert({ id: handId, email: HAND_EMAIL, display_name: HAND_NAME })
+        const steps = [
+          await admin.from('ranch_members').insert({ ranch_id: ranchId, user_id: handId, role: 'member' }),
+          await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_inventory', ts: new Date(Date.now() - 60_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, place_id: null, bales: 50, as_of: ranchDay } }),
+          await admin.from('events').insert({ id: fedId, user_id: handId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date().toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 3, herd_lot_id: lotId, place_id: stack.id } }),
+        ]
+        seedErr = steps.map(r => r.error?.message).filter(Boolean).join(' · ')
+      }
+      await page.goto('/today', { waitUntil: 'domcontentloaded' })
+      const row = page.locator(`[data-audit="repeat-row"][data-lot="${lotId}"]`)
+      const lead = row.locator('[data-audit="fed-today"]')
+      const painted = await lead.waitFor({ state: 'visible', timeout: 25_000 }).then(() => true).catch(() => false)
+      const txt = async (l: ReturnType<typeof page.locator>) => ((await l.innerText({ timeout: 3_000 }).catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+      const who = await txt(row.locator('[data-audit="fed-today-who"]'))
+      const leadText = await txt(lead)
+      const cardOnHand = (await txt(row.locator('[data-audit="fed-today-on-hand"]'))).replace(/\D/g, '')
+      const placeOnHand = ((await txt(page.locator('[data-audit="place-on-hand"]'))).match(/^[\d,]+/)?.[0] ?? '').replace(/\D/g, '')
+      const firstRow = (await page.locator('[data-audit="repeat-row"]').first().getAttribute('data-lot').catch(() => null)) === lotId
+      const main = await txt(row.locator('[data-audit="repeat-now"]'))
+      const whoBox = await row.locator('[data-audit="fed-today-who"]').evaluate(el => ({ size: parseFloat(getComputedStyle(el).fontSize), transform: getComputedStyle(el).textTransform })).catch(() => ({ size: 0, transform: '?' }))
+      record('59 (ruling 2): a hand fed today — the owner\'s Today leads with the hand\'s name · the time, then the bales, the bunch, the place and the bales on hand, and the main action is Feed again',
+        !seedErr && painted && firstRow && new RegExp(`^${HAND_NAME} · \\d{1,2}:\\d{2} [AP]M$`).test(who) && whoBox.size >= 17 && whoBox.transform === 'none'
+          && /\b3 bales\b/.test(leadText) && leadText.includes(`${PREFIX} bunch`) && leadText.includes(stack?.name ?? '\u0000') && cardOnHand !== '' && cardOnHand === placeOnHand && main === 'Feed again',
+        seedErr ? `the hand's feeding could not be seeded (${seedErr}) — nothing read` : painted ? `"${leadText}" · who at ${whoBox.size}px · on hand ${cardOnHand || 'missing'} (Your place says ${placeOnHand || 'nothing'}) · first row ${firstRow} · main button "${main}"` : 'no fed-today row painted for the bunch the hand fed')
+
+      // Ruling 3 — Feed again: one strip, one Undo, and the tap reaches it.
+      await row.locator('[data-audit="repeat-now"]').click({ timeout: 8_000 }).catch(() => {})
+      await page.waitForTimeout(700)
+      const STRIPS = `(function(){
+        var shown = function(e){ var b = e.getBoundingClientRect(); var cs = getComputedStyle(e); return b.width > 0 && b.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' };
+        var strips = Array.from(document.querySelectorAll('[data-audit="save-strip"]')).filter(shown);
+        var undos = Array.from(document.querySelectorAll('button')).filter(function(b){ return /^Undo/.test((b.innerText || '').trim()) && shown(b) });
+        var hit = '';
+        if (undos[0]) { var r = undos[0].getBoundingClientRect(); var at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); hit = at && undos[0].contains(at) ? 'the Undo button' : ((at && at.closest('[data-audit]') ? at.closest('[data-audit]').getAttribute('data-audit') : (at ? at.tagName : 'nothing'))) }
+        return { strips: strips.length, labels: strips.map(function(s){ return s.getAttribute('data-label') + ' [' + s.getAttribute('data-state') + ']' }), undos: undos.length, hit: hit };
+      })()`
+      type Strips = { strips: number; labels: string[]; undos: number; hit: string }
+      const atSave = await page.evaluate(STRIPS) as Strips
+      // And all the way to Sent: never a second strip for the one record.
+      let most = atSave.strips, sent = false
+      for (let i = 0; i < 80 && !sent; i++) {
+        const now = await page.evaluate(STRIPS) as Strips
+        most = Math.max(most, now.strips)
+        sent = now.labels.some(l => /\[synced\]$/.test(l))
+        if (!sent) await page.waitForTimeout(500)
+      }
+      const { count: rowsMade } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', ranchId).eq('type', 'hay_fed').eq('user_id', userId).eq('payload->>bales', '3')
+      record('59 (ruling 3): Feed again shows ONE Saved strip with ONE Undo, the tap reaches it, and it stays one strip until Sent — one row in the ledger',
+        atSave.strips === 1 && atSave.undos === 1 && atSave.hit === 'the Undo button' && most === 1 && sent && rowsMade === 1,
+        `at the save: ${atSave.strips} strip(s) ${JSON.stringify(atSave.labels)} · ${atSave.undos} Undo · the tap would hit ${atSave.hit || 'nothing'} · most strips at once ${most} · Sent ${sent} · rows ${rowsMade}`)
+
+      // Ruling 2, the rest: the owner's own feeding says "You", and the card opens that entry.
+      let own = ''
+      for (let i = 0; i < 30 && !/^You · /.test(own); i++) { own = await txt(row.locator('[data-audit="fed-today-who"]')); if (!/^You · /.test(own)) { await page.waitForTimeout(1_000); if (i === 12) await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {}) } }
+      const entry = (await lead.getAttribute('data-entry').catch(() => null)) ?? ''
+      await lead.click({ timeout: 8_000 }).catch(() => {})
+      await page.waitForURL(u => u.pathname.startsWith('/ranch/activity/'), { timeout: 15_000 }).catch(() => {})
+      const landed = new URL(page.url()).pathname
+      record('59 (ruling 2): the owner\'s own feeding reads "You · the time", and tapping the card opens that entry',
+        /^You · \d{1,2}:\d{2} [AP]M$/.test(own) && entry !== '' && entry !== fedId && landed === `/ranch/activity/${entry}`,
+        `who "${own}" · entry ${entry.slice(0, 8) || 'none'} · landed ${landed}`)
+
+      // The two words.
+      await openTile('hay_fed')
+      await page.locator('[data-audit="fed-to"]').waitFor({ timeout: 15_000 }).catch(() => {})
+      const labels = await page.locator('[data-audit="record-sheet"] form label').evaluateAll(els => els.map(e => (e.textContent ?? '').replace(/\s+/g, ' ').trim()))
+      await page.locator('[data-audit="record-cancel"]').click().catch(() => {})
+      await clearDraft()
+      await page.goto('/account/trash', { waitUntil: 'domcontentloaded' })
+      await page.locator('main h1').waitFor({ timeout: 15_000 }).catch(() => {})
+      const trash = await txt(page.locator('main'))
+      const SAYS = 'Putting a working back does not change the head count. Check the bunch.'
+      record('59: the feeding form\'s place field is "Fed at", and the trash says what putting a working back does — never that a part is not built',
+        labels.includes('Fed at') && !labels.includes('Where') && (await txt(page.locator('main h1'))) === 'Trash' && trash.includes(SAYS) && !/built/i.test(trash),
+        `feed labels [${labels.join(' | ')}] · trash ${trash.includes(SAYS) ? 'says it' : `"${trash.slice(-140)}"`}${/built/i.test(trash) ? ' · still says "built"' : ''}`)
+    }
 
     // 5 — the hold menu offers nothing dead
     await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
