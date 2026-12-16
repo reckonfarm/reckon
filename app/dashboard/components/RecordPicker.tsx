@@ -79,8 +79,8 @@ export default function RecordPicker({ onPick, onRare, onClose }: { onPick: (act
   // under your feet and how old the fix is, or that you are not inside a drawn
   // one. Nothing while the phone has no fix yet — the row never waits for it.
   const herePlace = underFix ? map?.places.find(p => p.id === underFix) ?? null : null
-  const fixAge = fix ? Math.max(0, Math.round((now - fix.at) / 1000)) : 0
-  const ageWord = fixAge < 15 ? 'just now' : fixAge < 90 ? `${fixAge} s ago` : `${Math.round(fixAge / 60)} min ago`
+  const fixAge = fix ? Math.max(0, Math.floor((now - fix.at) / 1000)) : 0
+  const ageWord = fixAge < 15 ? 'just now' : fixAge < 90 ? `${fixAge} s ago` : `${Math.floor(fixAge / 60)} min ago`
   const act = useCallback((a: PickAction) => {
     if (a === 'place') { setPlaceMenu(m => !m); return }
     onPick(a, underFix)

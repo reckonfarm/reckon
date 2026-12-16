@@ -108,6 +108,12 @@ export function usdmReleaseDate(validIso: string): string {
   const d = new Date(`${validIso.slice(0, 10)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 2)
   return d.toISOString().slice(0, 10)
 }
+/** The three years of weekly drought history the Weather body asks USDM for, ending today. */
+function droughtHistoryWindow(): { today: string; threeYearsAgo: string } {
+  const now = Date.now()
+  return { today: new Date(now).toISOString().slice(0, 10), threeYearsAgo: new Date(now - 3 * 365.25 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) }
+}
+
 function formatDate(iso: string) {
   return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', {
     month: 'short',
@@ -192,7 +198,7 @@ export async function ForecastPanelAsync({ dataPromise }: { dataPromise: Promise
   const data = await dataPromise
   // Block 64: an old forecast always says its age. Past three hours — the morning page's own line and
   // its own words — the copy says how old it is, above the days it is about to be read for.
-  const ageMin = data?.readAt ? Math.round(((await ageNow()) - Date.parse(data.readAt)) / 60_000) : 0
+  const ageMin = data?.readAt ? Math.floor(((await ageNow()) - Date.parse(data.readAt)) / 60_000) : 0
   const old = Number.isFinite(ageMin) && ageMin > FORECAST_OLD_MIN
   return (
     <>
@@ -294,8 +300,7 @@ export async function WeatherViewBody({
 
     // 3-year weekly drought history from USDM API (statisticsType=2 = actual per-category %)
     (() => {
-      const today        = new Date().toISOString().slice(0, 10)
-      const threeYearsAgo = new Date(Date.now() - 3 * 365.25 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      const { today, threeYearsAgo } = droughtHistoryWindow()
       return fetch(
         `https://usdmdataservices.unl.edu/api/CountyStatistics/GetDroughtSeverityStatisticsByAreaPercent` +
         `?aoi=${selectedCounty.fips}&startdate=${threeYearsAgo}&enddate=${today}&statisticsType=2`,

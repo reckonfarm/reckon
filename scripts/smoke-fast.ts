@@ -1314,7 +1314,7 @@ async function main() {
           const oldLine = ((await o.pg.locator('[data-audit="forecast-old"]').innerText({ timeout: 5_000 }).catch(() => '')) ?? '').trim()
           const below = await o.pg.evaluate(`(function(){ var a = document.querySelector('[data-audit="forecast-old"]'), b = document.querySelector('[data-audit="forecast-strip"]'); return a && b ? a.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1 : false })()`) as boolean
           await o.c.close()
-          record(name, strip && fresh === 0 && /^This forecast is [56] hr old\.$/.test(oldLine) && below,
+          record(name, strip && fresh === 0 && /^This forecast is 5 hr old\.$/.test(oldLine) && below,
             strip ? `fresh: ${fresh} age lines · five hours on: "${oldLine}"${below ? ', above the days' : ' — NOT above the days'}` : 'could not confirm the forecast on Weather — nothing judged')
         }
       }

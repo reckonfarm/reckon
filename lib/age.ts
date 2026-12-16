@@ -2,9 +2,9 @@
 // One wording for every age a page states. No server imports: the headline
 // lists that load in the browser state their age with the same words.
 
-/** '14 min', '5 hr', '3 days'. */
+/** '14 min', '5 hr', '3 days'. An age never rounds up (Block 65): five hours and fifty minutes is '5 hr'. */
 export function ageWords(min: number): string {
-  return min < 90 ? `${min} min` : min < 36 * 60 ? `${Math.round(min / 60)} hr` : `${Math.round(min / 1_440)} days`
+  return min < 90 ? `${Math.floor(min)} min` : min < 36 * 60 ? `${Math.floor(min / 60)} hr` : `${Math.floor(min / 1_440)} days`
 }
 
 /** Headlines older than this say so in words nobody can miss (Block 54c, ruling 2). */
@@ -16,7 +16,7 @@ export const NEWS_OLD_MIN = 12 * 60
  */
 export function newsAge(asOf: string | null | undefined, nowMs: number = Date.now()): { old: boolean; line: string } | null {
   if (!asOf) return null
-  const min = Math.round((nowMs - Date.parse(asOf)) / 60_000)
+  const min = Math.floor((nowMs - Date.parse(asOf)) / 60_000)
   if (!Number.isFinite(min)) return null
   const m = Math.max(0, min)
   if (m > NEWS_OLD_MIN) return { old: true, line: `These headlines are ${ageWords(m)} old.` }

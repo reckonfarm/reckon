@@ -157,7 +157,7 @@ export function exampleView(): RanchView {
   const rainNumber = rain.length ? { recorded: Math.round(rain.reduce((n, x) => n + num(x.payload.inches)!, 0) * 100) / 100, entries: rain.length, places: new Set(rain.map(x => str(x.payload.place_id)).filter(Boolean)).size, normal: null, normalSource: null, year } : null
   const acres = new Map<string, { acres: number; places: number }>()
   for (const p of places) { if (typeof p.acres !== 'number') continue; const e = acres.get(p.kind) ?? { acres: 0, places: 0 }; e.acres += p.acres; e.places += 1; acres.set(p.kind, e) }
-  return { head, hay: hayNumber(s), rain: rainNumber, acresByKind: [...acres.entries()].map(([kind, v]) => ({ kind, ...v })) }
+  return { head, hay: hayNumber(s, hay.feeding, Date.parse(`${exampleRanch().today}T18:00:00Z`)), rain: rainNumber, acresByKind: [...acres.entries()].map(([kind, v]) => ({ kind, ...v })) }
 }
 
 /** The record (listActivity's shape), filtered in memory. One page: the example is small. */

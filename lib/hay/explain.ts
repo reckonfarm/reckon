@@ -1,5 +1,5 @@
-import { fmtDay, fmtTime, plural } from '../jobs/format'
-import { NOT_ENOUGH_FEEDING, type Baseline, type HaySummary, type OnHand, type RunOutVerdict } from './queries'
+import { dayKey, fmtDay, fmtTime, plural, ranchYearStart } from '../jobs/format'
+import { NOT_ENOUGH_FEEDING, RATE_LOOKBACK_DAYS, type Baseline, type HayEntry, type HaySummary, type OnHand, type RunOutVerdict } from './queries'
 import type { HayNumber } from '../ranch-view'
 
 // ─── One explanation of hay on hand (Block 6 · 6C) ────────────────────────────
@@ -52,8 +52,30 @@ export function explainOnHand(o: OnHand): OnHandExplanation {
   }
 }
 
-/** The hay number off a summary — the Ranch view's and the example ranch's, so both read one verdict. */
-export function hayNumber(s: HaySummary): HayNumber | null {
+/**
+ * Block 65 — "Feed used this season" reads this season: every standing feeding
+ * since the ranch year began, before a count or after it, off the ledger's
+ * `feeding` list. That list reaches back RATE_LOOKBACK_DAYS; when the ranch
+ * year began before it does, `since` is the first day the list can speak for
+ * and the line says "since" that day — never a short number called a season.
+ * A count is not a feeding and never moves this. Pure.
+ */
+export function seasonFeed(feeding: HayEntry[], nowMs: number = Date.now()): NonNullable<HayNumber['fedThisSeason']> | null {
+  const yearStart = dayKey(ranchYearStart(nowMs))
+  const reach = dayKey(nowMs - (RATE_LOOKBACK_DAYS - 1) * 86_400_000)
+  const from = yearStart > reach ? yearStart : reach
+  const fed = feeding.filter(e => e.type === 'hay_fed' && dayKey(e.ts) >= from)
+  if (fed.length === 0) return null
+  return {
+    bales: fed.reduce((n, e) => n + e.bales, 0),
+    entries: fed.length,
+    days: new Set(fed.map(e => dayKey(e.ts))).size,
+    since: yearStart < reach ? reach : null,
+  }
+}
+
+/** The hay number off a summary — the Ranch view's and the example ranch's, so both read one verdict. `feeding` is the ledger's (Block 58b). */
+export function hayNumber(s: HaySummary, feeding: HayEntry[] = [], nowMs: number = Date.now()): HayNumber | null {
   if (!s.onHand) return null
   const r = s.runOut
   return {
@@ -66,6 +88,6 @@ export function hayNumber(s: HaySummary): HayNumber | null {
     daysLeft: r.date ? r.daysLeft : null,
     withheld: howLongWithheld(r),
     rate: r.date ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
-    fedThisSeason: s.fed ? { bales: s.fed.bales, entries: s.fed.entries, days: s.fed.days } : null,
+    fedThisSeason: seasonFeed(feeding, nowMs),
   }
 }
