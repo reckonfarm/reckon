@@ -6,15 +6,18 @@ import { Card } from '@/app/components/ui/Card'
 import { Button } from '@/app/components/ui/Button'
 import { signOutEverywhere } from '@/lib/private-state'
 import type { InviteView } from '@/lib/invitations'
+import { isStandalone, ownBrowser, phonePlatform, PHONE_PATH, type PhonePlatform } from '@/lib/phone'
 
 const CTA = 'inline-flex min-h-[52px] w-full items-center justify-center rounded-lg px-5 font-dm-sans text-[17px] font-semibold'
 
-export default function InviteLanding({ token, view, signedInEmail }: { token: string; view: InviteView; signedInEmail: string | null }) {
+export default function InviteLanding({ token, view, signedInEmail, inApp }: { token: string; view: InviteView; signedInEmail: string | null; inApp: { app: string | null; platform: PhonePlatform | null } | null }) {
   const next = encodeURIComponent(`/invite/${token}`)
   const matches = !!signedInEmail && signedInEmail === view.invited_email
   const [state, setState] = useState<'idle' | 'joining' | 'joined' | 'failed'>('idle')
   const [error, setError] = useState('')
   const started = useRef(false)
+  const [copied, setCopied] = useState<'no' | 'yes' | 'show'>('no')
+  const [here, setHere] = useState('')   // this invite's own address, once the browser has said what it is
 
   async function join() {
     setState('joining'); setError('')
@@ -25,7 +28,9 @@ export default function InviteLanding({ token, view, signedInEmail }: { token: s
       setState('joined')
       // Hard navigation on purpose: the ranch home is server-resolved from the
       // new membership, and the installed PWA drops client navigations.
-      window.location.assign('/home')
+      // Block 62 (ruling 2): a phone that is not the installed app goes to the
+      // three steps first; the installed app and a desktop go straight in.
+      window.location.assign(!isStandalone() && phonePlatform(navigator.userAgent) ? PHONE_PATH : '/home')
     } catch { setError('Could not reach the ranch — check your connection and try again.'); setState('failed') }
   }
   // Signed in as the invited person and the invite is open → join without another tap.
@@ -40,6 +45,12 @@ export default function InviteLanding({ token, view, signedInEmail }: { token: s
   }
 
   const ranch = view.ranch_name ?? 'a ranch'
+  const browser = ownBrowser(inApp?.platform ?? null)
+  async function copyLink() {
+    const link = `${window.location.origin}/invite/${token}`
+    try { await navigator.clipboard.writeText(link); setCopied('yes'); setTimeout(() => setCopied('no'), 2_000) }
+    catch { setHere(link); setCopied('show') }
+  }
 
   if (view.state !== 'open') {
     const why = view.state === 'expired' ? 'This invitation has expired.' : view.state === 'revoked' ? 'This invitation was deleted.' : view.state === 'accepted' ? 'This invitation has already been used.' : 'This invitation link is not valid.'
@@ -55,8 +66,26 @@ export default function InviteLanding({ token, view, signedInEmail }: { token: s
   }
 
   return (
+    <>
+    {/* Block 62 (ruling 1): inside another app's browser this card leads, and
+        nothing above it competes. The buttons under it still work. */}
+    {inApp && (
+      <Card shadow="soft" className="mb-4 border-rust/30 p-6" data-audit="invite-inapp">
+        <h1 className="font-fraunces text-2xl font-semibold text-forest-green sm:text-3xl">Open this in {browser} first.</h1>
+        <p className="mt-2 font-dm-sans text-[17px] leading-relaxed text-ink">An account made inside this app&rsquo;s browser is forgotten.</p>
+        <ol className="mt-3 list-decimal space-y-1 pl-6 font-dm-sans text-[17px] leading-relaxed text-ink" data-audit="invite-inapp-steps">
+          <li>Tap the <span className="font-semibold">•••</span> menu in the corner of {inApp.app ?? 'this app'}.</li>
+          <li>Tap <span className="font-semibold">Open in {browser}</span>. It may say <span className="font-semibold">Open in browser</span>.</li>
+        </ol>
+        <p className="mt-3 font-dm-sans text-[17px] text-ink">No menu? Copy the link and paste it into {browser}.</p>
+        <button type="button" onClick={copyLink} className={`${CTA} mt-3 bg-forest-green text-cream`} data-audit="invite-inapp-copy">{copied === 'yes' ? 'Copied' : 'Copy link'}</button>
+        {copied === 'show' && <p className="mt-2 break-all font-dm-sans text-[16px] text-ink" data-audit="invite-inapp-link">{here}</p>}
+      </Card>
+    )}
     <Card shadow="soft" className="p-6" data-audit="invite-open">
-      <h1 className="font-fraunces text-2xl font-semibold text-forest-green sm:text-3xl">{view.inviter ?? 'Someone'} invited you to {ranch}.</h1>
+      {inApp
+        ? <h2 className="font-fraunces text-2xl font-semibold text-forest-green sm:text-3xl">{view.inviter ?? 'Someone'} invited you to {ranch}.</h2>
+        : <h1 className="font-fraunces text-2xl font-semibold text-forest-green sm:text-3xl">{view.inviter ?? 'Someone'} invited you to {ranch}.</h1>}
 
       {!signedInEmail && (
         <div className="mt-6 space-y-3" data-audit="invite-ctas">
@@ -88,5 +117,6 @@ export default function InviteLanding({ token, view, signedInEmail }: { token: s
         </div>
       )}
     </Card>
+    </>
   )
 }

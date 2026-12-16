@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { Card } from '@/app/components/ui/Card'
 import { Field, Input, Select } from '@/app/components/ui/Field'
 import { Button } from '@/app/components/ui/Button'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import RowActions from '@/app/components/RowActions'
 import { deleteWithUndo, callDelete, restoreFromTrash, showNotice } from '@/lib/undo'
+import { never, ownBrowser, phonePlatform } from '@/lib/phone'
 
 // ─── People on this ranch (Phase A2) ─────────────────────────────────────────
 // Members with their role; open invitations with who sent them and when they
@@ -40,6 +41,8 @@ export default function RanchPeopleCard() {
   const [error, setError] = useState('')
   const [sent, setSent] = useState<{ email: string; acceptUrl: string; emailed: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
+  // Block 62 (ruling 5): the phone's own messages, with the words already written. Phones only.
+  const phone = useSyncExternalStore(never, () => phonePlatform(navigator.userAgent), () => null)
 
   const load = useCallback(() => {
     return fetch('/api/invitations')
@@ -51,6 +54,9 @@ export default function RanchPeopleCard() {
 
   if (!people?.ranch || !people.me) return null
   const isOwner = people.me.role === 'owner'
+  const mine = people.members.find(m => m.user_id === people.me!.user_id)
+  // iOS wants sms:&body=, everything else sms:?body= — the one difference between them.
+  const textHref = (link: string) => `sms:${phone === 'ios' ? '&' : '?'}body=${encodeURIComponent(`${mine ? who(mine) : 'Someone'} invited you to ${people.ranch!.name} on Dryline. Open this in ${ownBrowser(phone)}: ${link}`)}`
 
   const post = async (url: string, body: unknown): Promise<string | null> => {
     setBusy(true); setError('')
@@ -170,12 +176,12 @@ export default function RanchPeopleCard() {
           <p className="font-dm-sans text-[16px] font-semibold text-forest-green">
             {sent.emailed ? `Invitation emailed to ${sent.email}.` : `Invitation ready for ${sent.email}.`}
           </p>
-          <p className="mt-1 font-dm-sans text-[16px] text-ink">
-            {`For ${sent.email} only · 7 days`}
-          </p>
+          <p className="mt-1 font-dm-sans text-[16px] text-ink">Good for 7 days.</p>
           <p className="mt-1 break-all font-dm-sans text-[16px] text-forest-green" data-audit="invite-link">{sent.acceptUrl}</p>
+          <p className="mt-1 font-dm-sans text-[16px] text-ink" data-audit="invite-must">They must sign up with {sent.email}.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button type="button" variant="secondary" onClick={() => copy(sent.acceptUrl)}>{copied ? 'Copied' : 'Copy link'}</Button>
+            {phone && <a href={textHref(sent.acceptUrl)} className="inline-flex min-h-[48px] items-center justify-center rounded-lg bg-forest-green px-5 font-dm-sans text-[16px] font-semibold text-cream" data-audit="invite-text-it">Text it</a>}
           </div>
         </div>
       )}

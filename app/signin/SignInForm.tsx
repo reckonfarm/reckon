@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase-browser'
 import { trackEvent } from '@/lib/analytics'
+import { isStandalone, never } from '@/lib/phone'
 
 const INPUT_CLS =
   'w-full rounded-lg border border-forest-green/20 bg-white px-4 py-3 font-dm-sans text-[16px] text-forest-green placeholder:text-secondary-ink focus:border-forest-green/50 focus:outline-none'
@@ -59,8 +60,18 @@ export default function SignInForm({
   inSheet?: boolean
 }) {
 
-  // Top-level method. Password is the primary path; OTP is the fallback.
-  const [view, setView] = useState<'password' | 'otp'>('password')
+  // Block 62 (ruling 3): the installed app, opened signed out, says why once and
+  // offers the emailed code first — a hand who joined in the browser may have no
+  // password in his head. The password stays one tap under it. Creating an
+  // account is untouched.
+  const installed = useSyncExternalStore(never, isStandalone, () => false)
+  // Top-level method. Password is the primary path; OTP is the fallback —
+  // until the person picks one, the installed app leads with the code.
+  const [picked, setView] = useState<'password' | 'otp' | null>(null)
+  const view = picked ?? (installed && initialMode === 'signin' ? 'otp' : 'password')
+  const onceLine = installed && initialMode === 'signin'
+    ? <p className="mt-2 font-dm-sans text-[17px] text-ink" data-audit="signin-installed-line">Sign in once on this phone. After that it stays signed in.</p>
+    : null
 
   // Shared
   const [email, setEmail]     = useState('')
@@ -252,6 +263,7 @@ export default function SignInForm({
         <p className="font-fraunces text-2xl font-semibold text-forest-green">
           Sign in to Dryline
         </p>
+        {onceLine}
         <p className="mt-1 font-dm-sans text-[16px] text-secondary-ink">
           We&apos;ll send a 6-digit code to your email.
         </p>
@@ -324,6 +336,7 @@ export default function SignInForm({
       <p className="font-fraunces text-2xl font-semibold text-forest-green">
         {isSignup ? 'Create your account' : 'Sign in to Dryline'}
       </p>
+      {!isSignup && onceLine}
 
       {GOOGLE_ENABLED && (
         <>

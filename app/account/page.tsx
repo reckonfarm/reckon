@@ -4,7 +4,7 @@ import { resolveRanchId } from '@/lib/ranch-membership'
 import { CONTACT_EMAIL, OPERATOR_NAME } from '@/lib/legal'
 import { privateTitle } from '@/lib/private-title'
 import { headers } from 'next/headers'
-import InstallLine, { type InstallPlatform } from '@/app/components/InstallLine'
+import { phonePlatform, PHONE_PATH } from '@/lib/phone'
 import SiteHeader from '@/app/components/SiteHeaderServer'
 import { Card } from '@/app/components/ui/Card'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
@@ -27,7 +27,7 @@ export default async function AccountPage() {
   const supabase = await createClient()
   // Session 1 (2): the walkthrough for the phone in hand; a desktop gets no line.
   const ua = (await headers()).get('user-agent') ?? ''
-  const installPlatform: InstallPlatform | null = /iPhone|iPad|iPod/.test(ua) ? 'ios' : /Android/.test(ua) ? 'android' : null
+  const installPlatform = phonePlatform(ua)
   const { data: { user } } = await supabase.auth.getUser()
   // Block 49 (R1): settings have no example — the sign-in sheet opens here, over one line.
   if (!user) return (
@@ -93,7 +93,8 @@ export default async function AccountPage() {
             <p className="mt-2"><Link href="/ranch/devices/setup" className={link}>Setting up a device →</Link></p>
             {/* Block 56A: one feedback control — Tell PK, in the header, on every screen. */}
             <p className="mt-2 font-dm-sans text-[15px] text-secondary-ink" data-audit="help-feedback">Want something, or something wrong? Tap Tell PK at the top of any screen.</p>
-            {installPlatform && <p className="mt-2"><InstallLine platform={installPlatform} where="account" /></p>}
+            {/* Block 62: one line back to the three steps; the installed app has nothing to put anywhere. */}
+            {installPlatform && ranchId && <p className="mt-2 [@media(display-mode:standalone)]:hidden"><a href={PHONE_PATH} className={link} data-audit="install-line">Put Dryline on this phone →</a></p>}
           </Card>
         </section>
 

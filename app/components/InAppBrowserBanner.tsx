@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { isInAppBrowser, isStandalone } from '@/lib/phone'
+import { usePathname } from 'next/navigation'
+import { isInAppBrowser, isStandalone, PHONE_PATH } from '@/lib/phone'
 
 // Dismissible nudge shown ONLY inside embedded/in-app browsers (Facebook/Instagram/
 // etc. WKWebView), which use isolated, often-ephemeral cookie jars — so a session
@@ -16,6 +17,7 @@ const DISMISS_KEY = 'dryline_iab_dismissed'
 
 export default function InAppBrowserBanner() {
   const [show, setShow] = useState(false)
+  const pathname = usePathname()
 
   useEffect(() => {
     try {
@@ -30,10 +32,11 @@ export default function InAppBrowserBanner() {
     try { sessionStorage.setItem(DISMISS_KEY, '1') } catch { /* ignore */ }
   }
 
-  if (!show) return null
+  // Block 62 (ruling 1): on an invite the page's own card leads and nothing competes with it.
+  if (!show || pathname.startsWith('/invite/') || pathname === PHONE_PATH) return null
 
   return (
-    <div className="sticky top-0 z-50 border-b border-rust/20 bg-rust/[0.06] px-4 py-2.5">
+    <div className="sticky top-0 z-50 border-b border-rust/20 bg-rust/[0.06] px-4 py-2.5" data-audit="inapp-banner">
       <div className="mx-auto flex max-w-2xl items-start gap-3">
         <svg className="mt-0.5 h-4 w-4 flex-shrink-0 text-rust" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" />

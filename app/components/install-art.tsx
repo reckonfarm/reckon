@@ -1,6 +1,6 @@
 // ─── The pictures in the home-screen walkthrough ─────────────────────────────
-// Drawn once, used by the Account line (InstallLine) and the nudge
-// (InstallNudge): iOS's Share box-and-arrow, the Add to Home Screen plus-box,
+// Drawn once, used by the nudge (InstallNudge) and the after-joining screen
+// (/on-this-phone): iOS's Share box-and-arrow, the Add to Home Screen plus-box,
 // and Chrome's three-dot menu. 56 px, the same size as the button beside them.
 const frame = 'shrink-0 rounded-xl border border-forest-green/15 bg-white'
 
@@ -43,4 +43,21 @@ export const AndroidSteps = ({ audit }: { audit: string }) => (
     <li className={step}><AddToHome /><p className={words}><span className="font-semibold">2.</span> Tap <span className="font-semibold">Add to Home screen</span> or <span className="font-semibold">Install app</span>.</p></li>
     <li className={step}><div className="h-14 w-14 shrink-0" /><p className={words}><span className="font-semibold">3.</span> Tap <span className="font-semibold">Install</span>. Dryline is on your home screen.</p></li>
   </ol>
+)
+
+// ─── The same pictures with no numbers of their own (Block 62) ───────────────
+// The after-joining screen numbers its own three steps; these sit inside its
+// step 1, so a second 1-2-3 would read as six steps.
+const smallWords = 'font-dm-sans text-[17px] leading-snug text-ink'
+export const IosRows = ({ audit }: { audit: string }) => (
+  <ul className="space-y-2" data-audit={audit}>
+    <li className={step}><Share /><p className={smallWords}>Tap <span className="font-semibold">Share</span> at the bottom of Safari.</p></li>
+    <li className={step}><AddToHome /><p className={smallWords}>Tap <span className="font-semibold">Add to Home Screen</span>, then <span className="font-semibold">Add</span>.</p></li>
+  </ul>
+)
+export const AndroidRows = ({ audit }: { audit: string }) => (
+  <ul className="space-y-2" data-audit={audit}>
+    <li className={step}><Menu /><p className={smallWords}>Tap the <span className="font-semibold">⋮ menu</span> at the top of Chrome.</p></li>
+    <li className={step}><AddToHome /><p className={smallWords}>Tap <span className="font-semibold">Add to Home screen</span>, then <span className="font-semibold">Install</span>.</p></li>
+  </ul>
 )
