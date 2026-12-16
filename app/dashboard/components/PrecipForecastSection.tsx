@@ -143,7 +143,10 @@ function PrecipTooltip({
     month: 'short', day: 'numeric',
   })
   return (
-    <div className="rounded-lg border border-forest-green/10 bg-white px-3 py-2 text-[14px] font-dm-sans">
+    // Block 64: the readout is never wider than the screen it is on. recharts lays this box out with
+    // nowrap and pins it at the chart's left edge when it does not fit, so at 320 its longest line
+    // ("Last rain (station gauge): …") reached 2 px past the screen and the whole page slid sideways.
+    <div className="max-w-[calc(100vw-6rem)] whitespace-normal rounded-lg border border-forest-green/10 bg-white px-3 py-2 text-[14px] font-dm-sans" data-audit="rain-chart-readout">
       <p className="font-semibold text-forest-green mb-1">{date}</p>
       {actual && <p className="text-forest-green">{measured ?? 'Actual'}: {actual.value.toFixed(2)}&quot;</p>}
       {normal && <p className="text-secondary-ink">Normal: {normal.value.toFixed(2)}&quot;</p>}

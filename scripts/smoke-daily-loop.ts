@@ -3293,7 +3293,7 @@ async function main() {
 
       // Block 44: the weather tab is worth opening — programs first, the drought map
       // open on the page, one line naming the source, no prompt to log rain, and four
-      // reads only we can make: rain on my ground vs normal, haying, frost · snow, spraying.
+      // reads only we can make. Block 64: only the lines in season, at most three — and no section at all when none has anything to say.
       await page.goto(`/weather?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-audit="weather-reads"]').waitFor({ timeout: 30_000 }).catch(() => {})
       // A string, not a function: tsx wraps a named inner arrow in __name, which the page does not have.
@@ -3309,8 +3309,8 @@ async function main() {
       const footer = (await page.locator('[data-audit="estimate-footer"]').innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
       const prompts44 = await page.locator('[data-audit="rain-none"], [data-audit="rain-since"], [data-audit="weather-place-picker"]').count()
       const lines44 = await page.locator('[data-audit^="read-"][data-audit$="-line"]').evaluateAll(els => els.map(e => (e.textContent ?? '').replace(/\s+/g, ' ').trim()))
-      record('44: the weather tab — programs above the forecast, the drought map open on the page, the source in one line, nothing nagging about rain, and four reads of my own ground with their arithmetic a tap away',
-        order44.programs >= 0 && order44.forecast > order44.programs && order44.reads > order44.forecast && mapOpen >= 1 && sourceLine44.length > 0 && sourceLine44.length < 90 && footer.length > 0 && prompts44 === 0 && lines44.length === 4 && lines44.every(l => l.length > 0),
+      record('44: the weather tab — programs above the forecast, the drought map open on the page, the source in one line, nothing nagging about rain, and at most three reads of my own ground for this time of year (Block 64) with their arithmetic a tap away',
+        order44.programs >= 0 && order44.forecast > order44.programs && (order44.reads === -1 ? lines44.length === 0 : order44.reads > order44.forecast && lines44.length >= 1) && mapOpen >= 1 && sourceLine44.length > 0 && sourceLine44.length < 90 && footer.length > 0 && prompts44 === 0 && lines44.length <= 3 && lines44.every(l => l.length > 0),
         `programs y=${order44.programs} · forecast y=${order44.forecast} · reads y=${order44.reads} · map open ${mapOpen} · source line "${sourceLine44}" · behind the tap "${footer.slice(0, 40)}" · prompts ${prompts44} · reads [${lines44.join(' | ')}]`)
 
       // The place page says where it sits; the parent's page says what is in it.

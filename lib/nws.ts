@@ -26,7 +26,17 @@ async function held<T>(source: string, lat: number, lon: number, hold: number, k
   return copy?.value ?? null
 }
 export const getActiveAlerts = (lat: number, lon: number) => held('nws-alerts', lat, lon, 600, 3_600, () => readActiveAlerts(lat, lon))
-export const getLocalForecast = (lat: number, lon: number) => held('nws-forecast', lat, lon, 3_600, 86_400, () => readLocalForecast(lat, lon))
+// Block 64: the forecast carries when OUR copy was read, so a page can say how old it is. A copy can
+// stand up to a day when NWS stops answering; NWS's own "updated" stamp does not say that in words.
+export const FORECAST_HOLD_S = 3_600
+export async function getLocalForecast(lat: number, lon: number): Promise<LocalForecast | null> {
+  const copy = await heldRead<LocalForecast>({ source: 'nws-forecast', key: at(lat, lon), hold: FORECAST_HOLD_S, keep: 86_400 }, async () => {
+    const v = await readLocalForecast(lat, lon)
+    if (v == null) throw new Error('NWS did not answer')   // a failed read is never kept
+    return v
+  })
+  return copy ? { ...copy.value, readAt: copy.readAt } : null
+}
 export const getHourlyForecast = (lat: number, lon: number) => held('nws-hourly', lat, lon, 3_600, 86_400, () => readHourlyForecast(lat, lon))
 
 export interface NWSPeriod {
@@ -64,6 +74,8 @@ export interface LocalForecast {
   lat: number
   lon: number
   forecastUrl: string
+  /** ISO — when the copy on screen was read from NWS (Block 64). Absent on a read made just now. */
+  readAt?: string
 }
 
 const UA = 'Dryline/1.0 (ranch drought monitor; opensource)'

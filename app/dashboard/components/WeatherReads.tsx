@@ -2,37 +2,52 @@ import { createClient } from '@/lib/supabase-server'
 import { getHourlyForecast, type LocalForecast } from '@/lib/nws'
 import { getRainLedger } from '@/lib/rain/queries'
 import type { PrecipNormalResult } from '@/lib/precip-normal'
-import { hayingWindow, frostAndSnow, sprayHours, rainAgainstNormal, type Read } from '@/lib/weather/reads'
+import { RANCH_TZ } from '@/lib/jobs/format'
+import { inSeason } from '@/lib/weather/seasons'
+import { ranchDayNow, pushedWeek } from '@/lib/weather/check-clock'
+import { hayingWindow, frostNights, sprayHours, rainAgainstNormal, iceMornings, coldAndWind, snowThisWeek, pickLines, type ReadLine, type Read } from '@/lib/weather/reads'
 import Disclosure from '@/app/components/ui/Disclosure'
 import { Card } from '@/app/components/ui/Card'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
 
-// ─── What only we can say (Block 44) ─────────────────────────────────────────
-// Four lines under the forecast, in PK's order: rain on my ground this season
-// against normal, the haying window, frost and first snow, the hours calm
-// enough to spray. Each is a number or a day; the arithmetic is one tap away.
-// Nothing new is fetched but NWS's hourly forecast for the same point.
+// ─── This week on my ground (Block 44; by season, Block 64) ──────────────────
+// Only what matters this time of year, at most three lines. A line is in season
+// or it is not on the page — PK's dates are in lib/weather/seasons.ts, judged on
+// the ranch's own day. In winter: Ice, Cold, Snow. Rain on my ground shows only
+// when someone has recorded a reading this season; nothing here asks for one.
+// With nothing to say the section is not on the page at all. Each line is a day
+// or a number; its arithmetic is one tap away. Nothing new is fetched — the
+// hourly forecast is read only while spraying is in season.
 
 export default async function WeatherReads({ lat, lon, forecastPromise, precipPromise }: { lat: number; lon: number; forecastPromise: Promise<LocalForecast | null>; precipPromise: Promise<PrecipNormalResult> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  const [forecast, precip, hours, rain] = await Promise.all([
+  const [forecast, precip, rain] = await Promise.all([
     forecastPromise.catch(() => null),
     precipPromise.catch(() => null),
-    getHourlyForecast(lat, lon).catch(() => null),
     user ? getRainLedger(supabase).catch(() => null) : Promise.resolve(null),
   ])
-  const periods = forecast?.periods ?? []
+  const day = await ranchDayNow(forecast?.periods[0]?.startTime, RANCH_TZ)
+  const week = await pushedWeek(day)
+  const periods = week?.periods ?? forecast?.periods ?? []
+  const on = { haying: inSeason('haying', day), spraying: inSeason('spraying', day), frost: inSeason('frost', day), winter: inSeason('winter', day) }
+  const hours = on.spraying ? await getHourlyForecast(lat, lon).catch(() => null) : null
   const normal = precip && typeof precip === 'object' ? precip.ytdNormal : null
-  const reads: { key: string; word: string; read: Read }[] = []
-  // Never a zero for no reading: with nothing recorded this season the read says so instead of painting 0.00".
-  if (rain && rain.ytd.entries > 0) reads.push({ key: 'rain', word: 'Rain on my ground', read: rainAgainstNormal(rain.ytd.inches, normal, rain.places.filter(p => p.place_id).length) })
-  else if (rain) reads.push({ key: 'rain', word: 'Rain on my ground', read: { line: 'No rain recorded on my places this season', why: ['A rain reading is what someone on the ranch logged off a gauge. None is logged since Jan 1.'] } })
-  reads.push({ key: 'haying', word: 'Haying', read: hayingWindow(periods) })
-  reads.push({ key: 'frost', word: 'Frost · snow', read: frostAndSnow(periods) })
-  reads.push({ key: 'spray', word: 'Spraying', read: sprayHours(hours ?? []) })
+
+  const rest: ReadLine[] = []
+  const add = (key: string, word: string, read: Read | null) => { if (read) rest.push({ key, word, read }) }
+  if (on.winter) { add('ice', 'Ice', iceMornings(periods, day)); add('cold', 'Cold', coldAndWind(periods, day)); add('snow', 'Snow', snowThisWeek(periods, day)) }
+  if (on.haying) add('haying', 'Haying', hayingWindow(periods, day))
+  if (on.frost) add('frost', 'Frost', frostNights(periods, day))
+  if (on.spraying) add('spray', 'Spraying', sprayHours(hours ?? []))
+  // Rain on my ground only when a reading exists this season. With none the line is gone.
+  const rainLine: ReadLine | null = rain && rain.ytd.entries > 0
+    ? { key: 'rain', word: 'Rain on my ground', read: rainAgainstNormal(rain.ytd.inches, normal, rain.places.filter(p => p.place_id).length) }
+    : null
+  const reads = pickLines(rainLine, rest)
+  if (reads.length === 0) return null
   return (
-    <section aria-labelledby="wx-reads-h" data-audit="weather-reads">
+    <section aria-labelledby="wx-reads-h" data-audit="weather-reads" data-day={day} data-week={week?.said ?? ''}>
       <h2 id="wx-reads-h" className={`${EYEBROW} mb-3 !text-ink`}>This week on my ground</h2>
       <Card shadow="none" className="divide-y divide-forest-green/10 px-5 py-1">
         {reads.map(r => (
