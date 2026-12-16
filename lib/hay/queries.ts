@@ -103,11 +103,19 @@ export interface HaySummary {
 }
 
 export interface HayLedger {
-  entries: HayEntry[]        // every hay line, oldest first
+  entries: HayEntry[]        // the count that stands and every line since it, oldest first — the balance
+  /** Block 58b: every standing feeding of the last RATE_LOOKBACK_DAYS, before
+   *  the count or after it. The rates read this and nothing else does — a
+   *  feeding before the count never moves the balance. */
+  feeding: HayEntry[]
   summary: HaySummary
 }
 
 export const BURN_WINDOW_DAYS = 14
+/** Block 58b: how far back the rates may read feeding, count or no count. The
+ *  recent rate uses the last BURN_WINDOW_DAYS of it; the turnout plan looks
+ *  for its worst fourteen days anywhere in it. Claude's number, PK's to move. */
+export const RATE_LOOKBACK_DAYS = 180
 /** Block 58: the run-out gate. A rate divided over fourteen days needs feeding
  *  on at least this many of them — one feeding day in fourteen once said
  *  3,472 days left. */
@@ -122,6 +130,7 @@ export const NOT_ENOUGH_FEEDING = 'Not enough recent feeding to say how long.'
 
 const EMPTY: HayLedger = {
   entries: [],
+  feeding: [],
   summary: { stacked: null, fed: null, burnRate: null, range: null, baseline: null, onHand: null, runOut: { withheld: 'no_baseline' } },
 }
 
@@ -162,7 +171,10 @@ function toEntry(r: EventRow): HayEntry | null {
 
 // Hard cap on one ledger read. PostgREST silently truncates at 1,000 anyway;
 // saying it out loud keeps the truncation a known quantity (a daily feeding
-// line for a year is ~200 rows).
+// line for a year is ~200 rows). Block 58b reads RATE_LOOKBACK_DAYS of
+// feeding even when the count is this morning's, so the read is NEWEST FIRST:
+// past the cap it is the oldest lines that fall off — the far end of the
+// rate's history — never today's feeding.
 export const HAY_ROW_CAP = 1000
 
 // Reads the hay lines (RLS-scoped by the caller's client) and derives the
@@ -180,11 +192,20 @@ export const HAY_ROW_CAP = 1000
 // 390 on hand and withholds the date for thin feeding. Overstated by the
 // entire Nov–Dec feed, in the one season the number matters.
 //
-// So the floor is the count that stands: hay reads the whole ledger back to
-// the last count and no further. That is the same window the on-hand
+// So the floor is the count that stands: the BALANCE reads the whole ledger
+// back to the last count and no further. That is the same window the on-hand
 // arithmetic uses ("+ added − fed since that count" — afterCount, below), so
 // the read and the equation agree by construction, and nothing resets at
 // midnight on New Year's Eve.
+//
+// A COUNT CORRECTS THE BALANCE. IT DOES NOT ERASE HOW FAST WE FEED (Block 58b,
+// PK Dec 16 — reverses Block 9 on this point only). The rates used to be worked
+// from the same cut, so the morning after a man counted his stack the app had
+// no feeding to its name and said "Not enough recent feeding to say how long."
+// for five more feeding days. The one read now reaches back RATE_LOOKBACK_DAYS
+// as well, and hands the feeding in that span to the rates as `feeding` —
+// same query, same correction chain. `entries` is still the count and what
+// came after it, to the line.
 //
 // `sinceWithoutBaseline` is the fallback floor, used ONLY when no count exists
 // at all. There is no on-hand to get wrong in that case — only the stacked and
@@ -228,18 +249,29 @@ export async function getHayLedger(
     const floor = anchorAsOf
       ? new Date(Date.parse(`${anchorAsOf}T00:00:00Z`) - 86_400_000).toISOString()
       : opts.sinceWithoutBaseline
-    let q = hay().order('ts', { ascending: true }).limit(HAY_ROW_CAP)
-    if (floor) q = q.gte('ts', floor)
+    // One read for both lists: back to the balance's floor or the rates'
+    // look-back, whichever is earlier (a day of slack, as above).
+    const nowMs = opts.now ?? Date.now()
+    const rateFloor = new Date(nowMs - (RATE_LOOKBACK_DAYS + 1) * 86_400_000).toISOString()
+    let q = hay().order('ts', { ascending: false }).limit(HAY_ROW_CAP)
+    if (floor) q = q.gte('ts', floor < rateFloor ? floor : rateFloor)
     const { data, error } = await q
     if (error) return EMPTY
-    const rows = (data ?? []) as EventRow[]
+    const rows = ((data ?? []) as EventRow[]).reverse()
+    const all = rows.map(toEntry).filter((e): e is HayEntry => e !== null)
 
+    // The balance's lines are the ones the old read returned: nothing from
+    // before its own floor, whatever the rates needed.
+    const floorMs = floor ? Date.parse(floor) : null
+    const balance = floorMs == null ? [...all] : all.filter(e => Date.parse(e.ts) >= floorMs)
     // The anchor itself may sit outside the read — a count logged for a day
     // earlier than its own timestamp, or one that fell to the row cap.
-    if (anchor && !rows.some(r => r.id === anchor.id)) rows.push(anchor)
+    const anchorEntry = anchor ? toEntry(anchor) : null
+    if (anchorEntry && !balance.some(e => e.id === anchorEntry.id)) balance.push(anchorEntry)
 
-    const entries = sinceCount(rows.map(toEntry).filter((e): e is HayEntry => e !== null))
-    return { entries, summary: summarizeHay(entries, opts.now) }
+    const entries = sinceCount(balance).sort(hayOrder)
+    const feeding = recentFeeding(all, nowMs)
+    return { entries, feeding, summary: summarizeHay(entries, opts.now, feeding) }
   } catch {
     return EMPTY
   }
@@ -299,9 +331,19 @@ export function sinceCount(entries: HayEntry[]): HayEntry[] {
   return entries.filter(e => e.type === 'hay_inventory' || afterCount(e, count))
 }
 
+/** Block 58b — the feeding the RATES read: every feeding line of the last
+ *  RATE_LOOKBACK_DAYS ranch days, oldest first, with no regard to any count.
+ *  Hand it the standing lines (the correction chain already applied). Pure. */
+export function recentFeeding(entries: HayEntry[], nowMs: number = Date.now()): HayEntry[] {
+  const from = dayKey(nowMs - (RATE_LOOKBACK_DAYS - 1) * 86_400_000)
+  return entries.filter(e => e.type === 'hay_fed' && dayKey(e.ts) >= from).sort(hayOrder)
+}
+
 // Pure: entries (any order) → summary. Exported so the harness can lock it
-// without a database.
-export function summarizeHay(input: HayEntry[], nowMs: number = Date.now()): HaySummary {
+// without a database. `entries` decide the balance (the count and what came
+// after it); `feeding` decides the rate (recentFeeding — before the count or
+// after). Left out, the rate reads the feeding in `entries`.
+export function summarizeHay(input: HayEntry[], nowMs: number = Date.now(), feeding?: HayEntry[]): HaySummary {
   const entries = [...input].sort(hayOrder)
   if (entries.length === 0) return EMPTY.summary
 
@@ -324,12 +366,13 @@ export function summarizeHay(input: HayEntry[], nowMs: number = Date.now()): Hay
 
   // Trailing window: the 14 ranch days ending today (inclusive). A rate over
   // the whole window, with the count of days that actually had a line — so
-  // "3 bales/day (fed on 2 of 14 days)" reads as what it is.
+  // "3 bales/day (fed on 2 of 14 days)" reads as what it is. Block 58b: worked
+  // from `feeding`, so a count inside the window does not empty it.
   let burnRate: BurnRate | null = null
   {
     const to = dayKey(nowMs)
     const from = dayKey(nowMs - (BURN_WINDOW_DAYS - 1) * 86_400_000)
-    const inWindow = fedRows.filter(e => { const k = dayKey(e.ts); return k >= from && k <= to })
+    const inWindow = (feeding ?? fedRows).filter(e => e.type === 'hay_fed').filter(e => { const k = dayKey(e.ts); return k >= from && k <= to })
     if (inWindow.length > 0) {
       const bales = inWindow.reduce((s, e) => s + e.bales, 0)
       burnRate = {

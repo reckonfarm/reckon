@@ -1014,6 +1014,8 @@ async function main() {
           await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'head_count_set', ts: new Date(Date.now() - 3 * 86_400_000).toISOString(), schema_version: 1, payload: { lot_id: oldLot, reason: 'created', source: 'manual', head_after: 12, head_before: null, schema_version: 1 } }),
           await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date(Date.now() - 50 * 3_600_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 4, herd_lot_id: oldLot, place_id: stack?.id ?? null } }),
           await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date(Date.now() - 26 * 3_600_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 4, herd_lot_id: oldLot, place_id: stack?.id ?? null } }),
+          // Block 58b: three more days, so the ranch has fed on FIVE days before this morning's count.
+          ...await Promise.all([74, 98, 122].map(h => admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date(Date.now() - h * 3_600_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 4, herd_lot_id: oldLot, place_id: stack?.id ?? null } }))),
         ]
         const e = old.map(r => r.error?.message).filter(Boolean).join(' · ')
         if (e) seedErr = [seedErr, e].filter(Boolean).join(' · ')
@@ -1034,6 +1036,45 @@ async function main() {
         !seedErr && painted && firstRow && new RegExp(`^${HAND_NAME} · \\d{1,2}:\\d{2} [AP]M$`).test(who) && whoBox.size >= 17 && whoBox.transform === 'none'
           && /\b3 bales\b/.test(leadText) && leadText.includes(`${PREFIX} bunch`) && leadText.includes(stack?.name ?? '\u0000') && cardOnHand !== '' && cardOnHand === placeOnHand && main === 'Feed again',
         seedErr ? `the hand's feeding could not be seeded (${seedErr}) — nothing read` : painted ? `"${leadText}" · who at ${whoBox.size}px · on hand ${cardOnHand || 'missing'} (Your place says ${placeOnHand || 'nothing'}) · first row ${firstRow} · main button "${main}"` : 'no fed-today row painted for the bunch the hand fed')
+
+      // Block 58b: a count today, feeding on five earlier days. The hay card still says how long the hay
+      // lasts — worked from the feeding before the count — and its on-hand line is still Block 58's
+      // equation: the count, plus what was added, less ONLY what was fed after it. Identity first: the
+      // header names this run's own ranch. What the lines must say is read from the ledger's own rows.
+      {
+        const hp = await page.context().newPage()
+        await hp.goto('/ranch/hay', { waitUntil: 'domcontentloaded' }).catch(() => {})
+        const header = ((await hp.locator('[data-audit="header-ranch"]').first().waitFor({ timeout: 25_000 }).then(() => hp.locator('[data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').trim()
+        const mine = header.includes(PREFIX)
+        const details = hp.locator('[data-audit="hay-details"]').first()
+        await details.waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
+        if ((await details.getAttribute('data-open').catch(() => null)) !== 'true') await hp.locator('[data-audit="hay-details-summary"]').first().click({ timeout: 8_000 }).catch(() => {})
+        await hp.locator('[data-audit="hay-details"][data-open="true"]').first().waitFor({ timeout: 8_000 }).catch(() => {})
+        const open = (await details.getAttribute('data-open').catch(() => null)) === 'true'
+        const paintedLine = async (sel: string) => ((await hp.locator(sel).first().innerText({ timeout: 5_000 }).catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+        const runOut = await paintedLine('[data-audit="hay-run-out"]'), equation = await paintedLine('[data-audit="hay-equation"]')
+        await hp.close()
+        const { data: hayRows } = await admin.from('events').select('type, ts, payload').eq('ranch_id', ranchId).in('type', ['hay_fed', 'hay_inventory', 'bales_stacked']).is('deleted_at', null).is('superseded_by', null).is('voided_at', null)
+        const rowsNow = (hayRows ?? []) as { type: string; ts: string; payload: { bales?: number } }[]
+        const counted = rowsNow.filter(r => r.type === 'hay_inventory').sort((a, b) => b.ts.localeCompare(a.ts))[0]
+        const dayOf = (ts: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Denver' }).format(new Date(ts))
+        const feeds = rowsNow.filter(r => r.type === 'hay_fed')
+        const before = counted ? feeds.filter(r => Date.parse(r.ts) < Date.parse(counted.ts)) : []
+        const earlierDays = new Set(before.map(r => dayOf(r.ts)).filter(d => d < ranchDay)).size
+        const fedAfter = counted ? feeds.filter(r => Date.parse(r.ts) > Date.parse(counted.ts)).reduce((n, r) => n + (r.payload.bales ?? 0), 0) : -1
+        const fedDays = new Set(feeds.map(r => dayOf(r.ts))).size
+        const setUp = mine && open && !!counted && dayOf(counted.ts) === ranchDay && earlierDays === 5 && rowsNow.every(r => r.type !== 'bales_stacked')
+        const cantSay = `could not confirm the case (header "${header}", Details open ${open}, count today ${!!counted && dayOf(counted.ts) === ranchDay}, earlier feeding days ${earlierDays}) — nothing judged`
+        const m = /^Runs out around .+ at [\d.,]+ bales\/day over the last 14 days \(fed on (\d+) of 14\)\.$/.exec(runOut)
+        record('58b: a count today and feeding on five earlier days — the hay card says when the hay runs out, worked from the feeding before the count',
+          setUp && !!m && Number(m[1]) === fedDays && fedDays >= 6,
+          setUp ? `"${runOut || 'no run-out line painted'}" · the ledger has feeding on ${fedDays} of the last 14 days, ${earlierDays} of them before today's count` : cantSay)
+        const want = counted ? `${counted.payload.bales} counted ` : ''
+        const tail = `+ 0 added − ${fedAfter} fed = ${(counted?.payload.bales ?? 0) - fedAfter} bales on hand, across the ranch since that count — not any one stack’s balance.`
+        record('58b: and its on-hand line is still the count, plus what was added, less only what was fed AFTER the count',
+          setUp && equation.startsWith(want) && equation.endsWith(tail) && before.reduce((n, r) => n + (r.payload.bales ?? 0), 0) > 0,
+          setUp ? `"${equation || 'no equation painted'}" · fed after the count ${fedAfter} · fed before it ${before.reduce((n, r) => n + (r.payload.bales ?? 0), 0)}, none of it in the line` : cantSay)
+      }
 
       // Block 60 (PK's ruling on 59): the small label is the row's own — "Fed today" over a feeding
       // from today, "Repeat last feeding" over one from an earlier day. Identity: each row by its bunch.

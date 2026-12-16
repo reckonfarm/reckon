@@ -54,6 +54,18 @@ export function mustHaveRunSince(due: SnapshotJob['due'], now: Date = new Date()
   return new Date(0)
 }
 
+/**
+ * Block 58b: a job gets this long past its due minute before that minute is held
+ * against it. The watch runs with every job; one that ran at 05:00:18 called
+ * the 05:00 job stopped 36 seconds before it finished.
+ */
+export const DUE_GRACE_MIN = 15
+
+/** Has this job stopped? No success at all, or none since the run before its last one — each given DUE_GRACE_MIN to land. Pure. */
+export function isOverdue(due: SnapshotJob['due'], last: string | null, now: Date = new Date()): boolean {
+  return !last || Date.parse(last) < mustHaveRunSince(due, new Date(now.getTime() - DUE_GRACE_MIN * 60_000)).getTime()
+}
+
 const OVERDUE_SAID_S = 6 * 3_600
 const said = () => getCache({ namespace: 'snapshots-v1' })
 
@@ -66,8 +78,8 @@ export async function watchSnapshots(now: Date = new Date()): Promise<{ job: str
       const { data, error } = await db.from(job.heartbeat.table).select(job.heartbeat.column).order(job.heartbeat.column, { ascending: false }).limit(1)
       if (error) throw new Error(error.message)
       const last = ((data?.[0] as unknown as Record<string, string | null> | undefined)?.[job.heartbeat.column]) ?? null
-      const since = mustHaveRunSince(job.due, now)
-      const overdue = !last || Date.parse(last) < since.getTime()
+      const since = mustHaveRunSince(job.due, new Date(now.getTime() - DUE_GRACE_MIN * 60_000))
+      const overdue = isOverdue(job.due, last, now)
       out.push({ job: job.name, last, overdue })
       if (!overdue) continue
       let already = false

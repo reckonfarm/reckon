@@ -24,7 +24,7 @@ const fmtRate = (n: number) => (n >= 10 ? Math.round(n).toLocaleString() : n.toF
 
 export default function ExampleHayCard({ heading = true }: { heading?: boolean } = {}) {
   const { hay, turnout } = exampleRanch()
-  const { entries, summary } = hay
+  const { entries, feeding, summary } = hay
   if (entries.length === 0) return <LedgerPanel tab="hay" empty />
   const { stacked, fed, burnRate, onHand, runOut, range } = summary
   const stats: { value: string; label: string; sub?: string }[] = []
@@ -64,12 +64,12 @@ export default function ExampleHayCard({ heading = true }: { heading?: boolean }
           ))}
         </div>
       )}
-      <HayToTurnout plan={planToTurnout({ turnout: turnout.upcoming?.date ?? null, onHand, entries })} turnout={{ ...turnout, suggested: suggestedTurnout(turnout.last) }} />
+      <HayToTurnout plan={planToTurnout({ turnout: turnout.upcoming?.date ?? null, onHand, feeding })} turnout={{ ...turnout, suggested: suggestedTurnout(turnout.last) }} />
       {(equation || rateLine || range || season.length > 0) && (
         <Disclosure title="Details" audit="hay-details" className="mt-3" summary={undefined}>
           {equation && <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-equation">{equation.line}{equation.note ? ` ${equation.note}` : ''}</p>}
           {season.length > 0 && <p className="mt-3 font-dm-sans text-[16px] text-ink" data-audit="hay-season">{season.join(' · ')}</p>}
-          {rateLine && <p className="mt-3 font-dm-sans text-[16px] text-ink">{rateLine}</p>}
+          {rateLine && <p className="mt-3 font-dm-sans text-[16px] text-ink" data-audit="hay-run-out">{rateLine}</p>}
           {entries.length > 0 && (
             <ul className="mt-3 divide-y divide-forest-green/10" data-audit="hay-lines">
               {[...entries].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 5).map(e => (

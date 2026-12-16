@@ -58,7 +58,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
   // Block 9: the read runs back to the last counted baseline, not to January 1
   // — a winter's feeding does not reset at midnight on New Year's Eve. The
   // ranch year is only the fallback for a ranch that has never counted.
-  const [{ entries, summary }, turnoutState] = await Promise.all([
+  const [{ entries, feeding, summary }, turnoutState] = await Promise.all([
     getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart() }),
     getTurnout(supabase),
   ])
@@ -127,7 +127,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
           the answer a man opens the app for in November, and the arithmetic
           behind the balance is what moves one tap away, not the decision. */}
       <HayToTurnout
-        plan={planToTurnout({ turnout: turnoutState.upcoming?.date ?? null, onHand, entries })}
+        plan={planToTurnout({ turnout: turnoutState.upcoming?.date ?? null, onHand, feeding })}
         turnout={{ ...turnoutState, suggested: suggestedTurnout(turnoutState.last) }}
       />
       {/* Block 7.7 — one dominant number and the date it was counted stay in
@@ -149,7 +149,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
             <p className="mt-3 font-dm-sans text-[16px] text-ink" data-audit="hay-season">{season.join(' · ')}</p>
           )}
           {rateLine && (
-            <p className="mt-3 font-dm-sans text-[16px] text-ink">{rateLine}</p>
+            <p className="mt-3 font-dm-sans text-[16px] text-ink" data-audit="hay-run-out">{rateLine}</p>
           )}
           {/* Block 37: the lines behind the number, held like any row (Fix · Delete). Records deeper. */}
           {entries.length > 0 && (
