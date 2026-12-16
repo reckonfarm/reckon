@@ -15,14 +15,14 @@ export interface DeviceLivenessRow {
 const FRESH_MS = 10 * 60 * 1000
 
 function ageLabel(iso: string): string {
-  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000))
+  const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000))
   if (s < 5) return 'just now'
   if (s < 90) return `${s} s ago`
-  const m = Math.round(s / 60)
+  const m = Math.floor(s / 60)
   if (m < 90) return `${m} min ago`
-  const h = Math.round(m / 60)
+  const h = Math.floor(m / 60)
   if (h < 36) return `${h} h ago`
-  return `${Math.round(h / 24)} days ago`
+  return `${Math.floor(h / 24)} days ago`
 }
 
 function isFresh(iso: string): boolean {

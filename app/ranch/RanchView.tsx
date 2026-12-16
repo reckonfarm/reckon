@@ -53,7 +53,7 @@ export default function RanchView({ view, todayCount, cattle, ground, record, in
           {h.daysLeft != null && h.rate
             ? <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{n(h.onHand)} ÷ {h.rate.balesPerDay >= 10 ? Math.round(h.rate.balesPerDay) : h.rate.balesPerDay.toFixed(1)} bales/day = {n(h.daysLeft)} days · the rate is {n(h.rate.bales)} bales over the last {h.rate.windowDays} days (fed on {h.rate.daysWithEntries} of them)</p>
             : h.withheld && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{h.withheld}</p>}
-          {h.fedThisSeason && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-season">Feed used this season: {n(h.fedThisSeason.bales)} bales · {h.fedThisSeason.entries} feedings over {h.fedThisSeason.days} days</p>}
+          {h.fedThisSeason && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-season">{h.fedThisSeason.since ? `Feed used since ${new Date(`${h.fedThisSeason.since}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}` : 'Feed used this season'}: {n(h.fedThisSeason.bales)} bales · {h.fedThisSeason.entries} feedings over {h.fedThisSeason.days} days</p>}
           <p className="mt-2 flex flex-wrap gap-x-6 font-dm-sans text-[15px]">
             <Link href="/ranch/hay" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2" data-audit="ranch-number-hay-link">Hay</Link>
             <Link href="/ranch/activity?lot=" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Every hay line</Link>

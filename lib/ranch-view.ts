@@ -35,8 +35,9 @@ export interface HayNumber {
   /** The one line shown in its place when there is no days-left to give. */
   withheld: string | null
   rate: { balesPerDay: number; windowDays: number; daysWithEntries: number; bales: number } | null
-  /** Feed used this season — bales fed since the ranch year began (reference, under the tap). */
-  fedThisSeason: { bales: number; entries: number; days: number } | null
+  /** Feed used this season — every standing feeding since the ranch year began, before a count or after it.
+   *  `since` (a ranch day) is set when the feeding on hand starts later than the ranch year: the line then says "since" that day. */
+  fedThisSeason: { bales: number; entries: number; days: number; since: string | null } | null
 }
 
 export interface RainNumber {
@@ -79,7 +80,7 @@ export async function ranchView(supabase: SupabaseClient, userId: string): Promi
   // Hay — only with a counted baseline (never stacked − fed alone).
   let hay: HayNumber | null = null
   const s = ledger?.summary
-  if (s) hay = hayNumber(s)
+  if (s) hay = hayNumber(s, ledger?.feeding ?? [])
 
   // Rain — recorded on the ranch's places this season; the county normal to date beside it when the county is known.
   let rainNumber: RainNumber | null = null

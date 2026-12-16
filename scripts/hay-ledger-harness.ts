@@ -12,7 +12,7 @@
 // a void gone. Cutoffs are ranch days (America/Denver), never UTC.
 
 import { MAX_RUNOUT_DAYS, MIN_WINDOW_FEED_DAYS, NOT_ENOUGH_FEEDING, RATE_LOOKBACK_DAYS, recentFeeding, sinceCount, summarizeHay, type HayEntry } from '../lib/hay/queries'
-import { explainOnHand, hayNumber, howLongWithheld } from '../lib/hay/explain'
+import { explainOnHand, hayNumber, howLongWithheld, seasonFeed } from '../lib/hay/explain'
 import { LATE_DAYS, addDays, daysBetween, planToTurnout, worstStretch } from '../lib/hay/plan'
 
 let failures = 0
@@ -413,6 +413,22 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
   // The look-back is one constant, and it is a ranch-day edge.
   const edge = recentFeeding([day(addDays('2026-12-16', -(RATE_LOOKBACK_DAYS - 1)), 5), day(addDays('2026-12-16', -RATE_LOOKBACK_DAYS), 5), today], NOW)
   check(`the rates read ${RATE_LOOKBACK_DAYS} ranch days of feeding and no further; a count is never in the list`, RATE_LOOKBACK_DAYS === 180 && edge.length === 1 && edge[0].type === 'hay_fed', `${edge.length} of 2 feedings kept`)
+
+  // ── Block 65: "Feed used this season" reads this season, not fed-since-the-count.
+  // Ten days at 8 a day, then a count this morning: fed since the count is 0, and the season still fed 80.
+  const season = hayNumber(one.summary, one.feeding, NOW)!
+  check('65: a recount does not shrink "Feed used this season" — 80 bales over ten days stand, though nothing was fed after the count',
+    season.fedSince === 0 && season.fedThisSeason?.bales === 80 && season.fedThisSeason.entries === 10 && season.fedThisSeason.days === 10,
+    `fed since the count ${season.fedSince} · this season ${season.fedThisSeason?.bales} bales · ${season.fedThisSeason?.entries} feedings over ${season.fedThisSeason?.days} days`)
+  // Dec 16: the ranch year began Jan 1, the feeding list reaches Jun 20 — the line says "since Jun 20", never "this season".
+  check('65: the ranch year began before the feeding list does (Dec 16 → Jun 20), so the line is "since" that day on its own terms',
+    season.fedThisSeason?.since === addDays('2026-12-16', -(RATE_LOOKBACK_DAYS - 1)), `since ${season.fedThisSeason?.since}`)
+  // Mar 1, 2027: the ranch year began Jan 1, inside the list — December's feeding is last year's and is not in it.
+  const MAR = new Date('2027-03-01T18:00:00Z').getTime()
+  const spring = seasonFeed([day('2026-12-20', 9), day('2027-01-05', 4), day('2027-02-10', 6), today], MAR)
+  check('65: inside the look-back the season is the ranch year — January and February count (10), December does not, a count is not a feeding',
+    spring?.bales === 10 && spring.entries === 2 && spring.since === null, `${spring?.bales} bales · ${spring?.entries} feedings · since ${spring?.since}`)
+  check('65: no feeding this season is no line at all', seasonFeed([today], NOW) === null && hayNumber(one.summary, [], NOW)!.fedThisSeason === null, 'null')
 }
 
 console.log(failures === 0 ? '\nhay-ledger-harness: all checks pass' : `\nhay-ledger-harness: ${failures} FAILED`)

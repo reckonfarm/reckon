@@ -1314,10 +1314,141 @@ async function main() {
           const oldLine = ((await o.pg.locator('[data-audit="forecast-old"]').innerText({ timeout: 5_000 }).catch(() => '')) ?? '').trim()
           const below = await o.pg.evaluate(`(function(){ var a = document.querySelector('[data-audit="forecast-old"]'), b = document.querySelector('[data-audit="forecast-strip"]'); return a && b ? a.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1 : false })()`) as boolean
           await o.c.close()
-          record(name, strip && fresh === 0 && /^This forecast is [56] hr old\.$/.test(oldLine) && below,
+          record(name, strip && fresh === 0 && /^This forecast is 5 hr old\.$/.test(oldLine) && below,
             strip ? `fresh: ${fresh} age lines · five hours on: "${oldLine}"${below ? ', above the days' : ' — NOT above the days'}` : 'could not confirm the forecast on Weather — nothing judged')
         }
       }
+    }
+
+    // ── Block 65 — Markets: what mine are worth, and where to sell them ───────
+    // Read as the Test Ranch's OWNER; nothing is written. Identity first on every
+    // page: the header names the Test Ranch, the page is Markets (or the bunch it
+    // was asked for), and the barn list says whether it holds the fixture barns.
+    {
+      const HDR: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}
+      const ol = await admin.auth.admin.generateLink({ type: 'magiclink', email: 'kiehl.preston+testranch@gmail.com' })
+      const first = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 700 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, extraHTTPHeaders: HDR })
+      const p0 = await first.newPage()
+      await p0.goto(`/auth/callback?token_hash=${ol.data?.properties?.hashed_token}&type=magiclink&next=/today`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await p0.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+      const cookies = await first.cookies()
+      const as = async (width: number, height: number, extra: Record<string, string> = {}) => {
+        const c = await browser.newContext({ baseURL: BASE, viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, extraHTTPHeaders: { ...HDR, ...extra } })
+        await c.addCookies(cookies)
+        return { c, pg: await c.newPage() }
+      }
+      const MARKETS = `(function(){
+        var q = function(s, r){ return Array.from((r || document).querySelectorAll(s)) };
+        var t = function(e){ return e ? (e.innerText || '').replace(/\\s+/g, ' ').trim() : '' };
+        var box = function(e){ if (!e) return null; var b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) } };
+        var tab = q('nav').filter(function(n){ return getComputedStyle(n).position === 'fixed' && n.getBoundingClientRect().height > 0 })[0];
+        var roots = q('[data-audit="markets-board"],[data-audit="bunch-view"],[data-audit="markets-more"]');
+        var view = document.querySelector('[data-audit="bunch-view"]');
+        var cmp = document.querySelector('[data-audit="barn-compare"]');
+        return {
+          ranch: t(document.querySelector('[data-audit="header-ranch"]')), title: t(document.querySelector('[data-audit="markets-title"]')),
+          bunch: view ? view.getAttribute('data-id') : null, fixture: cmp ? cmp.getAttribute('data-fixture') : null,
+          total: (function(){ var e = document.querySelector('[data-audit="markets-total"]'); return e ? { text: t(e), box: box(e) } : null })(),
+          totalMove: (function(){ var e = document.querySelector('[data-audit="markets-total-move"]'); return e ? { text: t(e), box: box(e) } : null })(),
+          rows: q('[data-audit="bunch-rows"] [data-audit="bunch-row"]').map(function(r){ return { name: t(r.querySelector('[data-audit="bunch-name"]')), worth: t(r.querySelector('[data-audit="bunch-worth"]')), move: t(r.querySelector('[data-audit="bunch-move"]')), box: box(r) } }),
+          barnLine: (function(){ var e = document.querySelector('[data-audit="barn-line"]'); return e ? { text: t(e.querySelector('[data-audit="barn-line-text"]')), box: box(e) } : null })(),
+          barns: q('[data-audit="barn-row"]').map(function(r){ var p = r.querySelector('[data-audit="barn-price"]'); return { slug: r.getAttribute('data-slug'), name: t(r.querySelector('[data-audit="barn-name"]')), price: p ? t(p) : null, noSale: t(r.querySelector('[data-audit="barn-no-sale"]')), miles: t(r.querySelector('[data-audit="barn-miles"]')), date: t(r.querySelector('[data-audit="barn-date"]')), head: t(r.querySelector('[data-audit="barn-head"]')), thin: !!r.querySelector('[data-audit="barn-thin"]'), perHead: t(r.querySelector('[data-audit="barn-per-head"]')), text: t(r) } }),
+          dotSvgs: q('[data-audit="sale-dots"],[data-audit="bunch-sale-dots"]').length,
+          dots: q('[data-audit="sale-dots"] circle,[data-audit="bunch-sale-dots"] circle').length,
+          joins: q('svg[data-dots]').reduce(function(n, s){ return n + s.querySelectorAll('path,line,polyline,polygon').length }, 0) + q('svg.recharts-surface').length,
+          words: roots.map(function(r){ return (r.innerText || r.textContent || '').replace(/\\s+/g, ' ') }).join(' '),
+          small: roots.reduce(function(a, r){ return a.concat(q('a[href], button, summary, select', r).map(function(e){ return { t: t(e).slice(0, 24), h: Math.round(e.getBoundingClientRect().height) } }).filter(function(x){ return x.h > 0 && x.h < 48 })) }, []),
+          overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          edge: tab ? Math.round(tab.getBoundingClientRect().top) : window.innerHeight, viewport: window.innerHeight, scrollY: Math.round(window.scrollY),
+        };
+      })()`
+      type Bx = { top: number; bottom: number } | null
+      type M65 = { ranch: string; title: string; bunch: string | null; fixture: string | null; total: { text: string; box: Bx } | null; totalMove: { text: string; box: Bx } | null
+        rows: { name: string; worth: string; move: string; box: Bx }[]; barnLine: { text: string; box: Bx } | null
+        barns: { slug: string; name: string; price: string | null; noSale: string; miles: string; date: string; head: string; thin: boolean; perHead: string; text: string }[]
+        dotSvgs: number; dots: number; joins: number; words: string; small: { t: string; h: number }[]; overflowX: number; edge: number; viewport: number; scrollY: number }
+      const read65 = async (pg: Page, path: string, wait: string): Promise<M65> => {
+        await pg.goto(path, { waitUntil: 'domcontentloaded' })
+        await pg.locator(wait).first().waitFor({ timeout: 60_000 }).catch(() => {})
+        await pg.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
+        return await pg.evaluate(MARKETS) as M65
+      }
+      const isTest = (m: M65) => /Test Ranch/i.test(m.ranch)
+      const cant65 = (m: M65) => `could not confirm the Test Ranch's owner on Markets (header "${m.ranch}", title "${m.title}", bunch ${m.bunch ?? 'none'}) — nothing read`
+      const TELLS = /\b(best (barn|price|place|bet)|recommend|we suggest|you should|should (sell|send|haul)|send (them|your)|sell (them )?(at|to) |haul (them )?to|top pick|go with)\b/i
+      const MOVE = /^(▲ \+\$[\d,]+|▼ −\$[\d,]+|\$0)$/
+      // What the Test Ranch follows, from the database: the rows the page owes.
+      const ownerId = ol.data?.user?.id ?? ''
+      const { data: prof } = await admin.from('operation_profiles').select('herd, ranch_id').eq('user_id', ownerId).maybeSingle()
+      const followedIds = (((prof as { herd?: { followed?: string[] } } | null)?.herd?.followed) ?? []) as string[]
+      const { data: liveLots } = followedIds.length ? await admin.from('herd_lots').select('id').in('id', followedIds) : { data: [] }
+      const owed = Math.min(4, (liveLots ?? []).length)
+      const lotFor = ((liveLots ?? [])[0] as { id?: string } | undefined)?.id ?? ''
+
+      // 1 — 390 × 700: the total, every followed bunch's worth and move, and the barn line are inside the first screen.
+      const a = await as(390, 700)
+      const m = await read65(a.pg, '/markets', '[data-audit="markets-board"]')
+      {
+        const name = '65 (ruling 1): at 390 × 700 the total, every followed bunch\'s worth and move, and the barn line are inside the first screen, above the tab bar, before any scroll'
+        const inside = (b: Bx) => !!b && b.top >= 0 && b.bottom <= m.edge
+        const sure = isTest(m) && m.title === 'Markets' && owed > 0
+        record(name, sure && m.scrollY === 0 && !!m.total && /^(about )?\$[\d,]+$/.test(m.total.text) && inside(m.total.box) && (!m.totalMove || inside(m.totalMove.box)) && m.rows.length === owed
+          && m.rows.every(r => inside(r.box) && /^(\$[\d,]+|about \$[\d,]+k?|No price)$/.test(r.worth) && (r.move === '' || MOVE.test(r.move))) && !!m.barnLine && inside(m.barnLine.box)
+          && /^.+ · [A-Z][a-z]{2} \d{1,2} · (today|yesterday|\d+ days ago)( · an old report)?$/.test(m.barnLine.text),
+          sure ? `screen ends at ${m.edge}px of ${m.viewport} · total "${m.total?.text}" ${m.total?.box?.top}–${m.total?.box?.bottom} "${m.totalMove?.text ?? 'no move'}" · ${m.rows.length} of ${owed} rows ${m.rows.map(r => `${r.name} ${r.worth} ${r.move || 'no move'} ${r.box?.top}–${r.box?.bottom}`).join(' | ')} · barn line "${m.barnLine?.text}" ${m.barnLine?.box?.top}–${m.barnLine?.box?.bottom}`
+            : owed === 0 && isTest(m) ? 'the Test Ranch follows no live bunch — nothing to read' : cant65(m))
+      }
+      // 2 — the bunch: every barn row carries a date and miles.
+      const b = lotFor ? await read65(a.pg, `/markets?lot=${lotFor}`, '[data-audit="bunch-view"]') : null
+      {
+        const sure = !!b && isTest(b) && b.bunch === lotFor && b.fixture === 'false'
+        record('65 (ruling 2): tap a bunch — every barn row carries a date and miles, five rows at most, and a row with no recent sale has no price',
+          sure && b!.barns.length >= 1 && b!.barns.length <= 5 && b!.barns.every(r => /^~[\d,]+ mi$/.test(r.miles) && /^(last sale )?[A-Z][a-z]{2} \d{1,2}$/.test(r.date) && (r.price === null) === (r.noSale === 'No recent sale')),
+          sure ? b!.barns.map(r => `${r.name}: ${r.price ?? r.noSale} · ${r.miles} · ${r.date}`).join(' | ') : b ? cant65(b) : 'the Test Ranch follows no live bunch — nothing to open')
+        // 3 — dots, never a line; and no sentence says which barn to use — on Markets and in the bunch.
+        const both = sure && isTest(m)
+        record('65: no path or line joins the sale dots anywhere on Markets — the dots are circles and there is no chart surface, on the first screen and in the bunch',
+          both && m.joins === 0 && b!.joins === 0 && m.dotSvgs + b!.dotSvgs >= 1 && m.dots + b!.dots >= 1, both ? `Markets: ${m.dotSvgs} strips, ${m.dots} dots, ${m.joins} joins · bunch: ${b!.dotSvgs} strips, ${b!.dots} dots, ${b!.joins} joins` : 'could not confirm both pages — nothing read')
+        record('65: no sentence anywhere on Markets tells the person which barn to use', both && !TELLS.test(m.words) && !TELLS.test(b!.words), both ? ((m.words + ' ' + b!.words).match(TELLS) ?? ['none found'])[0] : 'could not confirm both pages — nothing read')
+      }
+      await a.c.close()
+
+      // 4 — the fixture barns (a preview takes x-barn-fixture; production ignores it).
+      {
+        const nOld = '65 (ruling 2): a fixture barn with a 30-day-old sale renders "No recent sale" and no price'
+        const nThin = '65 (ruling 2): a fixture barn that sold 12 head renders "thin" and no per-head dollars'
+        if (ON_PRODUCTION) { gap(nOld, `the two fixture barns: ${PUSHED}`); gap(nThin, `the two fixture barns: ${PUSHED}`) }
+        else if (!lotFor) { record(nOld, false, 'the Test Ranch follows no live bunch — nothing to open'); record(nThin, false, 'the Test Ranch follows no live bunch — nothing to open') }
+        else {
+          const f = await as(390, 844, { 'x-barn-fixture': '1' })
+          const fb = await read65(f.pg, `/markets?lot=${lotFor}`, '[data-audit="bunch-view"]')
+          await f.c.close()
+          const sure = isTest(fb) && fb.bunch === lotFor && fb.fixture === 'true'
+          const old = fb.barns.find(r => r.slug === 'fixture-old'), thin = fb.barns.find(r => r.slug === 'fixture-thin')
+          const why = `could not confirm the fixture barns on the bunch (header "${fb.ranch}", fixture ${fb.fixture}) — nothing judged`
+          record(nOld, sure && !!old && old.price === null && old.noSale === 'No recent sale' && /^~[\d,]+ mi$/.test(old.miles) && /^last sale [A-Z][a-z]{2} \d{1,2}$/.test(old.date) && /30 days ago/.test(old.text) && old.perHead === '' && !/\$\d/.test(old.text),
+            sure ? (old ? `"${old.text}"` : 'the old-sale fixture barn is not on the list') : why)
+          record(nThin, sure && !!thin && thin.thin && /^\$[\d,]+\.\d{2}\/(cwt|head)$/.test(thin.price ?? '') && /^12 head sold/.test(thin.head) && thin.perHead === '' && !/a head/.test(thin.text),
+            sure ? (thin ? `"${thin.text}"` : 'the 12-head fixture barn is not on the list') : why)
+        }
+      }
+
+      // 5 — 320 wide: no sideways scroll, every tap target 48 px — the first screen with the fold open, and the bunch.
+      {
+        const n = await as(320, 700)
+        const m320 = await read65(n.pg, '/markets', '[data-audit="markets-board"]')
+        await n.pg.locator('[data-audit="markets-more-summary"]').first().click().catch(() => {})
+        await n.pg.locator('[data-audit="markets-more"][data-open="true"]').first().waitFor({ timeout: 10_000 }).catch(() => {})
+        const open320 = await n.pg.evaluate(MARKETS) as M65
+        const opened = await n.pg.locator('[data-audit="markets-more"]').first().getAttribute('data-open').catch(() => null)
+        const b320 = lotFor ? await read65(n.pg, `/markets?lot=${lotFor}`, '[data-audit="bunch-view"]') : null
+        await n.c.close()
+        const sure = isTest(m320) && m320.title === 'Markets' && opened === 'true' && !!b320 && b320.bunch === lotFor
+        record('65: at 320 wide Markets does not scroll sideways and every tap target is 48 px — the first screen, the fold open, and the bunch',
+          sure && m320.overflowX === 0 && open320.overflowX === 0 && b320!.overflowX === 0 && open320.small.length === 0 && b320!.small.length === 0,
+          sure ? `overflow ${m320.overflowX}/${open320.overflowX}/${b320!.overflowX}px · small targets: ${[...open320.small, ...b320!.small].map(s => `${s.t} ${s.h}px`).join(' | ') || 'none'}` : `${cant65(m320)} (fold open: ${opened})`)
+      }
+      await first.close()
     }
 
     // ── Block 54b (ruling 1), second half: a held copy really refreshes ───────
@@ -1441,13 +1572,23 @@ async function main() {
         const mc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: hdr({}) })
         const mp = await mc.newPage()
         await mp.goto(`/markets?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
-        const facts = await mp.locator('[data-audit="reported-sale-facts"]').first().waitFor({ state: 'visible', timeout: 25_000 }).then(async () => ((await mp.locator('[data-audit="reported-sale-facts"]').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()).catch(() => '')
-        const scope = ((await mp.locator('[data-audit="receipts-scope"]').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+        // Block 65: the reported-sale block is gone. What this check guards stands: a head count on
+        // Markets is never a bare "N head" — receipts are inside "More" and nowhere else, and each
+        // line there names the class it counts. Identity first: the board is on the page.
+        const board = await mp.locator('[data-audit="markets-board"]').first().waitFor({ timeout: 45_000 }).then(() => true).catch(() => false)
+        await mp.locator('[data-audit="markets-more"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
+        const rc = await mp.evaluate(`(function(){
+          var main = document.querySelector('main'), more = document.querySelector('[data-audit="markets-more"]');
+          var out = main ? main.cloneNode(true) : null;
+          if (out) Array.from(out.querySelectorAll('[data-audit="markets-more"]')).forEach(function(n){ n.remove() });
+          var lines = more ? Array.from(more.querySelectorAll('[data-audit="receipts-line"],[data-audit="receipts-total"]')).map(function(e){ return (e.textContent || '').replace(/\\s+/g, ' ').trim() }) : [];
+          return { more: !!more, outside: out ? (out.textContent || '').replace(/\\s+/g, ' ') : '', lines: lines, everywhere: document.querySelectorAll('[data-audit="receipts-line"],[data-audit="receipts-total"]').length };
+        })()`) as { more: boolean; outside: string; lines: string[]; everywhere: number }
         await mc.close()
-        const bare = /(^|· )[\d,]+ head ·/.test(facts)
-        record('60 (ruling 3): on Markets, a head count beside feeder prices is the FEEDER receipts and says so — never a bare "N head"',
-          facts !== '' && !bare && (!/head/.test(facts) || /^[\d,]+ feeder head · /.test(facts)),
-          facts === '' ? `CAPABILITY GAP: no reported sale painted on /markets for Custer County on ${BASE} — the line was not seen` : `"${facts.slice(0, 90)}"${scope ? ` · below it: "${scope.slice(0, 90)}"` : ''}`)
+        const sure = board && rc.more
+        record('60 (ruling 3) / 65 (ruling 3): on Markets no head count stands bare beside a price — receipts are only inside "More", and every line there names the class it counts',
+          sure && !/receipts/i.test(rc.outside) && rc.everywhere === rc.lines.length && rc.lines.every(l => /^((Feeder|Slaughter|Replacement) Cattle|Total) receipts: [\d,]+ head$/.test(l)),
+          sure ? `outside "More": ${/receipts/i.test(rc.outside) ? 'RECEIPTS FOUND' : 'no receipts'} · inside: ${rc.lines.join(' | ') || 'no receipts this sale'}` : `could not confirm Markets for Custer County on ${BASE} (board ${board}, fold ${rc.more}) — nothing read`)
       }
 
       // The answer the browser lists read carries the same as-of.

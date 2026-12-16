@@ -130,13 +130,15 @@ export async function heldRead<T>(spec: HeldSpec, read: () => Promise<T>): Promi
  * it). Past that the source has been failing, and the page says so.
  */
 export function heldAge(readAt: string, holdSeconds: number, nowMs: number = Date.now()): string | null {
-  const min = Math.round((nowMs - Date.parse(readAt)) / 60_000)
-  if (!Number.isFinite(min) || min <= (holdSeconds * 2) / 60) return null
+  // Block 65: the exact age decides whether to speak; ageWords rounds the words down, never up.
+  const min = (nowMs - Date.parse(readAt)) / 60_000
+  // Under a whole minute there is no age to say: "read 0 min ago" is not a sentence.
+  if (!Number.isFinite(min) || min < 1 || min <= (holdSeconds * 2) / 60) return null
   return `read ${ageWords(min)} ago`
 }
-/** Whole minutes since a copy was read. */
+/** Minutes since a copy was read — exact, so a threshold is judged on the real age; ageWords rounds the words down. */
 export function ageMinutes(readAt: string, nowMs: number = Date.now()): number {
-  const min = Math.round((nowMs - Date.parse(readAt)) / 60_000)
+  const min = (nowMs - Date.parse(readAt)) / 60_000
   return Number.isFinite(min) ? min : 0
 }
 export { ageWords }

@@ -90,6 +90,8 @@ export interface ValuationSource {
   // Cattle rows are salvage value, never breeding value; the label says so.
   head_count: number | null      // reported head behind the matched row (class-avg path: summed)
   cull: boolean
+  /** Block 65 — the matched row's weight bracket, so another barn or an earlier sale can be read in the SAME one; null on the class-avg path. */
+  bracket?: { lo: number; hi: number } | null
 }
 
 export interface LotValuation {
@@ -127,15 +129,25 @@ function lotLabel(lot: Lot): string {
 
 const fmtShortDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-interface Match { value: number; source: ValuationSource; exact: boolean }
+export interface Match { value: number; source: ValuationSource; exact: boolean }
+
+/**
+ * Block 65 — read a lot against a sale the way another sale already priced it:
+ * the same commodity, and the same weight bracket (`bracket: {lo, hi}`) or the
+ * same class average (`bracket: null`). Left out, the match is the engine's own
+ * unconstrained one. A pinned bracket that did not sell is no match — never a
+ * class average standing in for it.
+ */
+export interface MatchOnly { commodity?: string | null; bracket?: { lo: number; hi: number } | null }
 
 // Best match for a lot across the pricing barns: exact (frame contains + weight bracket) first,
 // else the class-level average over the commodity's dominant basis. null = no usable row.
-function matchLot(lot: Lot, barns: RankedBarn[]): Match | null {
+function matchLot(lot: Lot, barns: RankedBarn[], only?: MatchOnly): Match | null {
   const w = lotToMarsKey(lot).avgWeightLb // unit-normalized to lb (handles cwt entry)
   if (w == null) return null   // Block 14: no weight set — estimateHerd says so before reaching here
 
   for (const step of MATCH_STRATEGY[lot.class]) {
+    if (only?.commodity && !eqi(step.commodity, only.commodity)) continue
     const usable: Array<{ row: MarsPriceRow; barn: RankedBarn; basis: PriceBasis }> = []
     for (const barn of barns) {
       for (const row of barn.rows) {
@@ -150,8 +162,10 @@ function matchLot(lot: Lot, barns: RankedBarn[]): Match | null {
     if (usable.length === 0) continue
 
     // EXACT — frame contains-match AND weight bracket contains w.
-    const exact = usable.filter(u => {
+    const pinned = only?.bracket
+    const exact = pinned === null ? [] : usable.filter(u => {
       const lo = u.row.weight_break_low, hi = u.row.weight_break_high
+      if (pinned && (lo !== pinned.lo || hi !== pinned.hi)) return false
       return frameMatch(lot.frame, u.row.frame) && lo != null && hi != null && w >= lo && w <= hi
     })
     if (exact.length) {
@@ -174,9 +188,11 @@ function matchLot(lot: Lot, barns: RankedBarn[]): Match | null {
           price_unit: row.price_unit, price_basis: basis, avg_price: row.avg_price!,
           avg_price_min: row.avg_price_min, avg_price_max: row.avg_price_max, exact_bracket: true,
           head_count: row.head_count, cull: eqi(row.commodity, 'Slaughter Cattle'),
+          bracket: { lo: row.weight_break_low!, hi: row.weight_break_high! },
         },
       }
     }
+    if (pinned) continue   // the pinned bracket did not sell here
 
     // FALLBACK — class-level average over the dominant basis (never mix $/cwt with $/head).
     const cwt = usable.filter(u => u.basis === 'cwt')
@@ -201,10 +217,21 @@ function matchLot(lot: Lot, barns: RankedBarn[]): Match | null {
         price_basis: basis, avg_price: price,
         avg_price_min: null, avg_price_max: null, exact_bracket: false,
         head_count: totHead > 0 ? totHead : null, cull: eqi(step.commodity, 'Slaughter Cattle'),
+        bracket: null,
       },
     }
   }
   return null
+}
+
+/**
+ * Block 65 — the engine's own match for ONE lot at ONE barn's sale: the report
+ * the barn carries, or an earlier one of its reports handed in. Nothing about
+ * how a lot is priced changes; this is matchLot with a door on it, so Markets
+ * can read the same bunch at another barn or at the sale before.
+ */
+export function priceLotAt(lot: Lot, barn: RankedBarn, report?: { report_date: string; rows: MarsPriceRow[] }, only?: MatchOnly): Match | null {
+  return matchLot(lot, [report ? { ...barn, rows: report.rows, report_date: report.report_date } : barn], only)
 }
 
 export function estimateHerd(herd: { lots: Lot[] }, resolved: ResolveResult, history: PriceHistoryRow[] | null = null): HerdEstimate {

@@ -91,7 +91,7 @@ function Board({ b }: { b: BoardDef }) {
   )
 }
 
-export default function LocalAuctionCard({ result, lotClass = null }: { result: LocalAuctionResult; lotClass?: LotClass | null }) {
+export default function LocalAuctionCard({ result, lotClass = null, flat = false }: { result: LocalAuctionResult; lotClass?: LotClass | null; flat?: boolean }) {
   // Block 7C — THE BOARDS, and nothing else. The barn, the sale date, the
   // receipts, the scope fallback and the Report link all moved up into
   // ReportedSale, which states them once directly under the hero.
@@ -148,6 +148,10 @@ export default function LocalAuctionCard({ result, lotClass = null }: { result: 
   const leadIdx = Math.max(0, boards.findIndex(b => lotClass != null && b.forClass.includes(lotClass)))
   const lead = boards[leadIdx]
   const rest = boards.filter((_, i) => i !== leadIdx)
+
+  // Block 65: inside Markets' one "More" fold every board is laid out flat — a
+  // fold inside a fold is two taps to a price, and the rule is no nested folds.
+  if (flat) return <div className="space-y-4" data-audit="other-classes">{boards.map(b => <Board key={b.key} b={b} />)}</div>
 
   return (
     <Card shadow="soft" className="p-4 sm:p-6" data-audit="auction-card">
