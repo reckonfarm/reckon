@@ -200,7 +200,7 @@ export async function ForecastPanelAsync({ dataPromise }: { dataPromise: Promise
   const data = await dataPromise
   // Block 64: an old forecast always says its age. Past three hours — the morning page's own line and
   // its own words — the copy says how old it is, above the days it is about to be read for.
-  const ageMin = data?.readAt ? Math.floor(((await ageNow()) - Date.parse(data.readAt)) / 60_000) : 0
+  const ageMin = data?.readAt ? ((await ageNow()) - Date.parse(data.readAt)) / 60_000 : 0
   const old = Number.isFinite(ageMin) && ageMin > FORECAST_OLD_MIN
   return (
     <>

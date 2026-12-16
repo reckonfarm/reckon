@@ -16,7 +16,7 @@ export const NEWS_OLD_MIN = 12 * 60
  */
 export function newsAge(asOf: string | null | undefined, nowMs: number = Date.now()): { old: boolean; line: string } | null {
   if (!asOf) return null
-  const min = Math.floor((nowMs - Date.parse(asOf)) / 60_000)
+  const min = (nowMs - Date.parse(asOf)) / 60_000   // exact: the threshold reads the real age, the words round down
   if (!Number.isFinite(min)) return null
   const m = Math.max(0, min)
   if (m > NEWS_OLD_MIN) return { old: true, line: `These headlines are ${ageWords(m)} old.` }

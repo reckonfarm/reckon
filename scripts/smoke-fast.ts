@@ -1572,13 +1572,23 @@ async function main() {
         const mc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: hdr({}) })
         const mp = await mc.newPage()
         await mp.goto(`/markets?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
-        const facts = await mp.locator('[data-audit="reported-sale-facts"]').first().waitFor({ state: 'visible', timeout: 25_000 }).then(async () => ((await mp.locator('[data-audit="reported-sale-facts"]').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()).catch(() => '')
-        const scope = ((await mp.locator('[data-audit="receipts-scope"]').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+        // Block 65: the reported-sale block is gone. What this check guards stands: a head count on
+        // Markets is never a bare "N head" — receipts are inside "More" and nowhere else, and each
+        // line there names the class it counts. Identity first: the board is on the page.
+        const board = await mp.locator('[data-audit="markets-board"]').first().waitFor({ timeout: 45_000 }).then(() => true).catch(() => false)
+        await mp.locator('[data-audit="markets-more"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
+        const rc = await mp.evaluate(`(function(){
+          var main = document.querySelector('main'), more = document.querySelector('[data-audit="markets-more"]');
+          var out = main ? main.cloneNode(true) : null;
+          if (out) Array.from(out.querySelectorAll('[data-audit="markets-more"]')).forEach(function(n){ n.remove() });
+          var lines = more ? Array.from(more.querySelectorAll('[data-audit="receipts-line"],[data-audit="receipts-total"]')).map(function(e){ return (e.textContent || '').replace(/\\s+/g, ' ').trim() }) : [];
+          return { more: !!more, outside: out ? (out.textContent || '').replace(/\\s+/g, ' ') : '', lines: lines, everywhere: document.querySelectorAll('[data-audit="receipts-line"],[data-audit="receipts-total"]').length };
+        })()`) as { more: boolean; outside: string; lines: string[]; everywhere: number }
         await mc.close()
-        const bare = /(^|· )[\d,]+ head ·/.test(facts)
-        record('60 (ruling 3): on Markets, a head count beside feeder prices is the FEEDER receipts and says so — never a bare "N head"',
-          facts !== '' && !bare && (!/head/.test(facts) || /^[\d,]+ feeder head · /.test(facts)),
-          facts === '' ? `CAPABILITY GAP: no reported sale painted on /markets for Custer County on ${BASE} — the line was not seen` : `"${facts.slice(0, 90)}"${scope ? ` · below it: "${scope.slice(0, 90)}"` : ''}`)
+        const sure = board && rc.more
+        record('60 (ruling 3) / 65 (ruling 3): on Markets no head count stands bare beside a price — receipts are only inside "More", and every line there names the class it counts',
+          sure && !/receipts/i.test(rc.outside) && rc.everywhere === rc.lines.length && rc.lines.every(l => /^((Feeder|Slaughter|Replacement) Cattle|Total) receipts: [\d,]+ head$/.test(l)),
+          sure ? `outside "More": ${/receipts/i.test(rc.outside) ? 'RECEIPTS FOUND' : 'no receipts'} · inside: ${rc.lines.join(' | ') || 'no receipts this sale'}` : `could not confirm Markets for Custer County on ${BASE} (board ${board}, fold ${rc.more}) — nothing read`)
       }
 
       // The answer the browser lists read carries the same as-of.
