@@ -88,7 +88,8 @@ export default function ReportedSale({ result, volume = null }: { result: LocalA
         )}
 
         <p className="mt-0.5 font-dm-sans text-[16px] text-secondary-ink" data-audit="reported-sale-facts">
-          {result.receipts != null ? `${fmtInt(result.receipts)} head · ` : ''}~{result.miles} mi · {scope}
+          {/* Block 60: beside feeder prices, only FEEDER receipts, and labelled. Another class's count is in the Receipts box below, under its own name. */}
+          {result.receipts != null && /feeder/i.test(result.receiptsCommodity ?? '') ? <span data-audit="reported-sale-feeder-head">{fmtInt(result.receipts)} feeder head · </span> : ''}~{result.miles} mi · {scope}
           {' · '}
           <a href={reportUrl(result.slugId)} target="_blank" rel="noopener noreferrer"
             aria-label={`USDA AMS report ${result.slugId} — opens in a new tab`}

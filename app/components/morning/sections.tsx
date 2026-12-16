@@ -122,7 +122,9 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
 // read carries a change from the sale before for. The rows are Markets' own
 // BandLine, so a thin band looks thin here exactly as it does there.
 const NO_SALE: LocalAuctionResult = { status: 'data_unavailable' }
-const SALE_RHYTHM_DAYS = 7   // these barns sell weekly
+// Block 60 (ruling 3): the barn line carries the sale's day AND its age, always.
+// Past this many days the card says in words that nothing newer was reported.
+const NO_SALE_SINCE_DAYS = 8
 async function MorningCattle({ county, href }: { county: CountyRow; href: string }) {
   const held = await within(heldSale(county.fips), null)
   const result = held?.value ?? NO_SALE
@@ -141,7 +143,7 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
         ) : (
           <>
             <p className="mt-1 font-dm-sans text-[17px] font-semibold leading-snug text-ink" data-audit="morning-barn">
-              {result.barnName} · {dayWord(result.saleDate)}
+              {result.barnName} · {dayWord(result.saleDate)}{age && Number.isFinite(age.days) && <> · <span data-audit="morning-sale-age" data-days={age.days}>{age.when}</span></>}
             </p>
             <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="morning-sale-facts">
               ~{result.miles} mi · {saleScope(result)}{old && <span data-audit="morning-sale-read"> · {old}</span>}{' · '}
@@ -156,9 +158,10 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
                 No feeder cattle sold {dayWord(result.emptyReport)} — last sale {dayWord(result.saleDate)}
               </p>
             )}
-            {/* A weekly sale more than a week old has missed its own rhythm: the age in words, beside the date (54c). */}
-            {age && age.days > SALE_RHYTHM_DAYS && (
-              <p className={`font-dm-sans text-[16px] font-semibold ${age.stale ? 'text-amber-900' : 'text-ink'}`} data-audit="sale-age" data-stale={age.stale ? 'true' : 'false'} data-days={age.days}>{age.line}</p>
+            {/* 54c put a late sale's age in words; the age is on the barn line now (Block 60), so this
+                line says the other thing a late sale means: nothing newer has been reported. */}
+            {age && age.days > NO_SALE_SINCE_DAYS && (
+              <p className={`font-dm-sans text-[16px] font-semibold ${age.stale ? 'text-amber-900' : 'text-ink'}`} data-audit="sale-age" data-stale={age.stale ? 'true' : 'false'} data-days={age.days}>No sale reported since {age.on}.</p>
             )}
             <p className={`${EYEBROW} mt-1`}>Feeder steers · $/cwt</p>
             <ul className="mt-1 divide-y divide-forest-green/[0.08] border-t border-forest-green/[0.08]" data-audit="morning-prices">

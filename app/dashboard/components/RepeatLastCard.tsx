@@ -41,7 +41,7 @@ export interface LastFeeding {
 // then the bales, the bunch, the place and (on the first row) what is on hand.
 // The lines are one link to the entry; the main button says Feed again. A
 // feeding from another day is the row exactly as it was.
-function RepeatRow({ last, onHand }: { last: LastFeeding; onHand: number | null }) {
+function RepeatRow({ last, onHand, eyebrow }: { last: LastFeeding; onHand: number | null; eyebrow: string | null }) {
   const [madeId, setMadeId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const items = useOutbox()
@@ -65,7 +65,8 @@ function RepeatRow({ last, onHand }: { last: LastFeeding; onHand: number | null 
   const change = () => openLogIt({ type: 'hay_fed', n1: String(last.bales), lot: last.lotId ?? '', place: last.placeId ?? '' })
 
   return (
-    <div className="py-3 first:pt-2 last:pb-0" data-audit="repeat-row" data-lot={last.lotId ?? ''}>
+    <div className="py-3 first:pt-0 last:pb-0" data-audit="repeat-row" data-lot={last.lotId ?? ''}>
+      {eyebrow && <p className={`${EYEBROW} mb-2`} data-audit="repeat-eyebrow">{eyebrow}</p>}
       {last.fedToday ? (
         <Link href={`/ranch/activity/${last.id}`} className="-mx-2 block rounded-lg px-2 py-1 hover:bg-forest-green/5" data-audit="fed-today" data-entry={last.id}>
           <p className="font-dm-sans text-[17px] font-semibold text-ink" data-audit="fed-today-who">{last.fedToday.who} · {last.fedToday.time}</p>
@@ -122,9 +123,14 @@ export default function RepeatLastCard({ feedings, onHand = null }: { feedings: 
   if (feedings.length === 0) return null
   return (
     <Card shadow="soft" className="p-4 sm:p-5">
-      <p className={EYEBROW}>{feedings.length > 1 ? 'Repeat a feeding' : 'Repeat last feeding'}</p>
+      {/* Block 60 (PK): the small label is each row's own — "Fed today" over a feeding from today,
+          "Repeat last feeding" over one from an earlier day. Said once per run of rows, not on every row. */}
       <div className="divide-y divide-forest-green/10">
-        {feedings.map((f, i) => <RepeatRow key={f.id} last={f} onHand={i === 0 && f.fedToday ? onHand : null} />)}
+        {feedings.map((f, i) => {
+          const word = f.fedToday ? 'Fed today' : 'Repeat last feeding'
+          const before = i > 0 ? (feedings[i - 1].fedToday ? 'Fed today' : 'Repeat last feeding') : null
+          return <RepeatRow key={f.id} last={f} onHand={i === 0 && f.fedToday ? onHand : null} eyebrow={word !== before ? word : null} />
+        })}
       </div>
     </Card>
   )

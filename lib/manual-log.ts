@@ -17,6 +17,11 @@ export const MANUAL_EVENT_TYPES = [
   'cattle_counted',
   // Block 30: a sighting — the bunch was SEEN at a place, by whom, when. Never a move.
   'bunch_seen',
+  // Block 60: a line in the notebook — words, and nothing they could move.
+  'note',
+  // Block 60: the water at one place — OK, low, dry or frozen. A tank sensor
+  // writes this same type later: place, state, and its own source.
+  'water_check',
 ] as const
 export type ManualEventType = (typeof MANUAL_EVENT_TYPES)[number]
 
@@ -33,9 +38,23 @@ export const MANUAL_EVENT_LABELS: Record<ManualEventType, string> = {
   hay_inventory: 'Bales on hand',
   cattle_counted: 'Cattle counted',
   bunch_seen: 'Seen',
+  note: 'Note',
+  water_check: 'Water',
 }
 
 export const MANUAL_SCHEMA_VERSION = 1
+
+// ─── Block 60: water ──────────────────────────────────────────────────────────
+// The four answers, in the order a person reads a tank. Anything but OK stays
+// on Today until someone records OK at that place (lib/water.ts reads it).
+export const WATER_STATES = ['ok', 'low', 'dry', 'frozen'] as const
+export type WaterState = (typeof WATER_STATES)[number]
+export const WATER_WORDS: Record<WaterState, string> = { ok: 'OK', low: 'Low', dry: 'Dry', frozen: 'Frozen' }
+export function isWaterState(v: unknown): v is WaterState {
+  return typeof v === 'string' && (WATER_STATES as readonly string[]).includes(v)
+}
+/** "Water dry" · "Water OK" — the one wording a water check is named with, everywhere. */
+export const waterLine = (state: unknown) => `Water ${isWaterState(state) ? (state === 'ok' ? 'OK' : state) : 'checked'}`
 
 // Sane ceilings. A typo'd 34000 bounces with a message, not a silent ledger
 // row that skews every total downstream. Mirrors the 039 actuals bounds.
@@ -46,6 +65,7 @@ export const LIMITS = {
   head:   { min: 1, max: 20000 },
   what:   { maxLen: 80 },
   note:   { maxLen: 200 },
+  waterNote: { maxLen: 80 },
   onHand: { min: 0, max: 100000 }, // 0 is honest ("stack's empty")
   counted: { min: 0, max: 20000 }, // 0 is honest ("counted the pen, nobody in it")
 } as const
@@ -68,6 +88,10 @@ export type ManualPayload = {
   | { counted: number; expected: number | null; herd_lot_id: string }
   // Block 30: a sighting — which bunch was SEEN at place_id. Never a move.
   | { herd_lot_id: string }
+  // Block 60: a note — the words, and a bunch only if one was picked.
+  | { note: string; herd_lot_id: string | null }
+  // Block 60: a water check — place_id is required; a short note is optional.
+  | { state: WaterState; note?: string }
 )
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -164,6 +188,19 @@ export function buildManualPayload(type: ManualEventType, body: Record<string, u
       if (!lot) throw new ValidationError('Pick the bunch you saw.')
       if (!base.place_id) throw new ValidationError('Say where you saw them.')
       return { ...base, herd_lot_id: lot }
+    }
+    // Block 60: a note is its words. No head, no bales, nothing a number reads.
+    case 'note': {
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, LIMITS.note.maxLen) : ''
+      if (!note) throw new ValidationError('Write the note first.')
+      return { ...base, note, herd_lot_id: optionalUuid(body.herd_lot_id, 'herd_lot_id') }
+    }
+    // Block 60: water at ONE place. No bunch, no head count.
+    case 'water_check': {
+      if (!base.place_id) throw new ValidationError('Pick the place you checked.')
+      if (!isWaterState(body.state)) throw new ValidationError('Tap OK, Low, Dry or Frozen.')
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, LIMITS.waterNote.maxLen) : ''
+      return { ...base, state: body.state, ...(note ? { note } : {}) }
     }
     case 'cattle_counted': {
       const lot = optionalUuid(body.herd_lot_id, 'herd_lot_id')

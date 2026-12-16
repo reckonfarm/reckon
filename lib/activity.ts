@@ -5,7 +5,7 @@ import { createServiceClient } from './supabase'
 import { resolveRanchId } from './ranch-membership'
 import { getRanchLotsIncludingRetired } from './herd-lots'
 import { lotLabel, type Lot } from './herd'
-import { MANUAL_EVENT_TYPES, MANUAL_EVENT_LABELS, isManualEventType } from './manual-log'
+import { MANUAL_EVENT_TYPES, MANUAL_EVENT_LABELS, isManualEventType, waterLine } from './manual-log'
 import { GROUP_ACTION_LABELS, GROUP_ACTION_TYPE, isGroupAction } from './cattle/kinds'
 import { fmtDay, fmtTime, plural, dayKey, todayKey, RANCH_TZ } from './jobs/format'
 import { live } from './ledger-effective'
@@ -137,6 +137,9 @@ function describeBody(r: ActivityRow, names: Names): string {
     case 'hay_fed': { const bales = num(p.bales); const to = names.lot(p.herd_lot_id); const who = to ? ` to ${to}` : ''; return bales == null ? `Hay fed${who}${suffix}` : `Fed ${plural(bales, 'bale')}${who}${suffix}` }
     case 'bales_stacked': { const count = num(p.count); return count == null ? `Bales stacked${suffix}` : `Stacked ${plural(count, 'bale')}${suffix}` }
     case 'bunch_seen': { const lot = names.lot(p.herd_lot_id); return `Seen ${lot ?? 'cattle'}${suffix}` }   // Block 30
+    // Block 60: a note is its own words; a water check is the place and what the water was.
+    case 'note': { const text = str(p.note); return text ? `Note: ${text}` : `Note${suffix}` }
+    case 'water_check': return `${waterLine(p.state)}${suffix}`
     case 'cattle_moved': return moveLine(num(p.head), names.bunch(p.herd_lot_id), names.place(p.from_place_id), names.place(p.to_place_id), isPlacement(p))   // Block 25: the one move wording
     case 'cattle_worked': { const head = num(p.head); const what = str(p.what); const lot = names.lot(p.herd_lot_id); const who = (head == null ? 'cattle' : `${head.toLocaleString()} head`) + (lot ? ` of ${lot}` : ''); return `${what ? what[0].toUpperCase() + what.slice(1) : 'Worked'} ${who}${suffix}` }
     case 'cattle_counted': { const c = num(p.counted); const e = num(p.expected); const lot = names.lot(p.herd_lot_id); return `Counted ${c == null ? 'cattle' : `${c.toLocaleString()} head`}${lot ? ` of ${lot}` : ''}${e != null && c != null ? ` · ${e.toLocaleString()} expected · ${c - e === 0 ? 'same' : c - e > 0 ? `+${c - e}` : `−${e - c}`}` : ''}${suffix}` }

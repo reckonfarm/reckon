@@ -36,7 +36,7 @@ const ACTIONS: { key: PickAction; word: string; name: string; icon: React.ReactN
   { key: 'place', word: 'Place', name: 'Mark a place', icon: <path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" /> },
 ]
 
-export type RareAction = 'preg_check' | 'hay_inventory' | 'bales_stacked'
+export type RareAction = 'note' | 'water_check' | 'preg_check' | 'hay_inventory' | 'bales_stacked'
 
 export default function RecordPicker({ onPick, onRare, onClose }: { onPick: (action: Exclude<PickAction, 'place'>, placeId: string | null) => void; onRare: (action: RareAction, placeId: string | null) => void; onClose: () => void }) {
   const [map, setMap] = useState<RanchMap | null>(() => (typeof window === 'undefined' ? null : readCached()))
@@ -105,9 +105,9 @@ export default function RecordPicker({ onPick, onRare, onClose }: { onPick: (act
           {herePlace ? <>In <span className="font-semibold">{herePlace.name}</span> · fix {ageWord}</> : <>Not inside a drawn pasture · fix {ageWord}</>}
         </p>
       )}
-      {/* The three the row does not carry, one tap each, as words. */}
+      {/* The ones the row does not carry, one tap each, as words. Block 60: Note and Water lead — the two a pocket notebook used to win. */}
       <div className="mt-2 flex flex-wrap gap-x-4" data-audit="record-rare">
-        {([['preg_check', 'Preg check'], ['hay_inventory', 'Count hay'], ['bales_stacked', 'Add bales to a stack']] as const).map(([k, w]) => (
+        {([['note', 'Note'], ['water_check', 'Water'], ['preg_check', 'Preg check'], ['hay_inventory', 'Count hay'], ['bales_stacked', 'Add bales to a stack']] as const).map(([k, w]) => (
           <button key={k} type="button" onClick={() => onRare(k, underFix)} className="min-h-[48px] font-dm-sans text-[16px] font-semibold text-forest-green underline underline-offset-2" data-audit={k === 'preg_check' ? 'tile-preg-check' : `tile-${k}`}>{w}</button>
         ))}
       </div>

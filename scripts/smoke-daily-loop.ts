@@ -680,7 +680,7 @@ async function main() {
     await page.waitForURL(/\/(today|dashboard)/, { timeout: 30_000 })
     const same = page.locator('[data-audit="repeat-now"]')
     await same.waitFor({ timeout: 20_000 }).catch(() => {})
-    const cardText = (await page.getByText(/^Repeat (last|a) feeding$/).locator('xpath=ancestor::div[1]').innerText().catch(() => '')).replace(/\s+/g, ' ')
+    const cardText = (await page.locator('[data-audit="repeat-row"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')   // Block 60: the row carries its own label ("Fed today" · "Repeat last feeding")
     record('2B: Repeat last feeding card shows the last feeding', await same.count() > 0 && /2 bales/.test(cardText) && cardText.includes(placeName), cardText.slice(0, 100))
     await same.click()                                                   // tap 2
     const undo = page.getByRole('button', { name: /^Undo/ })
@@ -5206,6 +5206,156 @@ async function main() {
         if (nr) await admin.from('herd_lots').delete().eq('id', nr.id)
         await admin.from('herd_lots').delete().eq('id', lot14)
       }
+    })
+
+    // ── Block 60: write it down, and check the water ─────────────────────────
+    // The auditor had to pin "Dry tank — check float" to seven cows to get it
+    // through. A note is words and nothing else: no place, no bunch, no signal
+    // needed. A water check is a place and one of four answers, and anything
+    // that is not OK stays on everyone's Today until OK is recorded there.
+    // Its own place, so the section runs alone (ONLY=) as well as in the loop.
+    await section('Block 60 — a note and a water check', async () => {
+      const WORDS = 'Dry tank — check float'
+      const tankName = `${PREFIX} 60 tank`
+      const { data: tank, error: tErr } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: tankName, kind: 'tank' }).select('id').single()
+      if (tErr || !tank) throw new Error(`Block 60 tank: ${tErr?.message ?? 'not made'}`)
+      const rowOf = async (type: string, uid = userId) => ((await admin.from('events').select('id, type, payload, deleted_at, superseded_by').eq('ranch_id', ranchId).eq('user_id', uid).eq('type', type).order('ingested_at', { ascending: false }).limit(1).maybeSingle()).data) as { id: string; payload: Record<string, unknown>; deleted_at: string | null; superseded_by: string | null } | null
+      const headBefore = ((await admin.from('herd_lots').select('head_count').eq('id', lotId).maybeSingle()).data as { head_count?: number } | null)?.head_count ?? null
+
+      // ── A note, with no signal, no place and no bunch ──
+      await page.context().setGeolocation(null).catch(() => {})
+      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await recordControl(page).waitFor({ timeout: 20_000 })
+      // A last-used place and bunch are ON the phone: a note must take neither.
+      await page.evaluate(([pl, lot]) => { try { localStorage.removeItem('manual_log_draft_v1'); localStorage.setItem('manual_log_last_place', pl); localStorage.setItem('manual_log_last_lot', lot) } catch { /* private mode */ } }, [placeId, lotId])
+      await recordControl(page).click()
+      await page.locator('[data-audit="record-sheet"] [data-audit="tile-note"]').waitFor({ timeout: 10_000 })
+      await page.waitForTimeout(1_500)   // the sheet's place list lands (and would apply a last-used place) before the type is picked
+      await ctx.setOffline(true)
+      await page.locator('[data-audit="record-sheet"] [data-audit="tile-note"]').click()
+      const box = page.locator('[data-audit="note-box"]')
+      await box.click()
+      await page.keyboard.type(WORDS, { delay: 15 })
+      const formFields = await page.locator('[data-audit="record-sheet"] form').evaluate(f => Array.from(f.querySelectorAll('input, select, textarea')).filter(e => { const d = e.closest('details'); return (!d || d.open) && (e as HTMLElement).offsetParent !== null }).length)
+      const side = ((await page.locator('[data-audit="note-more-summary"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+      const saveWord = ((await page.locator('[data-audit="record-save"]').innerText().catch(() => '')) ?? '').trim()
+      await page.locator('[data-audit="record-save"]').click()
+      const offStates = await watchStates(page, 'Waiting for signal', 12_000, 'Note: Dry tank')
+      const heldOffline = (await outbox(page)).filter(i => i.body.type === 'note')
+      await ctx.setOffline(false)
+      const onStates = await watchStates(page, 'Sent', 60_000, 'Note: Dry tank')
+      const note = await rowOf('note')
+      record('60 (ruling 1): Note is one box and Save — typed with no signal, no place and no bunch, it reads Saved, then Sent, and lands as words alone (the phone\'s last place and last bunch are not taken)',
+        (await box.count()) === 0 && formFields === 1 && side === 'No place · No bunch' && saveWord === 'Save note' && offStates[0] === 'Saved' && heldOffline.length === 1 && onStates.includes('Sent')
+          && !!note && note.payload.note === WORDS && note.payload.place_id == null && note.payload.herd_lot_id == null && note.payload.source === 'manual',
+        `fields showing ${formFields} · beside it "${side}" · Save "${saveWord}" · offline [${offStates.join(' → ')}] with ${heldOffline.length} held · online [${onStates.join(' → ')}] · row ${note ? JSON.stringify(note.payload) : 'NONE'}${rawSeen()}`)
+      if (!note) throw new Error('the note never landed — the rest of the section has nothing to read')
+
+      // In the record, with who and when.
+      await page.goto('/ranch/activity', { waitUntil: 'domcontentloaded' })
+      const listed = page.locator('[data-audit="activity-row"]', { hasText: `Note: ${WORDS}` }).first()
+      const inRecord = await listed.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      const listedText = inRecord ? ((await listed.innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim() : ''
+      record('60 (ruling 1): the note is in the record in its own words, with who and when', inRecord && /\d{1,2}:\d{2}\s?[AP]M/.test(listedText) && listedText.replace(`Note: ${WORDS}`, '').replace(/[·\s\d:APM]/g, '').length > 0, `"${listedText.slice(0, 120)}"`)
+
+      // Fix → delete → put back.
+      const held = inRecord ? await hold(page, listed) : false
+      const offered = { fix: await page.locator('[data-audit="row-action-fix"]').count(), del: await page.locator('[data-audit="row-action-delete"]').count() }
+      await page.locator('[data-audit="row-action-fix"]').click({ timeout: 8_000 }).catch(() => {})
+      await page.locator('[data-audit="correction-note"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-audit="correction-note"]').fill(`${WORDS}, north side`)
+      await page.locator('[data-audit="correction-reason"]').fill('said which side')
+      await page.locator('[data-audit="correction-save"]').click()
+      await page.waitForURL(u => u.pathname.startsWith('/ranch/activity/') && u.searchParams.get('saved') === '1', { timeout: 30_000 }).catch(() => {})
+      const fixedLine = ((await page.locator('[data-audit="event-line"]').innerText().catch(() => '')) ?? '').trim()
+      const fixed = await rowOf('note')
+      const fixedOk = held && offered.fix === 1 && offered.del === 1 && fixedLine === `Note: ${WORDS}, north side` && !!fixed && fixed.id !== note.id && fixed.payload.note === `${WORDS}, north side`
+      // Delete: held on the entry's own card, one tap, then the trash.
+      const card = page.locator('[data-audit="event-detail"]')
+      const heldCard = await hold(page, card)
+      await page.locator('[data-audit="row-action-delete"]').click({ timeout: 8_000 }).catch(() => {})
+      await page.locator('[data-audit="undo-button"]').waitFor({ timeout: 15_000 }).catch(() => {})
+      const gone = fixed ? ((await admin.from('events').select('deleted_at').eq('id', fixed.id).maybeSingle()).data as { deleted_at: string | null } | null)?.deleted_at ?? null : null
+      await page.goto('/account/trash', { waitUntil: 'domcontentloaded' })
+      const trashRow = page.locator(`[data-audit="trash-row"][data-id="${fixed?.id ?? 'none'}"]`)
+      const inTrash = await trashRow.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      const trashText = inTrash ? ((await trashRow.innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim() : ''
+      if (inTrash) { await hold(page, trashRow); await page.locator('[data-audit="row-actions-sheet"] [data-audit="row-action-extra"]', { hasText: 'Put it back' }).click({ timeout: 8_000 }).catch(() => {}) }
+      let back = false
+      for (let i = 0; i < 40 && !back && fixed; i++) { back = ((await admin.from('events').select('deleted_at').eq('id', fixed.id).maybeSingle()).data as { deleted_at: string | null } | null)?.deleted_at === null; if (!back) await page.waitForTimeout(500) }
+      await page.goto('/ranch/activity', { waitUntil: 'domcontentloaded' })
+      const backInRecord = await page.locator('[data-audit="activity-row"]', { hasText: `Note: ${WORDS}, north side` }).first().waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      const headAfter = ((await admin.from('herd_lots').select('head_count').eq('id', lotId).maybeSingle()).data as { head_count?: number } | null)?.head_count ?? null
+      record('60 (ruling 1): the note survives fix → delete → put back — held for Fix and Delete, in the trash by name, back in the record, and no head count moved',
+        fixedOk && heldCard && !!gone && inTrash && back && backInRecord && headAfter === headBefore,
+        `held ${held} (Fix ${offered.fix} · Delete ${offered.del}) · fixed line "${fixedLine}" · deleted ${gone ? 'yes' : 'NO'} · trash row ${inTrash ? `"${trashText.slice(0, 70)}"` : 'MISSING'} · put back ${back} · in the record again ${backInRecord} · bunch head ${headBefore} → ${headAfter}`)
+
+      // ── Water: Dry at the tank, by the owner ──
+      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      await recordControl(page).click()
+      await page.locator('[data-audit="record-sheet"] [data-audit="tile-water_check"]').click({ timeout: 10_000 })
+      const prePlace = await page.locator('[data-audit="record-sheet"] [data-audit="place-select"]').inputValue().catch(() => '?')
+      // Save with nothing picked: refused in words, and the sheet stays.
+      await page.locator('[data-audit="record-save"]').click()
+      const refusal1 = ((await page.locator('[data-audit="record-error"]').innerText().catch(() => '')) ?? '').trim()
+      await page.locator('[data-audit="record-sheet"] [data-audit="place-select"]').locator(`option[value="${tank.id}"]`).waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {})
+      await page.locator('[data-audit="record-sheet"] [data-audit="place-select"]').selectOption(tank.id)
+      await page.locator('[data-audit="record-save"]').click()
+      const refusal2 = ((await page.locator('[data-audit="record-error"]').innerText().catch(() => '')) ?? '').trim()
+      const typedFields = await page.locator('[data-audit="record-sheet"] form').evaluate(f => f.querySelectorAll('input[type="number"], [data-audit^="lot-"], [data-audit="fed-to"]').length)
+      const answers = await page.locator('[data-audit="water-states"] button').evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
+      await page.locator('[data-audit="water-dry"]').click()
+      await page.locator('[data-audit="record-save"]').click()
+      const dryStates = await watchStates(page, 'Sent', 45_000, 'Water dry')
+      const dry = await rowOf('water_check')
+      record('60 (ruling 2): Water is the place and one tap — OK · Low · Dry · Frozen; no bunch and no head count; a missing place or answer is refused in words; Dry reaches Sent as place, state, source',
+        prePlace === '' && refusal1 === 'Pick the place you checked.' && refusal2 === 'Tap OK, Low, Dry or Frozen.' && typedFields === 0 && answers.join(' · ') === 'OK · Low · Dry · Frozen' && dryStates.includes('Sent')
+          && !!dry && dry.payload.place_id === tank.id && dry.payload.state === 'dry' && dry.payload.source === 'manual' && !('herd_lot_id' in dry.payload) && !('head' in dry.payload),
+        `place before picking "${prePlace}" (no fix, so none) · refusals "${refusal1}" / "${refusal2}" · number or bunch fields ${typedFields} · answers [${answers.join(' · ')}] · [${dryStates.join(' → ')}] · row ${dry ? JSON.stringify(dry.payload) : 'NONE'}${rawSeen()}`)
+
+      // ── The second member opens Today: the tank is there, by name, with who and when ──
+      const ctxW = await browser.newContext({ baseURL: BASE, extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+      try {
+        const pageW = await signIn(ctxW, EMAIL_B)
+        await pageW.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        const wrow = pageW.locator(`[data-audit="water-row"][data-place="${tank.id}"]`)
+        const shown = await wrow.waitFor({ state: 'visible', timeout: 25_000 }).then(() => true).catch(() => false)
+        const wtext = shown ? ((await wrow.innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim() : ''
+        const wwho = shown ? ((await wrow.locator('[data-audit="water-who"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim() : ''
+        const wentry = shown ? await wrow.getAttribute('data-entry') : null
+        const ranchB = ((await pageW.locator('[data-audit="header-ranch"]').first().innerText().catch(() => '')) ?? '').trim()
+        if (shown) { await wrow.click(); await pageW.waitForURL(u => u.pathname.startsWith('/ranch/activity/'), { timeout: 15_000 }).catch(() => {}) }
+        const landedW = new URL(pageW.url()).pathname
+        record('60 (ruling 2): the SECOND member\'s Today shows the dry tank by place name, with who recorded it and when, and tapping it opens the entry',
+          shown && wtext.includes(tankName) && /\bDry\b/.test(wtext) && !/^You\b/.test(wwho) && / · today \d{1,2}:\d{2}\s?[AP]M/.test(wwho) && wentry === dry?.id && landedW === `/ranch/activity/${dry?.id}`,
+          shown ? `member B on "${ranchB}" · "${wtext.slice(0, 110)}" · landed ${landedW}` : `no water row for the tank on member B's Today (ranch "${ranchB}")`)
+
+        // Member B records OK at the tank — the only thing that clears it.
+        await pageW.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await recordControl(pageW).click()
+        await pageW.locator('[data-audit="record-sheet"] [data-audit="tile-water_check"]').click({ timeout: 10_000 })
+        await pageW.locator('[data-audit="record-sheet"] [data-audit="place-select"]').locator(`option[value="${tank.id}"]`).waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {})
+        await pageW.locator('[data-audit="record-sheet"] [data-audit="place-select"]').selectOption(tank.id)
+        await pageW.locator('[data-audit="water-ok"]').click()
+        await pageW.locator('[data-audit="record-save"]').click()
+        const okStates = await watchStates(pageW, 'Sent', 45_000, 'Water OK')
+        const ok = await rowOf('water_check', userIdB)
+        // Before OK the owner still sees it (a day turning over is not what clears it — nothing but OK does); after, nobody does.
+        await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await page.locator('[data-audit="morning-top"]').waitFor({ timeout: 20_000 }).catch(() => {})
+        await page.locator('[data-audit="morning-weather"], [data-audit="morning-place"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
+        await page.waitForTimeout(2_500)   // the water card streams; give one that should not be there time to appear
+        const ownerStill = await page.locator(`[data-audit="water-row"][data-place="${tank.id}"]`).count()
+        await pageW.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+        await pageW.locator('[data-audit="morning-weather"], [data-audit="morning-place"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
+        await pageW.waitForTimeout(2_500)
+        const memberStill = await pageW.locator(`[data-audit="water-row"][data-place="${tank.id}"]`).count()
+        record('60 (ruling 2): OK recorded at that place clears it from Today, for both members — and the Dry record itself still stands in the ledger',
+          okStates.includes('Sent') && !!ok && ok.payload.state === 'ok' && ok.payload.place_id === tank.id && ownerStill === 0 && memberStill === 0 && !!dry && (await rowsFor(dry.id)) === 1,
+          `[${okStates.join(' → ')}] · OK row ${ok ? JSON.stringify(ok.payload) : 'NONE'} · tank on the owner's Today ${ownerStill} · on member B's ${memberStill}`)
+      } finally { await ctxW.close() }
+      await admin.from('events').delete().eq('ranch_id', ranchId).in('type', ['note', 'water_check'])
+      await admin.from('places').delete().eq('id', tank.id)
     })
 
     // ── Block 5D, gate 6: sign out with a receipt open; sign in as another person ──

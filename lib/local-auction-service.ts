@@ -241,8 +241,11 @@ export async function getLocalAuctionRead(countyFips: string, preResolved?: Reso
       return { status: 'no_recent_sale', barnName: barn.barn_name, town: barn.town, lastSale: barn.report_date }
     }
 
-    // Receipts come row-level on the snapshot (same value across rows) — first hit wins.
-    const withReceipts = rows.find(r => r.receipts != null)
+    // Receipts come row-level on the snapshot, ONE FIGURE PER COMMODITY — a barn's
+    // slaughter receipts are not its feeder receipts. Block 60: the feeder report's
+    // first, since feeder prices are what this figure sits beside; another
+    // commodity's only when there is no feeder figure, and it is named as such.
+    const withReceipts = rows.find(r => r.receipts != null && /feeder/i.test(r.commodity ?? '')) ?? rows.find(r => r.receipts != null)
     const classes = [classBands(rows, 'Heifers', 'Heifers'), classBands(rows, 'Bulls', 'Feeder bulls')]
       .filter((c): c is ClassBands => c !== null)
     return {
