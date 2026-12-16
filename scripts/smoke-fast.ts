@@ -1036,7 +1036,7 @@ async function main() {
       const mp = await mc.newPage()
       await mp.setViewportSize({ width: 390, height: 700 })
       const seen: string[] = []
-      mp.on('framenavigated', f => { if (f === mp.mainFrame()) seen.push(new URL(f.url()).pathname) })
+      mp.on('framenavigated', f => { if (f === mp.mainFrame()) seen.push(new URL(f.url()).pathname.replace(/^\/invite\/.+/, '/invite/<token>')) })
       let memberId = ''
       {
         await mp.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
@@ -1061,7 +1061,7 @@ async function main() {
         const home = await mp.waitForURL(u => u.pathname === '/today', { timeout: 30_000 }).then(() => true).catch(() => false)
         record('62 (ruling 2): a new person who creates the account from the invite on a phone lands on three steps — "You\'re on <ranch>.", the two pictures, his own email, 390 × 700 with no scroll — and "Not now" reaches the ranch',
           landed && (joined ?? 0) === 1 && s.h1 === `You’re on ${INVITE_RANCH}.` && /^1\. Put Dryline on your home screen\./.test(s.one) && s.pictures === 2 && s.two === '2. Open Dryline from the home screen.' && s.email === INVITE_EMAIL && /It will email you a code\.$/.test(s.three) && s.notNow === `Not now — open ${INVITE_RANCH} here` && s.notNowH >= 48 && fits && s.bar === 0 && s.sheet === 0 && s.quiet && home,
-          `went ${seen.join(' → ')} · member of the ranch ${joined ?? 0} · "${s.h1}" · pictures ${s.pictures} · step 3 "${s.three}" · "${s.notNow}" ${s.notNowH}px · page ${s.wide}×${s.tall} in ${s.vw}×${s.vh}${fits ? '' : ' — DOES NOT FIT'} · the ask marked made ${s.quiet} · Not now → ${home ? '/today' : new URL(mp.url()).pathname} · the walk to here: 3 screens, 3 taps, 2 things typed, no wait on mail`)
+          `went ${seen.filter((x, i) => x !== seen[i - 1]).join(' → ')} · member of the ranch ${joined ?? 0} · "${s.h1}" · pictures ${s.pictures} · step 3 "${s.three}" · "${s.notNow}" ${s.notNowH}px · page ${s.wide}×${s.tall} in ${s.vw}×${s.vh}${fits ? '' : ' — DOES NOT FIT'} · the ask marked made ${s.quiet} · Not now → ${home ? '/today' : new URL(mp.url()).pathname} · the walk to here: 3 screens, 3 taps, 2 things typed, no wait on mail`)
       }
 
       // 62.7 — a member who has recorded nothing sees the one line; after one
@@ -1123,7 +1123,7 @@ async function main() {
           await c.addCookies(await mc.cookies())
           if (how === 'installed app') await c.addInitScript("Object.defineProperty(navigator,'standalone',{get:function(){return true}})")
           const p = await c.newPage(); const went: string[] = []
-          p.on('framenavigated', f => { if (f === p.mainFrame()) went.push(new URL(f.url()).pathname) })
+          p.on('framenavigated', f => { if (f === p.mainFrame()) went.push(new URL(f.url()).pathname.replace(/^\/invite\/.+/, '/invite/<token>')) })
           await p.goto(`/invite/${t}`, { waitUntil: 'domcontentloaded' })
           const home = await p.waitForURL(u => u.pathname === '/today', { timeout: 40_000 }).then(() => true).catch(() => false)
           const { count } = await admin.from('ranch_members').select('user_id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId)
