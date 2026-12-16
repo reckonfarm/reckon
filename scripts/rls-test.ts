@@ -459,6 +459,10 @@ async function lotsChecks() {
 async function noteWaterChecks() {
   const a = fx.A!, b = fx.B!
   const A = await userClient('A'), B = await userClient('B'), D = await userClient('D')
+  // lotsChecks ends by taking D off the ranch; D is put back for these checks and taken off again after them.
+  const { data: { user: dUser } } = await D.auth.getUser()
+  const { error: dJoin } = await admin.from('ranch_members').insert({ ranch_id: a.ranchId, user_id: dUser?.id ?? '', role: 'member' })
+  if (dJoin) { record('member D (hand)', '60: note and water checks — D could not be put on ranch A, nothing was read', false, dJoin.message); return }
   const headOf = async () => ((await admin.from('herd_lots').select('head_count, place_id').eq('id', a.lotId).maybeSingle()).data as { head_count?: number; place_id?: string | null } | null)
   const before = await headOf()
   const idOf = (r: { json: Record<string, unknown> }) => String(((r.json.event ?? {}) as { id?: string }).id ?? '')
@@ -517,6 +521,7 @@ async function noteWaterChecks() {
   record('user B (other ranch)', '60: B can neither fix nor put back ranch A\'s note', bFix.status >= 400 && bRestore.status >= 400, `fix ${bFix.status} · put back ${bRestore.status}`)
   const after = await headOf()
   record('user A (owner)', '60: a note and three water checks moved no head count and no bunch\'s place', !!before && !!after && before.head_count === after.head_count && (before.place_id ?? null) === (after.place_id ?? null), `head ${before?.head_count} → ${after?.head_count} · place ${before?.place_id ?? 'none'} → ${after?.place_id ?? 'none'}`)
+  await admin.from('ranch_members').delete().eq('ranch_id', a.ranchId).eq('user_id', dUser?.id ?? '')
 }
 
 async function activityChecks() {

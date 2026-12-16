@@ -66,7 +66,8 @@ function RepeatRow({ last, onHand, eyebrow }: { last: LastFeeding; onHand: numbe
 
   return (
     <div className="py-3 first:pt-0 last:pb-0" data-audit="repeat-row" data-lot={last.lotId ?? ''}>
-      {eyebrow && <p className={`${EYEBROW} mb-2`} data-audit="repeat-eyebrow">{eyebrow}</p>}
+      {/* Painted as written: PK's words are "Fed today", and a shouted label is a different word. */}
+      {eyebrow && <p className={`${EYEBROW} mb-2`} style={{ textTransform: 'none' }} data-audit="repeat-eyebrow">{eyebrow}</p>}
       {last.fedToday ? (
         <Link href={`/ranch/activity/${last.id}`} className="-mx-2 block rounded-lg px-2 py-1 hover:bg-forest-green/5" data-audit="fed-today" data-entry={last.id}>
           <p className="font-dm-sans text-[17px] font-semibold text-ink" data-audit="fed-today-who">{last.fedToday.who} · {last.fedToday.time}</p>
