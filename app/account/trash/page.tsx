@@ -49,7 +49,7 @@ export default async function TrashPage() {
         </Card>
 
         <p className="mt-4 font-dm-sans text-[16px] text-secondary-ink">
-          A working you put back puts its head counts back too, once that part is built — until then, check the bunch after putting one back.{' '}
+          Putting a working back does not change the head count. Check the bunch.{' '}
           <Link href="/account" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Back to Account</Link>
         </p>
       </main>

@@ -1,4 +1,6 @@
-import { createClient } from '@/lib/supabase-server'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createServiceClient } from '@/lib/supabase'
+import { getOnHandOnce } from '@/lib/morning/place'
 import { fmtDay, fmtTime, todayKey, dayKey } from '@/lib/jobs/format'
 import { lotLabel } from '@/lib/herd'
 import { getRanchLots } from '@/lib/herd-lots'
@@ -33,14 +35,20 @@ function whenLabel(iso: string): string {
   return `${fmtDay(iso)} ${t}`
 }
 
-interface Row { id: string; ts: string; payload: Record<string, unknown> }
+// Block 59 (ruling 2): WHEN IT HAS BEEN FED TODAY, TODAY SAYS WHO. An owner who
+// comes back after the hand fed reads the name, the time, the bales, the bunch,
+// the place and what is on hand without a tap. Two small reads ride with the
+// ones this card already made, inside its own streamed box — the names of the
+// people who fed today, and the on-hand number the place card above already
+// read (shared, lib/morning/place). Nothing here holds the first byte.
 
-export default async function RepeatLastFeeding() {
-  const supabase = await createClient()
+interface Row { id: string; ts: string; user_id: string; payload: Record<string, unknown> }
+
+export default async function RepeatLastFeeding({ supabase, userId }: { supabase: SupabaseClient; userId: string }) {
   const floor = regularFloor()
   const { data } = await effective(supabase   // Block 5B: feedings that STAND
     .from('events')
-    .select('id, ts, payload')
+    .select('id, ts, user_id, payload')
     .eq('type', 'hay_fed')
     .eq('payload->>source', 'manual'))
     .gte('ts', floor)
@@ -49,7 +57,7 @@ export default async function RepeatLastFeeding() {
   let rows = ((data ?? []) as Row[]).filter(r => num(r.payload.bales) != null)
   if (rows.length === 0) {
     // Nothing in the window: the last feeding of all, however old (the card as it always was).
-    const { data: last } = await effective(supabase.from('events').select('id, ts, payload').eq('type', 'hay_fed').eq('payload->>source', 'manual')).order('ts', { ascending: false }).limit(1)
+    const { data: last } = await effective(supabase.from('events').select('id, ts, user_id, payload').eq('type', 'hay_fed').eq('payload->>source', 'manual')).order('ts', { ascending: false }).limit(1)
     rows = ((last ?? []) as Row[]).filter(r => num(r.payload.bales) != null)
   }
   if (rows.length === 0) return null
@@ -64,21 +72,30 @@ export default async function RepeatLastFeeding() {
   }
   const chosen = new Map<string, Row>()
   chosen.set(rows[0].id, rows[0])
-  for (const { latest, times } of perLot.values()) if (times >= REGULAR_MIN) chosen.set(latest.id, latest)
+  const today = todayKey()
+  // A bunch fed today is on the card today, fed regularly or not: who fed it is the news.
+  for (const { latest, times } of perLot.values()) if (times >= REGULAR_MIN || dayKey(latest.ts) === today) chosen.set(latest.id, latest)
   const list = [...chosen.values()].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, ROWS)
 
   const placeIds = [...new Set(list.map(r => str(r.payload.place_id)).filter((v): v is string => !!v))]
-  const [placesRes, lots] = await Promise.all([
+  const fedToday = list.filter(r => dayKey(r.ts) === today)
+  const others = [...new Set(fedToday.map(r => r.user_id).filter(id => id && id !== userId))]
+  const [placesRes, lots, peopleRes, onHand] = await Promise.all([
     placeIds.length ? supabase.from('places').select('id, name').in('id', placeIds) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
     getRanchLots(supabase),   // the RANCH's lots (Block 4A)
+    // The same names the record shows (lib/activity): the rows are the ranch's own, read through RLS above.
+    others.length ? createServiceClient().from('profiles').select('id, display_name, email').in('id', others) : Promise.resolve({ data: [] as { id: string; display_name: string | null; email: string | null }[] }),
+    fedToday.length ? getOnHandOnce(supabase).catch(() => null) : Promise.resolve(null),
   ])
+  const people = new Map(((peopleRes.data ?? []) as { id: string; display_name: string | null; email: string | null }[]).map(p => [p.id, p.display_name?.trim() || p.email || 'Someone on the ranch']))
+  const who = (id: string) => (id === userId ? 'You' : people.get(id) ?? 'Someone on the ranch')
   const placeNames = new Map(((placesRes.data ?? []) as { id: string; name: string }[]).map(p => [p.id, p.name]))
 
   const feedings: LastFeeding[] = list.map(r => {
     const placeId = str(r.payload.place_id), lotId = str(r.payload.herd_lot_id)
     const lot = lotId ? lots.find(l => l.id === lotId) : undefined
     const placeName = placeId ? placeNames.get(placeId) ?? null : null
-    return { id: r.id, bales: num(r.payload.bales)!, lotId: lot ? lotId : null, lotLabel: lot ? lotLabel(lot) : null, placeId: placeName ? placeId : null, placeName, whenLabel: whenLabel(r.ts) }
+    return { id: r.id, bales: num(r.payload.bales)!, lotId: lot ? lotId : null, lotLabel: lot ? lotLabel(lot) : null, placeId: placeName ? placeId : null, placeName, whenLabel: whenLabel(r.ts), fedToday: dayKey(r.ts) === today ? { who: who(r.user_id), time: fmtTime(r.ts) } : null }
   })
-  return <RepeatLastCard feedings={feedings} />
+  return <RepeatLastCard feedings={feedings} onHand={onHand?.bales ?? null} />
 }

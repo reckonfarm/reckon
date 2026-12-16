@@ -1,4 +1,5 @@
 import 'server-only'
+import { cache } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getHayLedger } from '@/lib/hay/queries'
 import { effective } from '@/lib/ledger-effective'
@@ -27,10 +28,22 @@ export interface PlaceNumbers {
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 
+/**
+ * Block 59: bales on hand, read ONCE per request for one client. Today's place
+ * card and the repeat card under it both say this number; the second asker
+ * gets the first one's answer, never a second ledger read.
+ */
+export const getOnHandOnce = cache(async (supabase: SupabaseClient): Promise<PlaceNumbers['onHand']> => {
+  const nowMs = Date.now()
+  const ledger = await getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart(nowMs), now: nowMs }).catch(() => null)
+  const oh = ledger?.summary?.onHand ?? null
+  return oh ? { bales: oh.bales, countedOn: oh.baseline.asOf } : null
+})
+
 export async function getPlaceNumbers(supabase: SupabaseClient, nowMs: number = Date.now()): Promise<PlaceNumbers> {
   const yesterday = dayKey(new Date(`${todayKey(nowMs)}T12:00:00Z`).getTime() - 86_400_000)
-  const [ledger, fed, rain, nothingYet] = await Promise.all([
-    getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart(nowMs), now: nowMs }).catch(() => null),
+  const [onHand, fed, rain, nothingYet] = await Promise.all([
+    getOnHandOnce(supabase),
     // Its own read, not the ledger's rows: the ledger is cut at the last count,
     // so a count made this morning would hide yesterday's feeding.
     (async () => {
@@ -68,9 +81,8 @@ export async function getPlaceNumbers(supabase: SupabaseClient, nowMs: number = 
       } catch { return false }
     })(),
   ])
-  const oh = ledger?.summary?.onHand ?? null
   return {
-    onHand: oh ? { bales: oh.bales, countedOn: oh.baseline.asOf } : null,
+    onHand,
     fedYesterday: fed,
     lastRain: rain,
     nothingYet,
