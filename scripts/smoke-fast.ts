@@ -1026,6 +1026,7 @@ async function main() {
 
       // Block 60 (PK's ruling on 59): the small label is the row's own — "Fed today" over a feeding
       // from today, "Repeat last feeding" over one from an earlier day. Identity: each row by its bunch.
+      // PK (Block 60 ruling): the label is styled like the card's other small labels, capitals and all, so it is read without regard to case.
       {
         const eyebrow = async (lot: string) => {
           const r = page.locator(`[data-audit="repeat-row"][data-lot="${lot}"]`)
@@ -1035,10 +1036,10 @@ async function main() {
         const todayRow = await eyebrow(lotId), oldRow = await eyebrow(oldLot)
         const stale = await page.getByText('Repeat a feeding', { exact: true }).count()
         record('60 (item 3): a feeding row from today reads "Fed today" above it',
-          !seedErr && todayRow.there && todayRow.label === 'Fed today' && todayRow.button === 'Feed again',
+          !seedErr && todayRow.there && todayRow.label.toLowerCase() === 'fed today' && todayRow.button === 'Feed again',
           todayRow.there ? `label "${todayRow.label}" · button "${todayRow.button}"` : 'no row for the bunch fed today — nothing read')
         record('60 (item 3): a feeding row from an earlier day keeps "Repeat last feeding" above it',
-          !seedErr && oldRow.there && oldRow.label === 'Repeat last feeding' && oldRow.button === 'Record 4 bales now' && /last logged yesterday/.test(oldRow.text) && stale === 0,
+          !seedErr && oldRow.there && oldRow.label.toLowerCase() === 'repeat last feeding' && oldRow.button === 'Record 4 bales now' && /last logged yesterday/.test(oldRow.text) && stale === 0,
           oldRow.there ? `label "${oldRow.label}" · button "${oldRow.button}" · "${oldRow.text.slice(0, 90)}"` : `no row for the bunch fed yesterday${seedErr ? ` (${seedErr})` : ''} — nothing read`)
       }
 
