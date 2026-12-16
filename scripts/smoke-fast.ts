@@ -1131,6 +1131,154 @@ async function main() {
     await page.locator('[data-audit="undo-button"]').click().catch(() => {})
     await page.waitForTimeout(1_200)
 
+    // ── Block 64 — "This week on my ground" says only what matters this time of year ──
+    // Read as painted. Identity first: the section says which day it judged the season on (data-day)
+    // and which fixed week it was handed (data-week), and a check reads those before any line.
+    // A preview takes the day and the week a check pushes (x-ranch-day, x-wx-week); production
+    // ignores both, so there the winter check reads the real day when it is winter, and the
+    // checks that need another day or a fixed week are named gaps.
+    {
+      const WX = '/weather?fips=30069'
+      const open64 = async (extra: Record<string, string>, path = WX) => {
+        const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: { ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}), ...extra } })
+        const pg = await c.newPage()
+        await pg.goto(path, { waitUntil: 'domcontentloaded' })
+        return { c, pg }
+      }
+      const READS = `(function(){
+        var s = document.querySelector('[data-audit="weather-reads"]');
+        var lines = Array.from(document.querySelectorAll('[data-audit^="read-"][data-audit$="-line"]')).map(function(e){ return { key: e.getAttribute('data-audit').replace(/^read-|-line$/g, ''), text: (e.innerText || '').replace(/\\s+/g, ' ').trim() } });
+        return { there: !!s, day: s ? s.getAttribute('data-day') || '' : '', week: s ? s.getAttribute('data-week') || '' : '', lines: lines, title: (document.querySelector('[data-audit="weather-title"]') || {}).innerText || '', forecast: !!document.querySelector('[data-audit="forecast-strip"]'), page: (document.body.innerText || '').replace(/\\s+/g, ' ') };
+      })()`
+      type Reads = { there: boolean; day: string; week: string; lines: { key: string; text: string }[]; title: string; forecast: boolean; page: string }
+      // The forecast is what the section is made from: wait for it, then give the section its moment to stream in behind it.
+      const reads = async (pg: Page): Promise<Reads> => {
+        await pg.locator('[data-audit="forecast-strip"]').waitFor({ timeout: 30_000 }).catch(() => {})
+        await pg.locator('[data-audit="weather-reads"]').waitFor({ timeout: 12_000 }).catch(() => {})
+        return await pg.evaluate(READS) as Reads
+      }
+      const line = (r: Reads, key: string) => r.lines.find(l => l.key === key)?.text ?? ''
+      const HAY_SPRAY = /\b(haying|spraying|spray)\b/i
+      const winterDay = (d: string) => { const md = d.slice(5); return md >= '11-01' || md <= '03-31' }
+
+      // 1 — winter: no haying, no spraying anywhere; Ice, Cold and Snow, in that order.
+      {
+        const push: Record<string, string> = ON_PRODUCTION ? {} : { 'x-ranch-day': '2026-12-16' }
+        const { c, pg } = await open64(push)
+        const w = await reads(pg)
+        const sure = /Petroleum/.test(w.title) && w.forecast && w.there && (ON_PRODUCTION ? /^\d{4}-\d{2}-\d{2}$/.test(w.day) : w.day === '2026-12-16')
+        const name = '64 (rulings 1, 2): on Dec 16 nothing for haying or spraying is on Weather, Today or the morning page; Ice, Cold and Snow are there in that order, each a day, a number or its honest line'
+        if (sure && ON_PRODUCTION && !winterDay(w.day)) gap(name, `${BASE} is production and it is ${w.day} there, not winter — the day cannot be pushed; a real check on a preview`)
+        else {
+          const wrong: string[] = []
+          const keys = w.lines.map(l => l.key).join(',')
+          if (sure) {
+            if (keys !== 'ice,cold,snow') wrong.push(`lines are [${keys}]`)
+            if ((await pg.locator('[data-audit="read-haying"], [data-audit="read-spray"], [data-audit="read-frost"], [data-audit="read-rain"]').count()) > 0) wrong.push('an out-of-season line is on the page')
+            if (HAY_SPRAY.test(w.page)) wrong.push(`Weather says "${(HAY_SPRAY.exec(w.page) ?? [''])[0]}"`)
+            if (!/^(Chop ice .+|No ice-making nights this week)$/.test(line(w, 'ice'))) wrong.push(`Ice: "${line(w, 'ice')}"`)
+            if (/inch|\d\s?in\b|"|″/i.test(line(w, 'ice'))) wrong.push('the ice line gives inches')
+            if (!/(Coldest .+ · −?\d+°|[Ww]indiest .+ · \d+ mph)/.test(line(w, 'cold'))) wrong.push(`Cold: "${line(w, 'cold')}"`)
+            if (!/^(Snow .+|No snow this week)$/.test(line(w, 'snow'))) wrong.push(`Snow: "${line(w, 'snow')}"`)
+            // Each line keeps its How, one tap away.
+            for (const k of ['ice', 'cold', 'snow']) {
+              await pg.locator(`[data-audit="read-${k}-why-summary"]`).click().catch(() => {})
+              const how = ((await pg.locator(`[data-audit="read-${k}-why"] li`).first().innerText({ timeout: 4_000 }).catch(() => '')) ?? '').trim()
+              if (!how) wrong.push(`${k}: no How behind the tap`)
+            }
+            // Today (signed in) and the morning page: the words are nowhere.
+            await page.goto('/today', { waitUntil: 'domcontentloaded' })
+            const todayThere = await page.locator('main [data-audit="morning-top"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+            await page.locator('[data-audit="morning-weather"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
+            const todayText = ((await page.locator('main').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+            if (!todayThere) wrong.push('could not confirm Today')
+            else if (HAY_SPRAY.test(todayText)) wrong.push(`Today says "${(HAY_SPRAY.exec(todayText) ?? [''])[0]}"`)
+            await pg.goto('/?fips=30069', { waitUntil: 'domcontentloaded' })
+            const mornThere = await pg.locator('[data-audit="morning-weather"]').waitFor({ state: 'visible', timeout: 25_000 }).then(() => true).catch(() => false)
+            const mornText = ((await pg.locator('main').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+            if (!mornThere) wrong.push('could not confirm the morning page')
+            else if (HAY_SPRAY.test(mornText) || (await pg.locator('[data-audit="read-haying"], [data-audit="read-spray"]').count()) > 0) wrong.push('the morning page names haying or spraying')
+          }
+          record(name, sure && wrong.length === 0,
+            !sure ? `could not confirm Petroleum County's Weather with its forecast and the section (title "${w.title.replace(/\s+/g, ' ').slice(0, 40)}", forecast ${w.forecast}, section ${w.there}, day "${w.day}") — nothing judged`
+              : wrong.length ? wrong.join(' · ') : `day ${w.day}${ON_PRODUCTION ? ' (the real day)' : ' (pushed)'} · Ice: "${line(w, 'ice')}" · Cold: "${line(w, 'cold')}" · Snow: "${line(w, 'snow')}" · Today and the morning page say nothing of haying or spraying`)
+        }
+        await c.close()
+      }
+
+      // 2 — ice, against fixed weeks. Dec 16 2026 is a Wednesday: the 18, 5 and −3 nights end Friday,
+      //     Saturday and Sunday morning; Thursday, Friday and Saturday never get above 32.
+      {
+        const name = '64 (ruling 2): lows 25/18/5/−3/22 under highs 40/30/20/28/41 name the three ice mornings and one no-thaw stretch, with no inches; a week with no night at 20 or under says so'
+        if (ON_PRODUCTION) gap(name, `a fixed week of highs and lows: ${PUSHED}`)
+        else {
+          const WEEK = '40/25,30/18,20/5,28/-3,41/22', MILD = '40/25,38/22,45/30'
+          const a = await open64({ 'x-ranch-day': '2026-12-16', 'x-wx-week': WEEK })
+          const ra = await reads(a.pg)
+          await a.pg.locator('[data-audit="read-ice-why-summary"]').click().catch(() => {})
+          const how = ((await a.pg.locator('[data-audit="read-ice-why"]').innerText({ timeout: 5_000 }).catch(() => '')) ?? '').replace(/\s+/g, ' ')
+          await a.c.close()
+          const b = await open64({ 'x-ranch-day': '2026-12-16', 'x-wx-week': MILD })
+          const rb = await reads(b.pg)
+          await b.c.close()
+          const sure = ra.there && rb.there && ra.day === '2026-12-16' && ra.week === WEEK && rb.week === MILD
+          const ice = line(ra, 'ice'), mild = line(rb, 'ice')
+          const mornings = /low 18° — ice Friday morning/.test(how) && /low 5° — ice Saturday morning/.test(how) && /low −3° — ice Sunday morning/.test(how) && !/low 25° —/.test(how) && !/low 22° —/.test(how)
+          record(name,
+            sure && ice === 'Chop ice Friday through Sunday · no thaw Thursday through Saturday' && mornings && !/inch|\d\s?in\b|"|″/i.test(`${ice} ${how}`) && mild === 'No ice-making nights this week',
+            sure ? `"${ice}" · How names the 18, 5 and −3 mornings: ${mornings} · mild week: "${mild}"` : `the section did not take the week it was handed (day "${ra.day}", week "${ra.week}" / "${rb.week}") — nothing judged`)
+        }
+      }
+
+      // 3 — Jul 1: Haying and Spraying, and no winter line.
+      {
+        const name = '64 (ruling 1): on Jul 1 Haying and Spraying are on Weather, and Ice, Cold and Snow are not'
+        if (ON_PRODUCTION) gap(name, `the ranch's day set to Jul 1: ${PUSHED}`)
+        else {
+          const { c, pg } = await open64({ 'x-ranch-day': '2026-07-01' })
+          const j = await reads(pg)
+          const winter = await pg.locator('[data-audit="read-ice"], [data-audit="read-cold"], [data-audit="read-snow"]').count()
+          await c.close()
+          const sure = /Petroleum/.test(j.title) && j.forecast && j.there && j.day === '2026-07-01'
+          record(name, sure && line(j, 'haying').length > 0 && line(j, 'spray').length > 0 && winter === 0 && j.lines.length <= 3,
+            sure ? `Haying: "${line(j, 'haying')}" · Spraying: "${line(j, 'spray')}" · winter lines ${winter} · ${j.lines.length} lines [${j.lines.map(l => l.key).join(',')}]` : `could not confirm Petroleum County's Weather on Jul 1 (section ${j.there}, day "${j.day}") — nothing judged`)
+        }
+      }
+
+      // 4 — a ranch with no rain reading this season: no rain line, and nothing about recording rain.
+      //     The fast tier's own ranch has a stack and a bunch and has never logged rain.
+      {
+        const { count: rainRows } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', ranchId).eq('type', 'rain')
+        await page.goto(WX, { waitUntil: 'domcontentloaded' })
+        const acct = await page.locator('header [data-audit="account-button"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+        const r = await reads(page)
+        const sectionText = ((await page.locator('[data-audit="weather-reads"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+        const sure = acct && /Petroleum/.test(r.title) && r.forecast && (rainRows ?? 1) === 0
+        record('64 (ruling 3): a ranch with no rain reading this season gets no rain line and no words about recording rain — at most three lines',
+          sure && !r.lines.some(l => l.key === 'rain') && !/no rain|recorded/i.test(sectionText) && r.lines.length <= 3,
+          sure ? `${r.there ? `${r.lines.length} lines [${r.lines.map(l => l.key).join(',')}]` : 'no section on the page'} · rain line ${r.lines.some(l => l.key === 'rain')} · the ranch has ${rainRows} rain readings` : `could not confirm the signed-in ranch's Weather with no rain readings (signed in ${acct}, title "${r.title.replace(/\s+/g, ' ').slice(0, 40)}", forecast ${r.forecast}, rain readings ${rainRows}) — nothing judged`)
+      }
+
+      // 5 — carried from Block 60 (54b): an old forecast says its age on Weather too.
+      {
+        const name = '64 (step 0): on Weather a forecast copy five hours old says "This forecast is 5 hr old." above its days; a fresh one says nothing'
+        if (ON_PRODUCTION) gap(name, `the clock five hours on: ${PUSHED}`)
+        else {
+          const f = await open64({})
+          await f.pg.locator('[data-audit="forecast-strip"]').waitFor({ timeout: 30_000 }).catch(() => {})
+          const fresh = await f.pg.locator('[data-audit="forecast-old"]').count()
+          await f.c.close()
+          const o = await open64({ 'x-held-age-h': '5' })
+          const strip = await o.pg.locator('[data-audit="forecast-strip"]').waitFor({ timeout: 30_000 }).then(() => true).catch(() => false)
+          const oldLine = ((await o.pg.locator('[data-audit="forecast-old"]').innerText({ timeout: 5_000 }).catch(() => '')) ?? '').trim()
+          const below = await o.pg.evaluate(`(function(){ var a = document.querySelector('[data-audit="forecast-old"]'), b = document.querySelector('[data-audit="forecast-strip"]'); return a && b ? a.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1 : false })()`) as boolean
+          await o.c.close()
+          record(name, strip && fresh === 0 && /^This forecast is [56] hr old\.$/.test(oldLine) && below,
+            strip ? `fresh: ${fresh} age lines · five hours on: "${oldLine}"${below ? ', above the days' : ' — NOT above the days'}` : 'could not confirm the forecast on Weather — nothing judged')
+        }
+      }
+    }
+
     // ── Block 54b (ruling 1), second half: a held copy really refreshes ───────
     // Under a five-second hold the copy shelved earlier is long stale. Load
     // once: the page must serve the old copy AND say so — "read N min ago", and
