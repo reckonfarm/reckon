@@ -87,6 +87,17 @@ const record = (name: string, ok: boolean, detail = '') => {
   results.push({ name, ok, detail })
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
+// Block 64 (PK): a check that cannot run on a BASE is not a failure. Production ignores the clock, the
+// hold and the fixtures a check may push (lib/held.ts, lib/weather/check-clock.ts — by design), so the
+// checks that need them are named here every run, counted apart from PASS and FAIL. On a preview they
+// are real checks and never come through here.
+const ON_PRODUCTION = /^https?:\/\/(www\.)?dryline\.farm(\/|$)/.test(BASE)
+const namedGaps: { name: string; detail: string }[] = []
+const gap = (name: string, detail: string) => {
+  namedGaps.push({ name, detail })
+  console.log(`GAP   ${name} — ${detail}`)
+}
+const PUSHED = `${BASE} is production, which ignores what a check pushes (by design) — not run here; a real check on a preview`
 
 let userId = '', ranchId = '', lotId = ''
 
@@ -530,14 +541,14 @@ async function main() {
         const wText = ((await p.locator('[data-audit="weather-title"]').innerText().catch(() => '')) ?? '')
         if (!mTitle || !mBody || mTeaser !== 1 || mOverflow > 0) faults.push(`${width} markets: title ${mTitle} body ${mBody} teaser ${mTeaser} overflow ${mOverflow}`)
         if (!wTitle || !wBody || wTeaser !== 1 || !/Petroleum/.test(wText)) faults.push(`${width} weather: title ${wTitle} (${wText.slice(0, 40)}) body ${wBody} teaser ${wTeaser}`)
-        // STANDING GAP, named every run and never a pass: at 320 the Weather page
-        // scrolls sideways by a few px — the county rainfall chart's tooltip
-        // wrapper reaches past the edge (recharts; production's county Weather
-        // does the same). Not this block's; Block 7's chart owns it.
-        if (wOverflow > 0) gaps.push(`${width} weather sideways ${wOverflow}px (rainfall chart tooltip, pre-existing)`)
+        // Block 64: this was a standing gap — at 320 the rainfall chart's readout reached 2 px past the
+        // screen. The readout is held to the screen now, so sideways scroll on Weather is a fault.
+        await p.locator('[data-audit="rain-history"] .recharts-surface').first().waitFor({ timeout: 15_000 }).catch(() => {})
+        const wAfterChart = await p.evaluate('document.documentElement.scrollWidth - window.innerWidth') as number
+        if (wOverflow > 0 || wAfterChart > 0) faults.push(`${width} weather scrolls sideways ${Math.max(wOverflow, wAfterChart)}px`)
         await c.close()
       }
-      record('signed out, Markets and Weather render real content at 320 and 390 on the remembered county, each with its one teaser; Markets with no sideways scroll', faults.length === 0, `${faults.length ? faults.join(' · ') : 'both widths · Petroleum County · teasers 1 and 1'}${gaps.length ? ` · GAP: ${gaps.join(', ')}` : ''}`)
+      record('signed out, Markets and Weather render real content at 320 and 390 on the remembered county, each with its one teaser, and no sideways scroll', faults.length === 0, `${faults.length ? faults.join(' · ') : 'both widths · Petroleum County · teasers 1 and 1'}${gaps.length ? ` · GAP: ${gaps.join(', ')}` : ''}`)
     }
 
     // 15 — Block 51: the morning page is the front door. A FRESH signed-out
@@ -1128,7 +1139,8 @@ async function main() {
     // refresh used to be cut off — and load again: the copy must be a NEWER
     // one, read just after the first load and not at the second, with both age
     // lines gone. Asserted on what is painted; the read time is beside it.
-    {
+    if (ON_PRODUCTION) gap('54b (ruling 1): a stale forecast copy is served saying how old it is, and the refresh behind that load finishes on its own — the next load paints a newer copy with no age line', `the five-second hold: ${PUSHED}`)
+    else {
       const wait = heldShelvedAt + 100_000 - Date.now()
       if (heldShelvedAt && wait > 0) await new Promise(r => setTimeout(r, wait))
       const hc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: { ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}), 'x-held-hold-s': '5' } })
@@ -1195,7 +1207,8 @@ async function main() {
       const late = await read({ 'x-held-age-h': '216' })
       const sureLate = late.fips === HELD_FIPS && late.rows > 0
       const pinned = /^These headlines are \d+ days old\.$/.test(late.newsAge)
-      record('54c (ruling 2): with the snapshot nine days old the headlines still stand and say so in words, and the sale says how many days ago it was',
+      if (ON_PRODUCTION) gap('54c (ruling 2): with the snapshot nine days old the headlines still stand and say so in words, and the sale says how many days ago it was', `the clock nine days on: ${PUSHED}`)
+      else record('54c (ruling 2): with the snapshot nine days old the headlines still stand and say so in words, and the sale says how many days ago it was',
         sureLate && pinned && (late.sale !== 'ok' || /^No sale reported since [A-Z][a-z]{2} \d{1,2}\.$/.test(late.saleAge)),
         !sureLate ? `could not confirm Custer County's morning page with headlines (fips "${late.fips}", ${late.rows} headlines) — nothing judged`
           : !pinned && !BYPASS ? `CAPABILITY GAP: ${BASE} ignores the clock a check may push (production does, by design) — the old-snapshot words were not seen here: "${late.newsAge}"`
@@ -1230,7 +1243,8 @@ async function main() {
           if (!/^No sale reported since [A-Z][a-z]{2} \d{1,2}\.$/.test(r.saleAge) || !/· \d+ days ago$/.test(r.barn)) nineWrong.push(`${width}: "${r.barn}" · "${r.saleAge || 'no line'}" (${Number.isFinite(days) ? days : '?'} days)`)
           else nineSeen.push(`${width}: "${r.barn}" · "${r.saleAge}"`)
         }
-        record('60 (ruling 3): a report nine days older paints "No sale reported since <day>." at 320 and 390, with the age still on the barn line',
+        if (ON_PRODUCTION) gap('60 (ruling 3): a report nine days older paints "No sale reported since <day>." at 320 and 390, with the age still on the barn line', `the clock nine days on: ${PUSHED}`)
+        else record('60 (ruling 3): a report nine days older paints "No sale reported since <day>." at 320 and 390, with the age still on the barn line',
           nineWrong.length === 0 && pushed,
           nineWrong.length === 0 ? nineSeen.join(' · ') : !pushed && !BYPASS ? `CAPABILITY GAP: ${BASE} ignores the clock a check may push (production does, by design) — ${nineWrong.join(' · ')}` : nineWrong.join(' · '))
 
@@ -1303,7 +1317,8 @@ async function main() {
   }
 
   const fails = results.filter(r => !r.ok).length
-  console.log(`\n${results.length - fails} PASS · ${fails} FAIL${fails ? '  — BLOCKED' : ''}  ·  ${Math.round((Date.now() - t0) / 1000)}s  —  ${suiteIdentity()}\n`)
+  if (namedGaps.length) console.log(`\nGAPS — named, not run on this BASE:\n${namedGaps.map(g => `  · ${g.name.slice(0, 110)}`).join('\n')}`)
+  console.log(`\n${results.length - fails} PASS · ${fails} FAIL · ${namedGaps.length} GAP${fails ? '  — BLOCKED' : ''}  ·  ${Math.round((Date.now() - t0) / 1000)}s  —  ${suiteIdentity()}\n`)
   process.exit(fails ? 1 : 0)
 }
 

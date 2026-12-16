@@ -8,6 +8,8 @@ import { resolveDefaultGrazingWindow } from '@/lib/grazing-window'
 import { getPrecipNormal, type PrecipNormalResult } from '@/lib/precip-normal'
 import { getLocalForecast, getActiveAlerts, type LocalForecast, type ActiveAlert } from '@/lib/nws'
 import { timeoutSignal } from '@/lib/external-fetch'
+import { ageNow, ageWords } from '@/lib/held'
+import { HOLD as MORNING_HOLD, FORECAST_OLD_HOLDS } from '@/lib/morning/held'
 import { estimatePayment } from '@/lib/lfp-payment'
 import { deliveredCost, roadMiles, type DeliveredCost } from '@/lib/freight'
 import { getOperationProfile } from '@/lib/operation-profile-service'
@@ -184,9 +186,20 @@ export function RainfallPanelSkeleton() {
 // (points → forecast) never blocks the weather-view paint, exactly like the rainfall
 // panel. getLocalForecast owns its own timeout + cache + honest-null; a null degrades to
 // ForecastPanel's "temporarily unavailable", never a stale or blank-as-loaded card.
+/** Minutes past which a forecast says its age in words — the morning page's own three hours. */
+const FORECAST_OLD_MIN = (MORNING_HOLD.forecast * FORECAST_OLD_HOLDS) / 60
 export async function ForecastPanelAsync({ dataPromise }: { dataPromise: Promise<LocalForecast | null> }) {
   const data = await dataPromise
-  return <ForecastPanel data={data} />
+  // Block 64: an old forecast always says its age. Past three hours — the morning page's own line and
+  // its own words — the copy says how old it is, above the days it is about to be read for.
+  const ageMin = data?.readAt ? Math.round(((await ageNow()) - Date.parse(data.readAt)) / 60_000) : 0
+  const old = Number.isFinite(ageMin) && ageMin > FORECAST_OLD_MIN
+  return (
+    <>
+      {old && <p className="mb-2 font-dm-sans text-[17px] font-semibold text-amber-900" data-audit="forecast-old" data-read-at={data?.readAt ?? ''}>This forecast is {ageWords(ageMin)} old.</p>}
+      <ForecastPanel data={data} />
+    </>
+  )
 }
 
 export function ForecastPanelSkeleton() {
