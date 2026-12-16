@@ -48,6 +48,10 @@
 //  19. A BOX KEEPS WHAT YOU TYPE, TODAY SAYS WHO FED, ONE SAVE IS ONE STRIP
 //      (Block 59). Real key events, one at a time — never fill, which sets the
 //      value whole and cannot see a field lose focus after its first key.
+//  20. THE SMALL LABEL IS THE ROW'S OWN (Block 60): "Fed today" over a feeding
+//      from today, "Repeat last feeding" over one from an earlier day. And the
+//      morning cattle card says the sale's day and its age on the barn's line
+//      at 320 and 390; nine days on, "No sale reported since <day>."
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -991,6 +995,18 @@ async function main() {
         ]
         seedErr = steps.map(r => r.error?.message).filter(Boolean).join(' · ')
       }
+      // Block 60 (PK): a second bunch fed yesterday and the day before, never today — the row that keeps "Repeat last feeding".
+      const oldLot = randomUUID()
+      {
+        const old = [
+          await admin.from('herd_lots').insert({ id: oldLot, ranch_id: ranchId, class: 'cows', name: `${PREFIX} old bunch`, head_count: 12, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId }),
+          await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'head_count_set', ts: new Date(Date.now() - 3 * 86_400_000).toISOString(), schema_version: 1, payload: { lot_id: oldLot, reason: 'created', source: 'manual', head_after: 12, head_before: null, schema_version: 1 } }),
+          await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date(Date.now() - 50 * 3_600_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 4, herd_lot_id: oldLot, place_id: stack?.id ?? null } }),
+          await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, device_id: null, type: 'hay_fed', ts: new Date(Date.now() - 26 * 3_600_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, bales: 4, herd_lot_id: oldLot, place_id: stack?.id ?? null } }),
+        ]
+        const e = old.map(r => r.error?.message).filter(Boolean).join(' · ')
+        if (e) seedErr = [seedErr, e].filter(Boolean).join(' · ')
+      }
       await page.goto('/today', { waitUntil: 'domcontentloaded' })
       const row = page.locator(`[data-audit="repeat-row"][data-lot="${lotId}"]`)
       const lead = row.locator('[data-audit="fed-today"]')
@@ -1007,6 +1023,25 @@ async function main() {
         !seedErr && painted && firstRow && new RegExp(`^${HAND_NAME} · \\d{1,2}:\\d{2} [AP]M$`).test(who) && whoBox.size >= 17 && whoBox.transform === 'none'
           && /\b3 bales\b/.test(leadText) && leadText.includes(`${PREFIX} bunch`) && leadText.includes(stack?.name ?? '\u0000') && cardOnHand !== '' && cardOnHand === placeOnHand && main === 'Feed again',
         seedErr ? `the hand's feeding could not be seeded (${seedErr}) — nothing read` : painted ? `"${leadText}" · who at ${whoBox.size}px · on hand ${cardOnHand || 'missing'} (Your place says ${placeOnHand || 'nothing'}) · first row ${firstRow} · main button "${main}"` : 'no fed-today row painted for the bunch the hand fed')
+
+      // Block 60 (PK's ruling on 59): the small label is the row's own — "Fed today" over a feeding
+      // from today, "Repeat last feeding" over one from an earlier day. Identity: each row by its bunch.
+      // PK (Block 60 ruling): the label is styled like the card's other small labels, capitals and all, so it is read without regard to case.
+      {
+        const eyebrow = async (lot: string) => {
+          const r = page.locator(`[data-audit="repeat-row"][data-lot="${lot}"]`)
+          const there = await r.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)
+          return { there, label: there ? await txt(r.locator('[data-audit="repeat-eyebrow"]')) : '', button: there ? await txt(r.locator('[data-audit="repeat-now"]')) : '', text: there ? await txt(r) : '' }
+        }
+        const todayRow = await eyebrow(lotId), oldRow = await eyebrow(oldLot)
+        const stale = await page.getByText('Repeat a feeding', { exact: true }).count()
+        record('60 (item 3): a feeding row from today reads "Fed today" above it',
+          !seedErr && todayRow.there && todayRow.label.toLowerCase() === 'fed today' && todayRow.button === 'Feed again',
+          todayRow.there ? `label "${todayRow.label}" · button "${todayRow.button}"` : 'no row for the bunch fed today — nothing read')
+        record('60 (item 3): a feeding row from an earlier day keeps "Repeat last feeding" above it',
+          !seedErr && oldRow.there && oldRow.label.toLowerCase() === 'repeat last feeding' && oldRow.button === 'Record 4 bales now' && /last logged yesterday/.test(oldRow.text) && stale === 0,
+          oldRow.there ? `label "${oldRow.label}" · button "${oldRow.button}" · "${oldRow.text.slice(0, 90)}"` : `no row for the bunch fed yesterday${seedErr ? ` (${seedErr})` : ''} — nothing read`)
+      }
 
       // Ruling 3 — Feed again: one strip, one Undo, and the tap reaches it.
       await row.locator('[data-audit="repeat-now"]').click({ timeout: 8_000 }).catch(() => {})
@@ -1131,8 +1166,8 @@ async function main() {
     // against production names that as a gap rather than passing.
     {
       const hdr = (extra: Record<string, string>) => ({ ...(BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}), ...extra })
-      const read = async (extra: Record<string, string>) => {
-        const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: hdr(extra) })
+      const read = async (extra: Record<string, string>, width = 390) => {
+        const c = await browser.newContext({ baseURL: BASE, viewport: { width, height: 844 }, extraHTTPHeaders: hdr(extra) })
         const pg = await c.newPage()
         await pg.goto(`/?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
         await pg.locator('[data-audit="morning-news"]').waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {})
@@ -1145,6 +1180,8 @@ async function main() {
           sale: (await pg.locator('[data-audit="morning-cattle"]').getAttribute('data-status').catch(() => null)) ?? '',
           barn: await txt('[data-audit="morning-barn"]'),
           saleAge: await txt('[data-audit="sale-age"]'),
+          // Block 60: where the barn line and its age are painted, against the screen's own width.
+          box: await pg.evaluate(`(function(){ var b = document.querySelector('[data-audit="morning-barn"]'); var a = document.querySelector('[data-audit="morning-sale-age"]'); if (!b || !a) return null; var rb = b.getBoundingClientRect(), ra = a.getBoundingClientRect(); return { left: Math.round(rb.left), right: Math.round(rb.right), ageRight: Math.round(ra.right), ageW: Math.round(ra.width), size: parseFloat(getComputedStyle(a).fontSize), days: a.getAttribute('data-days'), vw: window.innerWidth, wide: document.documentElement.scrollWidth } })()`) as { left: number; right: number; ageRight: number; ageW: number; size: number; days: string | null; vw: number; wide: number } | null,
         }
         await c.close()
         return out
@@ -1152,17 +1189,63 @@ async function main() {
       const now = await read({})
       const sureNow = now.fips === HELD_FIPS && now.rows > 0
       record('54c (ruling 2): News states when its headlines were read, and Cattle names its sale date',
-        sureNow && /^(Headlines read (just now|\d+ (min|hr) ago)|These headlines are \d+ (hr|days) old\.)$/.test(now.newsAge) && (now.sale !== 'ok' || /· [A-Z][a-z]{2} \d{1,2}$/.test(now.barn)),
+        sureNow && /^(Headlines read (just now|\d+ (min|hr) ago)|These headlines are \d+ (hr|days) old\.)$/.test(now.newsAge) && (now.sale !== 'ok' || /· [A-Z][a-z]{2} \d{1,2} · (today|yesterday|\d+ days ago)$/.test(now.barn)),
         sureNow ? `News: "${now.newsAge}" · Cattle (${now.sale}): "${now.barn || 'no sale to date'}"` : `could not confirm Custer County's morning page with headlines (fips "${now.fips}", ${now.rows} headlines) — nothing judged`)
 
       const late = await read({ 'x-held-age-h': '216' })
       const sureLate = late.fips === HELD_FIPS && late.rows > 0
       const pinned = /^These headlines are \d+ days old\.$/.test(late.newsAge)
       record('54c (ruling 2): with the snapshot nine days old the headlines still stand and say so in words, and the sale says how many days ago it was',
-        sureLate && pinned && (late.sale !== 'ok' || /last reported .+ · \d+ days ago/.test(late.saleAge)),
+        sureLate && pinned && (late.sale !== 'ok' || /^No sale reported since [A-Z][a-z]{2} \d{1,2}\.$/.test(late.saleAge)),
         !sureLate ? `could not confirm Custer County's morning page with headlines (fips "${late.fips}", ${late.rows} headlines) — nothing judged`
           : !pinned && !BYPASS ? `CAPABILITY GAP: ${BASE} ignores the clock a check may push (production does, by design) — the old-snapshot words were not seen here: "${late.newsAge}"`
           : `${late.rows} headlines · "${late.newsAge}" · Cattle (${late.sale}): "${late.saleAge || 'no sale to date'}"`)
+
+      // ── Block 60 (ruling 3): the barn line says the sale's day AND its age, at 320 and 390, with no tap ──
+      // Then the same page with the clock nine days on: "No sale reported since <day>." No old row is
+      // written; production ignores the pushed clock, and there the nine-day half is a named gap.
+      {
+        const LINE = /^.+ · [A-Z][a-z]{2} \d{1,2} · (today|yesterday|\d+ days ago)$/
+        const seenAt: string[] = [], wrong: string[] = []
+        let anySale = false
+        for (const width of [320, 390]) {
+          const r = width === 390 ? now : await read({}, width)
+          if (r.fips !== HELD_FIPS) { wrong.push(`${width}: could not confirm Custer County's morning page`); continue }
+          if (r.sale !== 'ok') { seenAt.push(`${width}: no sale to date (${r.sale})`); continue }
+          anySale = true
+          const b = r.box
+          if (!LINE.test(r.barn)) wrong.push(`${width}: "${r.barn}"`)
+          else if (!b || b.ageW <= 0 || b.left < 0 || b.right > b.vw + 1 || b.ageRight > b.vw + 1 || b.wide > b.vw + 1 || b.size < 16) wrong.push(`${width}: the line is cut off or too small (${b ? `barn ${b.left}–${b.right}, age ends ${b.ageRight} of ${b.vw}, page ${b.wide} wide, ${b.size}px` : 'not measured'})`)
+          else seenAt.push(`${width}: "${r.barn}"`)
+        }
+        record('60 (ruling 3): the morning cattle card carries the sale\'s day and its age on the barn\'s own line at 320 and 390, with no tap',
+          wrong.length === 0 && anySale, wrong.length ? wrong.join(' · ') : anySale ? seenAt.join(' · ') : `CAPABILITY GAP: no reported sale for Custer County on ${BASE} right now (${seenAt.join(' · ')}) — the line was not seen`)
+        const nineWrong: string[] = [], nineSeen: string[] = []
+        let pushed = false
+        for (const width of [320, 390]) {
+          const r = width === 390 ? late : await read({ 'x-held-age-h': '216' }, width)
+          if (r.fips !== HELD_FIPS || r.sale !== 'ok') { nineWrong.push(`${width}: no reported sale to read (${r.sale || 'page not confirmed'})`); continue }
+          const days = Number(r.box?.days ?? NaN)
+          if (days >= 9) pushed = true
+          if (!/^No sale reported since [A-Z][a-z]{2} \d{1,2}\.$/.test(r.saleAge) || !/· \d+ days ago$/.test(r.barn)) nineWrong.push(`${width}: "${r.barn}" · "${r.saleAge || 'no line'}" (${Number.isFinite(days) ? days : '?'} days)`)
+          else nineSeen.push(`${width}: "${r.barn}" · "${r.saleAge}"`)
+        }
+        record('60 (ruling 3): a report nine days older paints "No sale reported since <day>." at 320 and 390, with the age still on the barn line',
+          nineWrong.length === 0 && pushed,
+          nineWrong.length === 0 ? nineSeen.join(' · ') : !pushed && !BYPASS ? `CAPABILITY GAP: ${BASE} ignores the clock a check may push (production does, by design) — ${nineWrong.join(' · ')}` : nineWrong.join(' · '))
+
+        // Markets: the head count beside feeder prices is the feeder report's, and says so.
+        const mc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, extraHTTPHeaders: hdr({}) })
+        const mp = await mc.newPage()
+        await mp.goto(`/markets?fips=${HELD_FIPS}`, { waitUntil: 'domcontentloaded' })
+        const facts = await mp.locator('[data-audit="reported-sale-facts"]').first().waitFor({ state: 'visible', timeout: 25_000 }).then(async () => ((await mp.locator('[data-audit="reported-sale-facts"]').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()).catch(() => '')
+        const scope = ((await mp.locator('[data-audit="receipts-scope"]').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+        await mc.close()
+        const bare = /(^|· )[\d,]+ head ·/.test(facts)
+        record('60 (ruling 3): on Markets, a head count beside feeder prices is the FEEDER receipts and says so — never a bare "N head"',
+          facts !== '' && !bare && (!/head/.test(facts) || /^[\d,]+ feeder head · /.test(facts)),
+          facts === '' ? `CAPABILITY GAP: no reported sale painted on /markets for Custer County on ${BASE} — the line was not seen` : `"${facts.slice(0, 90)}"${scope ? ` · below it: "${scope.slice(0, 90)}"` : ''}`)
+      }
 
       // The answer the browser lists read carries the same as-of.
       const nr = await fetch(`${BASE}/api/news?fips=${HELD_FIPS}&limit=3`, { headers: hdr({}) })

@@ -144,6 +144,8 @@ async function labelOf(supabase: SupabaseClient, row: EventRow): Promise<string>
       return moveLine(n('head'), l ? { name: l.name, class: l.class, deleted: !!l.deleted_at } : null, null, null, isPlacement(p))
     }
     case 'cattle_worked': return 'Cattle work'
+    case 'note': return 'A note'           // Block 60
+    case 'water_check': return 'A water check'
     case 'cattle_counted': { const c = n('counted'); return c != null ? `Counted ${c} head` : 'A cattle count' }
     default: return 'This entry'
   }

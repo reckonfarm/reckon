@@ -11,7 +11,7 @@ import { Field, Input, Select } from '@/app/components/ui/Field'
 import { Button } from '@/app/components/ui/Button'
 import { Card } from '@/app/components/ui/Card'
 import { Heading } from '@/app/components/ui/Heading'
-import { MANUAL_EVENT_LABELS, MANUAL_EVENT_TYPES, type ManualEventType, isManualEventType } from '@/lib/manual-log'
+import { MANUAL_EVENT_LABELS, MANUAL_EVENT_TYPES, type ManualEventType, isManualEventType, LIMITS, WATER_STATES, WATER_WORDS, isWaterState, waterLine, type WaterState } from '@/lib/manual-log'
 import { moveLine, movedWho, MOVE_NEEDS_BUNCH, type MovedBunch } from '@/lib/move-line'
 import { lotLabel, LOT_CLASSES, LOT_CLASS_LABELS, type Lot, type LotClass, bunchLabel, bunchDetail } from '@/lib/herd'
 import { splitBody, splitGroup, splitLabel, splitRefusal, defaultSplitClass, defaultSplitName } from '@/lib/cattle/split'
@@ -82,6 +82,9 @@ export interface Draft {
   splitClass?: string
   // Block 19: how many head leave, on a split of its own.
   leaving?: string
+  // Block 60: a note's words (and a water check's short note), and the water's answer.
+  note?: string
+  water?: string
   // Block 15 (ruling 2): a refused record being FIXED — the sheet re-saves
   // under this same outbox id, replacing the refused item in place.
   outboxId?: string
@@ -109,6 +112,7 @@ export function draftFromBody(body: Record<string, unknown>, outboxId: string): 
     return { type: 'preg_check', lot: str(body.source_lot_id), checked: String(counted), open: String(open), split: results.length > 0, splitName: str(results[0]?.name), splitClass: str(results[0]?.class), when, outboxId }
   }
   if (!isManualEventType(body.type)) return null
+  if (body.type === 'note' || body.type === 'water_check') return { type: body.type, note: str(body.note), water: str(body.state), place: str(body.place_id) ?? undefined, lot: str(body.herd_lot_id), when, outboxId }   // Block 60
   const n1 = num(body.bales) ?? num(body.inches) ?? num(body.count) ?? num(body.head) ?? num(body.counted)
   return { type: body.type as ManualEventType, n1, what: str(body.what), place: str(body.place_id) ?? undefined, fromPlace: str(body.from_place_id), toPlace: str(body.to_place_id), lot: str(body.herd_lot_id), when, asOf: str(body.as_of), outboxId }
 }
@@ -167,6 +171,8 @@ const TILE_VERB: Record<SheetType, string> = {
   hay_inventory: 'Count hay',
   cattle_counted: 'Count cattle',
   bunch_seen: 'Seen here',   // Block 30: one tap on the place sheet; never in the picker
+  note: 'Note',
+  water_check: 'Water',
 }
 const SAVE_LABEL: Record<SheetType, string> = {
   preg_check: 'Record preg check',
@@ -179,6 +185,8 @@ const SAVE_LABEL: Record<SheetType, string> = {
   hay_inventory: 'Record count',
   cattle_counted: 'Record count',
   bunch_seen: 'Record sighting',
+  note: 'Save note',
+  water_check: 'Save water check',
 }
 // 6G: the entries that can name a bunch. Feed always could; a move and cattle work now can, optionally.
 const LOT_TYPES: readonly SheetType[] = ['hay_fed', 'cattle_moved', 'cattle_worked', 'cattle_counted', 'preg_check', 'split']
@@ -337,6 +345,17 @@ function UnitInput({ unit, id, invalid, className = '', ...rest }: React.InputHT
   )
 }
 
+// Field hands its one child `invalid`; a bare <textarea> would paint it as an
+// unknown attribute. Block 60: the note box.
+function NoteBox({ invalid, className = '', ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }) {
+  return <textarea aria-invalid={invalid || undefined} rows={3} className={`w-full min-h-[96px] rounded-lg border border-line/20 bg-surface px-3 py-2.5 font-dm-sans text-[17px] leading-snug text-ink outline-none placeholder:text-secondary-ink focus:border-accent focus:ring-2 focus:ring-accent/20 ${className}`} {...rest} />
+}
+
+// Block 60: the types whose place is ONLY where the phone is, or what the
+// person picks — never the last place this phone used, and (a note) never the
+// last bunch. A dry tank recorded at the wrong tank is a wrong record.
+const PLAIN_TYPES: readonly SheetType[] = ['note', 'water_check']
+
 // One plain line for the status strip and the outbox: what was saved.
 function describe(
   type: SheetType, n: number, what: string,
@@ -356,6 +375,8 @@ function describe(
     case 'bunch_seen': return `Seen ${lot ?? 'cattle'}${at}`   // Block 30 (never opened from the sheet; the label lives on the place sheet)
     case 'preg_check': return `Preg check · ${n} checked${lot ? ` · ${lot}` : ''}`
     case 'split': return `Split · ${n} head${lot ? ` from ${lot}` : ''}`
+    case 'note': return `Note: ${what}`                 // Block 60: `what` carries the words
+    case 'water_check': return `${waterLine(what)}${at}`   // … and here the state
   }
 }
 
@@ -413,7 +434,11 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   const [when, setWhen] = useState('')      // '' = now
   const [editWhen, setEditWhen] = useState(false)
   const [asOf, setAsOf] = useState('')      // hay_inventory: 'YYYY-MM-DD', '' = today
-  const [note, setNote] = useState('')      // hay_fed, behind More
+  const [note, setNote] = useState('')      // hay_fed, behind More · Block 60: a note's words, a water check's short note
+  const [water, setWater] = useState<WaterState | ''>('')   // Block 60
+  // The chosen type, readable from a load that started before it was chosen.
+  const typeRef = useRef<SheetType | null>(null)
+  useEffect(() => { typeRef.current = type }, [type])
   const [stock, setStock] = useState<PlaceSlot>(EMPTY_SLOT)   // hay_fed: the stack it came from, behind More
   const [lotsError, setLotsError] = useState(false)
   // Block 14: "New bunch" inside any bunch picker opens the on-the-spot form
@@ -430,7 +455,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     eventId.current = null
     setOpen(false); setType(null); setError(null)
     setN1(''); setWhat(''); setPlace(EMPTY_SLOT); setFromPlace(EMPTY_SLOT); setToPlace(EMPTY_SLOT); setWhen(''); setEditWhen(false); setAsOf(''); setHereId(null)
-    setLots(null); setLot(''); setLotsError(false); setNote(''); setStock(EMPTY_SLOT)
+    setLots(null); setLot(''); setLotsError(false); setNote(''); setWater(''); setStock(EMPTY_SLOT)
     setPcChecked(''); setPcOpen(''); setSplit(true); setSplitName(''); setSplitClass(''); setFixingId(null); setNewBunch(false)
     placeChosen.current = false
     if (!keepDraft) writeDraft(null)
@@ -449,6 +474,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     setLot(d.lot ?? ''); setWhen(d.when ?? ''); setEditWhen(!!d.when); setAsOf(d.asOf ?? '')
     setPcChecked(d.checked ?? ''); setPcOpen(d.open ?? ''); setSplit(d.split ?? true); setSplitName(d.splitName ?? ''); setSplitClass((d.splitClass as LotClass | undefined) ?? '')
     setLeaving(d.leaving ?? '')
+    setNote(d.note ?? ''); setWater(isWaterState(d.water) ? d.water : '')
     setFixingId(d.outboxId ?? null)
     setError(null)
     if (andOpen) setOpen(true)
@@ -492,8 +518,9 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       toPlace: toPlace.newName === null ? toPlace.id : undefined,
       lot, when: editWhen ? when : undefined, asOf,
       checked: pcChecked, open: pcOpen, split, splitName, splitClass: splitClass || undefined, leaving, outboxId: fixingId ?? undefined,
+      ...(PLAIN_TYPES.includes(type) ? { note, water: water || undefined } : {}),
     })
-  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId])
+  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId, note, water])
 
   const openSheet = () => {
     if (!sheet) { openLogIt({ type: null }); return }   // a launcher alone asks the mounted sheet
@@ -512,7 +539,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   }, [launcher])
 
   useEffect(() => {
-    if (!open || !type || !LOT_TYPES.includes(type) || lots !== null) return
+    if (!open || !type || !(LOT_TYPES.includes(type) || type === 'note') || lots !== null) return
     let cancelled = false
     fetch('/api/operation-profile')
       .then(r => (r.ok ? r.json() : null))
@@ -525,7 +552,8 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         // A draft's lot that the list no longer names is left UNASSIGNED, never
         // swapped for the last-used lot (6A: a slow option load rewrites nothing
         // the person chose). The last-used default applies only to an empty draft.
-        setLot(prev => prev ? (list.some(l => l.id === prev) ? prev : '') : (list.some(l => l.id === last) ? last : ''))
+        // Block 60: a note's bunch is blank unless picked — never the last one fed.
+        setLot(prev => prev ? (list.some(l => l.id === prev) ? prev : '') : (typeRef.current !== 'note' && list.some(l => l.id === last) ? last : ''))
       })
       .catch(() => {
         if (cancelled) return
@@ -563,7 +591,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         const list: Place[] = j.places ?? []
         setPlaces(list)
         const last = readLastPlace()
-        setPlace(prev => prev.id || prev.newName !== null ? prev : (list.some(p => p.id === last) ? { id: last, newName: null } : EMPTY_SLOT))
+        setPlace(prev => prev.id || prev.newName !== null ? prev : (!(typeRef.current && PLAIN_TYPES.includes(typeRef.current)) && list.some(p => p.id === last) ? { id: last, newName: null } : EMPTY_SLOT))
       })
       .catch(() => {
         // Block 20: no signal. The phone's copy of the ranch map (RecordPicker
@@ -702,6 +730,31 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         const sbody = splitBody({ id, source, head, name, class: klass, ...(when ? { ts: new Date(when).toISOString() } : {}) })
         try { enqueue(sbody, splitLabel(source, head, name)) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); setBusy(false); return }
         writeLastLot(lot)
+        close()
+        return
+      }
+
+      // Block 60 — A NOTE. The words, and a place or a bunch only if one is
+      // there. It rides the same door as every other entry and moves nothing.
+      if (type === 'note') {
+        const text = note.trim().slice(0, LIMITS.note.maxLen)
+        if (!text) { setError('Write the note first.'); return }
+        const id = fixingId ?? eventId.current ?? (eventId.current = newEventId())
+        const nbody: Record<string, unknown> = { id, type, note: text, place_id: placeId, herd_lot_id: lot || null, ...(when ? { ts: new Date(when).toISOString() } : {}) }
+        try { enqueue(nbody, describe(type, NaN, text, null, null, null, null)) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); return }
+        close()
+        return
+      }
+      // Block 60 — WATER. The place and one of four answers; a short note if
+      // there is one. The same refusals the route gives, said here first so a
+      // tank with no signal gets them now.
+      if (type === 'water_check') {
+        if (!placeId) { setError('Pick the place you checked.'); return }
+        if (!water) { setError('Tap OK, Low, Dry or Frozen.'); return }
+        const id = fixingId ?? eventId.current ?? (eventId.current = newEventId())
+        const short = note.trim().slice(0, LIMITS.waterNote.maxLen)
+        const wbody: Record<string, unknown> = { id, type, state: water, place_id: placeId, ...(short ? { note: short } : {}), ...(when ? { ts: new Date(when).toISOString() } : {}) }
+        try { enqueue(wbody, describe(type, NaN, water, null, places.find(p => p.id === placeId)?.name ?? null, null, null)) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); return }
         close()
         return
       }
@@ -1024,6 +1077,44 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       </div>
     </>)
   }
+  // Block 60 — a note: one box. The place (where the phone is, if it is inside
+  // one) and the bunch (blank unless picked) are off to the side, one tap away.
+  if (type === 'note') {
+    const at = place.newName !== null ? place.newName.trim() : (places.find(p => p.id === place.id)?.name ?? '')
+    const bunch = lots?.find(l => l.id === lot) ?? null
+    fields = (<>
+      <Field label="Note">
+        <NoteBox value={note} onChange={e => setNote(e.target.value.slice(0, LIMITS.note.maxLen))} maxLength={LIMITS.note.maxLen} data-audit="note-box" />
+      </Field>
+      <details className="rounded-lg border border-forest-green/15 px-3" data-audit="note-more">
+        <summary className="flex min-h-[48px] cursor-pointer items-center font-dm-sans text-[16px] font-semibold text-forest-green" data-audit="note-more-summary">
+          {at || 'No place'} · {bunch ? bunchLabel(bunch) : 'No bunch'}
+        </summary>
+        <div className="flex flex-col gap-4 pb-3">
+          {placeField('Place')}
+          {lotField('Bunch', undefined, 'lot-for-note')}
+        </div>
+      </details>
+    </>)
+  }
+  // Block 60 — water: the place, then one tap. No bunch, no head count.
+  if (type === 'water_check') fields = (<>
+    {placeField('Place')}
+    <div>
+      <p className="font-dm-sans text-[16px] font-medium text-ink" id="water-state-label">Water</p>
+      <div className="mt-2 grid grid-cols-4 gap-2" role="radiogroup" aria-labelledby="water-state-label" data-audit="water-states">
+        {WATER_STATES.map(st => (
+          <button key={st} type="button" role="radio" aria-checked={water === st} onClick={() => setWater(st)} disabled={busy}
+            className={`min-h-[56px] rounded-lg font-dm-sans text-[16px] font-semibold ${water === st ? 'bg-forest-green text-white' : 'border border-forest-green/25 text-forest-green'}`} data-audit={`water-${st}`}>
+            {WATER_WORDS[st]}
+          </button>
+        ))}
+      </div>
+    </div>
+    <Field label="Note">
+      <Input value={note} onChange={e => setNote(e.target.value)} maxLength={LIMITS.waterNote.maxLen} data-audit="water-note" />
+    </Field>
+  </>)
   if (type === 'cattle_worked') fields = (<>
     <NumberField label="Worked" unit="head" value={n1} onChange={setN1} max={20000} />
     <Field label="What">
@@ -1033,7 +1124,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {placeField()}
   </>)
 
-  const typed = !!type && (n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '')
+  const typed = !!type && (n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '' || water !== '')
   return (
     <>
       {launcher && (
@@ -1082,7 +1173,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
                   setType(a); setError(null); setHereId(placeId)
                   if (pid) { if (a === 'cattle_moved') setToPlace({ id: pid, newName: null }); else setPlace({ id: pid, newName: null }) }
                 }}
-                onRare={(a, placeId) => { const pid = placeChosen.current && place.id ? place.id : placeId; setType(a); setError(null); if (pid) setPlace({ id: pid, newName: null }) }}
+                onRare={(a, placeId) => { const pid = placeChosen.current && place.id ? place.id : placeId; setType(a); setError(null); if (pid) setPlace({ id: pid, newName: null }); else if (PLAIN_TYPES.includes(a)) { setPlace(EMPTY_SLOT); setLot('') } }}
                 onClose={close}
               />
               {/* Session 3c: a draft Cancel kept is offered here, under the row — one tap back

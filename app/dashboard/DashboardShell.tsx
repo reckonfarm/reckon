@@ -43,6 +43,7 @@ import MoneyLine from './components/MoneyLine'
 // The operation's own cards — moved here from /home (shell pass, commit 3).
 import LogIt from './components/LogIt'
 import RepeatLastFeeding from './components/RepeatLastFeeding'
+import WaterWatch from './components/WaterWatch'
 import ProgramAlertsAsync from './components/ProgramAlertsAsync'
 import { cropsToStringArray } from '@/lib/program-alerts'
 import { createClient } from '@/lib/supabase-server'
@@ -513,6 +514,8 @@ export async function DashboardShell({
                 <MoneyLine countyId={selectedCounty.id} fips={selectedCounty.fips} countyName={selectedCounty.name} userId={user.id} />
               </Suspense>
             )}
+            {/* Block 60: water that is not OK, for the whole ranch, until someone records OK there. */}
+            <Suspense fallback={null}><WaterWatch supabase={supabase} userId={user.id} /></Suspense>
             <MorningPlaceSection supabase={supabase} />
             {/* The floor is measured (Block 7.7): a repeat card renders 232 px at 390 and 253 at 320. */}
             <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>

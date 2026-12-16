@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { navigateTo } from '@/lib/standalone-nav'
 import { newEventId } from '@/lib/outbox'
-import { LIMITS } from '@/lib/manual-log'
+import { LIMITS, WATER_STATES, WATER_WORDS, waterLine } from '@/lib/manual-log'
 import { warning } from '@/lib/brand-colors'
 import { forgetSynced } from '@/lib/outbox'
 import { deleteWithUndo, callDelete, restoreFromTrash } from '@/lib/undo'
@@ -53,13 +53,15 @@ function labelFor(e: Editable): string {
     case 'cattle_moved': return e.line ?? `Moved ${String(v.head ?? '?')} head`
     case 'cattle_worked': return `${String(v.what ?? 'Worked')} ${String(v.head ?? '?')} head`
     case 'cattle_counted': return `Counted ${String(v.counted ?? '?')} head`
+    case 'note': return 'Note'                       // Block 60
+    case 'water_check': return e.line ?? waterLine(v.state)
     default: return e.type.replace(/_/g, ' ')
   }
 }
 type RefKey = typeof REF_KEYS[number]
 const NUM_KEYS = ['bales', 'inches', 'count', 'head', 'counted'] as const
 type NumKey = typeof NUM_KEYS[number]
-type Draft = Record<RefKey | NumKey | 'what' | 'as_of' | 'date' | 'time' | 'reason', string>
+type Draft = Record<RefKey | NumKey | 'what' | 'as_of' | 'date' | 'time' | 'reason' | 'note' | 'state', string>
 
 const inputCls = 'mt-1 block w-full min-h-[48px] rounded-lg border border-control-border bg-surface px-3 font-dm-sans text-[17px] text-ink disabled:opacity-70'
 const labelCls = 'block font-dm-sans text-[14px] font-medium text-secondary-ink'
@@ -82,7 +84,7 @@ function fromOriginal(event: Editable): Draft {
   const v = event.values, t = localParts(event.ts)
   return {
     bales: num(v.bales), inches: num(v.inches), count: num(v.count), head: num(v.head), counted: num(v.counted),
-    what: str(v.what), as_of: str(v.as_of),
+    what: str(v.what), as_of: str(v.as_of), note: str(v.note), state: str(v.state),
     herd_lot_id: str(v.herd_lot_id), place_id: str(v.place_id), from_place_id: str(v.from_place_id), to_place_id: str(v.to_place_id),
     date: t.date, time: t.time, reason: '',
   }
@@ -137,6 +139,9 @@ export default function CorrectionActions({ event, children }: { event: Editable
       case 'cattle_moved': numKey('head'); refKey('herd_lot_id'); refKey('from_place_id'); refKey('to_place_id'); break
       case 'cattle_worked': numKey('head'); if (draft.what.trim() && draft.what !== str(v.what)) p.what = draft.what; refKey('herd_lot_id'); refKey('place_id'); break
       case 'cattle_counted': numKey('counted'); refKey('herd_lot_id'); refKey('place_id'); break
+      // Block 60: a note's words may change but never go blank; a water check's short note may be cleared.
+      case 'note': if (draft.note.trim() && draft.note.trim() !== str(v.note)) p.note = draft.note.trim(); refKey('herd_lot_id'); refKey('place_id'); break
+      case 'water_check': if (draft.state !== str(v.state)) p.state = draft.state; if (draft.note.trim() !== str(v.note)) p.note = draft.note.trim(); refKey('place_id'); break
     }
     if (draft.date && draft.time && (draft.date !== initial.date || draft.time !== initial.time)) p.ts = new Date(`${draft.date}T${draft.time}:00`).toISOString()
     return p
@@ -264,6 +269,14 @@ export default function CorrectionActions({ event, children }: { event: Editable
           {event.type === 'cattle_counted' && numInput('counted', 'Counted (head)', LIMITS.counted, { inputMode: 'numeric' })}
           {(event.type === 'cattle_moved' || event.type === 'cattle_worked' || event.type === 'cattle_counted') && refSelect('herd_lot_id', 'Bunch', 'lot')}
           {event.type === 'cattle_worked' && <label className={labelCls}>What was done<input name="what" type="text" maxLength={LIMITS.what.maxLen} value={draft.what} onChange={e => set('what', e.target.value)} className={inputCls} required /></label>}
+          {event.type === 'note' && <label className={`${labelCls} sm:col-span-2`}>Note<textarea name="note" rows={3} maxLength={LIMITS.note.maxLen} value={draft.note} onChange={e => set('note', e.target.value)} className={`${inputCls} py-2`} required data-audit="correction-note" /></label>}
+          {event.type === 'note' && refSelect('herd_lot_id', 'Bunch', 'lot')}
+          {event.type === 'water_check' && <label className={labelCls}>Water
+            <Select name="state" value={draft.state} onChange={e => set('state', e.target.value)} className={inputCls} data-audit="correction-state">
+              {WATER_STATES.map(st => <option key={st} value={st}>{WATER_WORDS[st]}</option>)}
+            </Select>
+          </label>}
+          {event.type === 'water_check' && <label className={labelCls}>Note<input name="note" type="text" maxLength={LIMITS.waterNote.maxLen} value={draft.note} onChange={e => set('note', e.target.value)} className={inputCls} data-audit="correction-note" /></label>}
           {event.type === 'cattle_moved' ? (<>{refSelect('from_place_id', 'From', 'place')}{refSelect('to_place_id', 'To', 'place')}</>) : refSelect('place_id', 'Place', 'place')}
           <label className={labelCls}>Work date<input name="date" type="date" value={draft.date} onChange={e => set('date', e.target.value)} className={inputCls} required /></label>
           <label className={labelCls}>Work time<input name="time" type="time" value={draft.time} onChange={e => set('time', e.target.value)} className={inputCls} required /></label>

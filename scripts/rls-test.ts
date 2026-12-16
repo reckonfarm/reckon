@@ -451,6 +451,79 @@ async function lotsChecks() {
 // own row is all the client policy shows), so the ranch scoping lives in the
 // route: the ranch comes from the caller's own membership row and nothing else.
 // These checks hit the API directly, never the page.
+// ── Block 60 — a note and a water check ride /api/log; membership is the scope ──
+// Runs after lotsChecks (D is a member of ranch A by then) and before anything
+// removes a member. Water that is not OK is read by lib/water.ts on the reader's
+// own client — the newest standing water_check per place — so the rows a member
+// can and cannot SELECT are exactly what their Today can and cannot show.
+async function noteWaterChecks() {
+  const a = fx.A!, b = fx.B!
+  const A = await userClient('A'), B = await userClient('B'), D = await userClient('D')
+  // lotsChecks ends by taking D off the ranch; D is put back for these checks and taken off again after them.
+  const { data: { user: dUser } } = await D.auth.getUser()
+  const { error: dJoin } = await admin.from('ranch_members').insert({ ranch_id: a.ranchId, user_id: dUser?.id ?? '', role: 'member' })
+  if (dJoin) { record('member D (hand)', '60: note and water checks — D could not be put on ranch A, nothing was read', false, dJoin.message); return }
+  const headOf = async () => ((await admin.from('herd_lots').select('head_count, place_id').eq('id', a.lotId).maybeSingle()).data as { head_count?: number; place_id?: string | null } | null)
+  const before = await headOf()
+  const idOf = (r: { json: Record<string, unknown> }) => String(((r.json.event ?? {}) as { id?: string }).id ?? '')
+  const newestAt = async (c: SupabaseClient, placeId: string) => {
+    const { data } = await c.from('events').select('id, user_id, payload').eq('type', 'water_check').eq('payload->>place_id', placeId).is('deleted_at', null).is('superseded_by', null).is('voided_at', null).order('ts', { ascending: false }).order('created_at', { ascending: false }).limit(1)
+    return ((data ?? [])[0] ?? null) as { id: string; user_id: string; payload: { state?: string } } | null
+  }
+
+  // Water: Dry at A's place, by A.
+  const dry = await api(A, '/api/log', { type: 'water_check', state: 'dry', place_id: a.placeId, note: 'float stuck' })
+  const dryId = idOf(dry)
+  const dp = ((dry.json.event ?? {}) as { payload?: Record<string, unknown> }).payload ?? {}
+  record('user A (owner)', '60: a water check lands as place, state and source — no bunch, no head', dry.status === 201 && dp.state === 'dry' && dp.place_id === a.placeId && dp.source === 'manual' && !('herd_lot_id' in dp) && !('head' in dp), `${dry.status} · ${JSON.stringify(dp)}`)
+  const noPlace = await api(A, '/api/log', { type: 'water_check', state: 'dry' })
+  const noState = await api(A, '/api/log', { type: 'water_check', state: 'murky', place_id: a.placeId })
+  record('user A (owner)', '60: a water check with no place, or an answer that is not one of the four, is refused in words', noPlace.status === 400 && noPlace.json.error === 'Pick the place you checked.' && noState.status === 400 && noState.json.error === 'Tap OK, Low, Dry or Frozen.', `${noPlace.status} "${String(noPlace.json.error)}" · ${noState.status} "${String(noState.json.error)}"`)
+
+  const dSees = await newestAt(D, a.placeId)
+  record('member D (hand)', '60: the SECOND member of the ranch reads the dry tank — it is on their Today', dSees?.id === dryId && dSees?.payload.state === 'dry', dSees ? `newest at the place: ${dSees.payload.state} (${dSees.id === dryId ? 'A\'s check' : 'another row'})` : 'D sees no water check at the place')
+  const bSees = await B.from('events').select('id').eq('type', 'water_check').eq('payload->>place_id', a.placeId)
+  const bPlace = await B.from('places').select('id').eq('id', a.placeId)
+  record('user B (other ranch)', '60: a member of another ranch sees neither the water check nor the place it names', (bSees.data ?? []).length === 0 && (bPlace.data ?? []).length === 0, `${(bSees.data ?? []).length} check(s) · ${(bPlace.data ?? []).length} place(s) visible to B`)
+
+  // B cannot clear A's tank by naming A's place: the row lands on B's ranch and A's newest is still Dry.
+  const forged = await api(B, '/api/log', { type: 'water_check', state: 'ok', place_id: a.placeId })
+  const forgedId = idOf(forged)
+  const { data: frow } = forgedId ? await admin.from('events').select('ranch_id').eq('id', forgedId).maybeSingle() : { data: null }
+  const aStill = await newestAt(A, a.placeId)
+  record('user B (other ranch)', '60: B recording OK at ranch A\'s place does NOT clear ranch A\'s dry tank', ((frow as { ranch_id?: string } | null) === null || (frow as { ranch_id?: string }).ranch_id === b.ranchId) && aStill?.id === dryId && aStill?.payload.state === 'dry',
+    `B's row landed on ${frow === null ? 'nothing' : (frow as { ranch_id?: string }).ranch_id === b.ranchId ? 'B\'s own ranch' : 'RANCH A'} · A's newest at the place: ${aStill?.payload.state ?? 'none'}`)
+  if (forgedId) await admin.from('events').delete().eq('id', forgedId)
+
+  // D records OK: the newest at the place is OK for everyone on the ranch — the only thing that clears it.
+  const ok = await api(D, '/api/log', { type: 'water_check', state: 'ok', place_id: a.placeId })
+  const aAfter = await newestAt(A, a.placeId)
+  record('member D (hand)', '60: OK recorded at that place by another member is what the owner reads next', ok.status === 201 && aAfter?.id === idOf(ok) && aAfter?.payload.state === 'ok', `${ok.status} · A's newest at the place: ${aAfter?.payload.state ?? 'none'}`)
+
+  // A note: words, corrected, deleted, put back — and nothing it could move has moved.
+  const note = await api(A, '/api/log', { type: 'note', note: 'Dry tank — check float' })
+  const noteId = idOf(note)
+  const empty = await api(A, '/api/log', { type: 'note', note: '   ' })
+  const zeroHead = await api(A, '/api/log', { type: 'cattle_worked', head: 0, what: 'checked float' })
+  record('user A (owner)', '60: a note saves with no place and no bunch; an empty note is refused in words; cattle work keeps its head rule', note.status === 201 && empty.status === 400 && empty.json.error === 'Write the note first.' && zeroHead.status === 400,
+    `note ${note.status} · empty ${empty.status} "${String(empty.json.error)}" · cattle work with 0 head ${zeroHead.status}`)
+  const fix = await api(A, `/api/activity/${noteId}/correct`, { note: 'Dry tank — check float, north side', reason: 'said which side' })
+  const fixId = idOf(fix)
+  const bFix = await api(B, `/api/activity/${fixId || noteId}/correct`, { note: 'B was here', reason: 'x' })
+  const del = await api(A, `/api/activity/${fixId}/delete`, null, 'DELETE')
+  const { data: gone } = fixId ? await admin.from('events').select('deleted_at').eq('id', fixId).maybeSingle() : { data: null }
+  const bRestore = await api(B, '/api/trash', { table: 'events', id: fixId })
+  const restore = await api(A, '/api/trash', { table: 'events', id: fixId })
+  const { data: backRow } = fixId ? await admin.from('events').select('deleted_at, payload').eq('id', fixId).maybeSingle() : { data: null }
+  const br = backRow as { deleted_at: string | null; payload: { note?: string } } | null
+  record('user A (owner)', '60: a note is fixed, deleted and put back by its own ranch', (fix.status === 200 || fix.status === 201) && !!fixId && del.status === 200 && !!(gone as { deleted_at?: string | null } | null)?.deleted_at && restore.status === 200 && !!br && br.deleted_at === null && br.payload.note === 'Dry tank — check float, north side',
+    `fix ${fix.status} · delete ${del.status} (${(gone as { deleted_at?: string | null } | null)?.deleted_at ? 'in the trash' : 'NOT in the trash'}) · put back ${restore.status} · stands as "${br?.payload.note ?? 'nothing'}"`)
+  record('user B (other ranch)', '60: B can neither fix nor put back ranch A\'s note', bFix.status >= 400 && bRestore.status >= 400, `fix ${bFix.status} · put back ${bRestore.status}`)
+  const after = await headOf()
+  record('user A (owner)', '60: a note and three water checks moved no head count and no bunch\'s place', !!before && !!after && before.head_count === after.head_count && (before.place_id ?? null) === (after.place_id ?? null), `head ${before?.head_count} → ${after?.head_count} · place ${before?.place_id ?? 'none'} → ${after?.place_id ?? 'none'}`)
+  await admin.from('ranch_members').delete().eq('ranch_id', a.ranchId).eq('user_id', dUser?.id ?? '')
+}
+
 async function activityChecks() {
   const a = fx.A!, b = fx.B!
   const A = await userClient('A'), B = await userClient('B')
@@ -617,6 +690,15 @@ async function setupChecks() {
   const wrote = await api(F, '/api/log', { type: 'rain', inches: 0.2 })
   const ev = (wrote.json.event ?? {}) as { ranch_id?: string }
   record('user F (new)', '31: F\'s first record lands, on F\'s own ranch', wrote.status === 201 && ev.ranch_id === r1?.ranch_id, `${wrote.status} · ranch ${ev.ranch_id === r1?.ranch_id ? 'F\'s' : ev.ranch_id ?? 'none'}`)
+  // Block 60: a ranch with NO cattle anywhere can still write a note — the head
+  // rule that sent the auditor to seven borrowed cows is not on this door.
+  {
+    const { count: fLots } = await admin.from('herd_lots').select('id', { count: 'exact', head: true }).eq('ranch_id', r1?.ranch_id ?? '')
+    const noted = await api(F, '/api/log', { type: 'note', note: 'Dry tank — check float' })
+    const ne = (noted.json.event ?? {}) as { ranch_id?: string; payload?: { note?: string; place_id?: unknown; herd_lot_id?: unknown } }
+    record('user F (new)', '60: a note saves on a ranch with zero cattle — words alone, no place, no bunch', fLots === 0 && noted.status === 201 && ne.ranch_id === r1?.ranch_id && ne.payload?.note === 'Dry tank — check float' && ne.payload?.place_id == null && ne.payload?.herd_lot_id == null,
+      `bunches on the ranch ${fLots} · ${noted.status} · ${noted.status === 201 ? JSON.stringify(ne.payload) : String(noted.json.error ?? '')}`)
+  }
   // Tidy: F's ranch (cascades the membership), F's rows, F.
   if (r1?.ranch_id) { await admin.from('events').delete().eq('user_id', fId); await admin.from('ranches').delete().eq('id', r1.ranch_id) }
   await admin.auth.admin.deleteUser(fId)
@@ -1737,6 +1819,7 @@ async function main() {
     await invitationChecks()    // Phase A2 — needs migration 049 and the routes on BASE
     await setupChecks()         // Block 31 — create_ranch, the one door; needs 075 (named RED without it)
     await lotsChecks()          // Block 4A — needs migration 050
+    await noteWaterChecks()     // Block 60 — a note and a water check; after lotsChecks (D is on ranch A)
     await activityChecks()      // Block 5A — the record's routes, ranch-scoped in the route
     await correctionChecks()    // Block 5B — needs migration 054 (skips without it)
     await placesChecks()        // Places slice 1 — needs migration 056 (route checks skip without it)

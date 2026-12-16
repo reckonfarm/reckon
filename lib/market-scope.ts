@@ -57,6 +57,10 @@ export interface SaleAge {
   /** Past FRESH_DAYS. The hero's price carries a short marker when this is true. */
   stale: boolean
   days: number
+  /** "Dec 10" — the sale's day, short. */
+  on: string
+  /** "today" · "yesterday" · "5 days ago" — the age alone, for a line that already names the barn and the day (Block 60). */
+  when: string
 }
 
 export function saleAge(barnTown: string, reportDate: string, nowMs: number = Date.now()): SaleAge {
@@ -70,6 +74,8 @@ export function saleAge(barnTown: string, reportDate: string, nowMs: number = Da
   return {
     days,
     stale,
+    on,
+    when,
     line: `${barnTown} last reported ${on} · ${when}${stale ? `, past the ${FRESH_DAYS}-day window` : ''}`,
   }
 }
