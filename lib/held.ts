@@ -132,7 +132,8 @@ export async function heldRead<T>(spec: HeldSpec, read: () => Promise<T>): Promi
 export function heldAge(readAt: string, holdSeconds: number, nowMs: number = Date.now()): string | null {
   // Block 65: the exact age decides whether to speak; ageWords rounds the words down, never up.
   const min = (nowMs - Date.parse(readAt)) / 60_000
-  if (!Number.isFinite(min) || min <= (holdSeconds * 2) / 60) return null
+  // Under a whole minute there is no age to say: "read 0 min ago" is not a sentence.
+  if (!Number.isFinite(min) || min < 1 || min <= (holdSeconds * 2) / 60) return null
   return `read ${ageWords(min)} ago`
 }
 /** Minutes since a copy was read — exact, so a threshold is judged on the real age; ageWords rounds the words down. */
