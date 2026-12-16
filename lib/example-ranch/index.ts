@@ -6,7 +6,7 @@ import type { ActivityRow, ActivityPage, ActivityFilters, Names, EventDetail } f
 import { ACTIVITY_TYPES, describeEvent, quantityOf, standingRows } from '@/lib/activity'
 import type { RanchView } from '@/lib/ranch-view'
 import { LOT_CLASS_LABELS, type LotClass } from '@/lib/herd'
-import { summarizeHay, sinceCount, type HayEntry, type HayLedger } from '@/lib/hay/queries'
+import { recentFeeding, summarizeHay, sinceCount, type HayEntry, type HayLedger } from '@/lib/hay/queries'
 import { hayNumber } from '@/lib/hay/explain'
 import type { TurnoutState } from '@/lib/hay/turnout'
 import type { PlaceRow } from '@/lib/places/rows'
@@ -128,7 +128,8 @@ export function exampleRanch(): ExampleRanch {
     hayEntries.push({ id: r.id, type: r.type as HayEntry['type'], ts: r.ts, bales, place_id: str(p.place_id), herd_lot_id: str(p.herd_lot_id), as_of: str(p.as_of) })
   }
   const entries = sinceCount(hayEntries).sort((a, b) => a.ts.localeCompare(b.ts))
-  const hay: HayLedger = { entries, summary: summarizeHay(entries) }
+  const feeding = recentFeeding(hayEntries)
+  const hay: HayLedger = { entries, feeding, summary: summarizeHay(entries, undefined, feeding) }
 
   const turnouts = standing(events).filter(r => r.type === 'turnout' && str(r.payload.date)).map(r => ({ id: r.id, date: str(r.payload.date)!, setAt: r.ts })).sort((a, b) => b.setAt.localeCompare(a.setAt))
   const upcoming = turnouts.find(t => t.date >= today) ?? null

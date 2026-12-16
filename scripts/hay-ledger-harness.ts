@@ -11,7 +11,7 @@
 // receive after the filter: the superseded line gone, its replacement present,
 // a void gone. Cutoffs are ranch days (America/Denver), never UTC.
 
-import { MAX_RUNOUT_DAYS, MIN_WINDOW_FEED_DAYS, NOT_ENOUGH_FEEDING, sinceCount, summarizeHay, type HayEntry } from '../lib/hay/queries'
+import { MAX_RUNOUT_DAYS, MIN_WINDOW_FEED_DAYS, NOT_ENOUGH_FEEDING, RATE_LOOKBACK_DAYS, recentFeeding, sinceCount, summarizeHay, type HayEntry } from '../lib/hay/queries'
 import { explainOnHand, hayNumber, howLongWithheld } from '../lib/hay/explain'
 import { LATE_DAYS, addDays, daysBetween, planToTurnout, worstStretch } from '../lib/hay/plan'
 
@@ -160,7 +160,7 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
     `${worst.balesPerDay} bales/day over ${worst.days} days · ${worst.from}–${worst.to} · full ${worst.full}`)
 
   const onHand = summarizeHay(ledger, JAN5).onHand!
-  const plan = planToTurnout({ turnout: '2027-05-15', onHand, entries: ledger }, JAN5)
+  const plan = planToTurnout({ turnout: '2027-05-15', onHand, feeding: ledger }, JAN5)
   if (plan.withheld) { check('the plan answers', false, `withheld ${plan.withheld}`) }
   else {
     // 65 fed days: 51 quiet-ish at 6 (306) + 14 cold at 14 (196) = 502 fed.
@@ -188,7 +188,7 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
 
   // The reaches case: the same winter against a stack that covers it.
   const big = summarizeHay([count('c2', '2026-11-01', '2026-11-01T18:00:00Z', 4000), ...feeds], JAN5).onHand!
-  const rich = planToTurnout({ turnout: '2027-05-15', onHand: big, entries: [count('c2', '2026-11-01', '2026-11-01T18:00:00Z', 4000), ...feeds] }, JAN5)
+  const rich = planToTurnout({ turnout: '2027-05-15', onHand: big, feeding: feeds }, JAN5)
   check('when the stack covers it, it says so with the margin and names no run-short day',
     !rich.withheld && rich.expected.reaches && rich.expected.runShort === null && rich.expected.spare === rich.onHand - rich.expected.needed,
     rich.withheld ? `withheld ${rich.withheld}` : `${rich.onHand} on hand vs ${rich.expected.needed} needed → ${rich.expected.spare} to spare`)
@@ -199,12 +199,14 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
   const NOV8 = new Date('2026-11-08T18:00:00Z').getTime()
   const c = count('c', '2026-11-01', '2026-11-01T18:00:00Z', 300)
   const five = ['2026-11-02', '2026-11-03', '2026-11-05', '2026-11-06', '2026-11-08'].map(d => fed(d, `${d}T18:00:00Z`, 8))
+  // CHANGED, Block 58b: the span starts at the first FEEDING (Nov 2), not at
+  // the count (Nov 1) — 7 days, was 8.
   const short = worstStretch([c, ...five], NOV8)!
-  check('a ledger shorter than fourteen days reports full:false — there is no worst fourteen days in it',
-    !short.full && short.days === 8 && short.bales === 40, `${short.bales} bales over ${short.days} days · full ${short.full}`)
+  check('feeding shorter than fourteen days reports full:false — there is no worst fourteen days in it',
+    !short.full && short.days === 7 && short.bales === 40, `${short.bales} bales over ${short.days} days · full ${short.full}`)
 
   const onHand = summarizeHay([c, ...five], NOV8).onHand!
-  const plan = planToTurnout({ turnout: '2027-05-15', onHand, entries: [c, ...five] }, NOV8)
+  const plan = planToTurnout({ turnout: '2027-05-15', onHand, feeding: five }, NOV8)
   check('and the answer still appears, before the run-out date is allowed to — flagged thin, with the count of days',
     !plan.withheld && plan.thin && plan.feedDays === 5 && !plan.rate.full,
     plan.withheld ? `withheld ${plan.withheld}` : `${plan.feedDays} feeding days · thin ${plan.thin} · rate full ${plan.rate.full}`)
@@ -223,10 +225,10 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
   const f = fed('f', '2026-11-02T18:00:00Z', 8)
   const w = (o: Parameters<typeof planToTurnout>[0]) => { const r = planToTurnout(o, NOW9); return r.withheld ?? 'answered' }
   const onHand = summarizeHay([c, f], NOW9).onHand!
-  check('no turnout date → it asks for the one thing only he can answer', w({ turnout: null, onHand, entries: [c, f] }) === 'no_turnout', w({ turnout: null, onHand, entries: [c, f] }))
-  check('a turnout already past → it asks for the next one, never plans backwards', w({ turnout: '2026-05-15', onHand, entries: [c, f] }) === 'turnout_past', w({ turnout: '2026-05-15', onHand, entries: [c, f] }))
-  check('no counted baseline → no on hand to compare against, and it says which', w({ turnout: '2027-05-15', onHand: null, entries: [c, f] }) === 'no_baseline', w({ turnout: '2027-05-15', onHand: null, entries: [c, f] }))
-  check('nothing fed → no rate of his own, so no number is invented', w({ turnout: '2027-05-15', onHand, entries: [c] }) === 'no_feeding', w({ turnout: '2027-05-15', onHand, entries: [c] }))
+  check('no turnout date → it asks for the one thing only he can answer', w({ turnout: null, onHand, feeding: [f] }) === 'no_turnout', w({ turnout: null, onHand, feeding: [f] }))
+  check('a turnout already past → it asks for the next one, never plans backwards', w({ turnout: '2026-05-15', onHand, feeding: [f] }) === 'turnout_past', w({ turnout: '2026-05-15', onHand, feeding: [f] }))
+  check('no counted baseline → no on hand to compare against, and it says which', w({ turnout: '2027-05-15', onHand: null, feeding: [f] }) === 'no_baseline', w({ turnout: '2027-05-15', onHand: null, feeding: [f] }))
+  check('nothing fed → no rate of his own, so no number is invented', w({ turnout: '2027-05-15', onHand, feeding: [] }) === 'no_feeding', w({ turnout: '2027-05-15', onHand, feeding: [] }))
 }
 
 {
@@ -333,6 +335,84 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
   check('Ranch reads the same verdict as the hay page: withheld → no days, no rate, the one line; answered → the same days',
     ranch.daysLeft === null && ranch.rate === null && ranch.withheld === NOT_ENOUGH_FEEDING && ranch5.daysLeft === 77 && ranch5.withheld === null,
     `withheld: days ${ranch.daysLeft} · "${ranch.withheld}" — answered: ${ranch5.daysLeft} days`)
+}
+
+{
+  // ── Block 58b: a count corrects the balance. It does not erase how fast we feed.
+  // The read, as getHayLedger assembles it: `entries` is the count and what
+  // came after (the balance); `feeding` is every standing feeding of the last
+  // RATE_LOOKBACK_DAYS (the rates). Dec 16, 2026, 11:00 AM on the ranch.
+  const NOW = new Date('2026-12-16T18:00:00Z').getTime()
+  const TURNOUT = '2027-05-15'
+  const left = (r: ReturnType<typeof summarizeHay>['runOut']) => (r.date ? r.daysLeft : null)
+  const day = (d: string, n: number, hm = '15:00') => fed(`f${d}${hm}`, `${d}T${hm}:00Z`, n)
+  const read = (all: HayEntry[]) => {
+    const entries = sinceCount(all), feeding = recentFeeding(all, NOW)
+    const summary = summarizeHay(entries, NOW, feeding)
+    return { entries, feeding, summary, old: summarizeHay(entries, NOW), plan: planToTurnout({ turnout: TURNOUT, onHand: summary.onHand, feeding }, NOW) }
+  }
+  const tenDays = Array.from({ length: 10 }, (_, i) => day(addDays('2026-12-06', i), 8))   // Dec 6–15, 8 a day
+  const today = count('k', '2026-12-16', '2026-12-16T14:00:00Z', 300)                      // 7:00 AM, before anyone opens the app
+
+  // 1 — ten days of feeding, then a count this morning, nothing fed after.
+  const one = read([...tenDays, today])
+  // 80 bales / 14 days; 300 ÷ (80/14) = 52.5 → 52 days.
+  check('58b-1: ten days of feeding, then a count today: on hand IS the count, and days-left shows from the ten days (was withheld)',
+    one.summary.onHand!.bales === 300 && one.summary.onHand!.fedSince.bales === 0 && left(one.summary.runOut) === 52 && one.summary.burnRate!.daysWithEntries === 10 && one.old.runOut.withheld === 'not_enough_feeding',
+    `on hand ${one.summary.onHand!.bales} · ${one.summary.runOut.date ? `${one.summary.runOut.daysLeft} days, fed on ${one.summary.burnRate!.daysWithEntries} of 14` : one.summary.runOut.withheld} · before this block: ${one.old.runOut.date ?? one.old.runOut.withheld}`)
+  check('58b-1: the equation is Block 58\'s to the bale, and the balance lists hold nothing from before the count',
+    explainOnHand(one.summary.onHand!).equation === '300 counted Wed, Dec 16, 2026, 7:00 AM + 0 added − 0 fed = 300 bales on hand' && one.summary.fed === null && one.entries.length === 1 && one.feeding.length === 10,
+    `"${explainOnHand(one.summary.onHand!).equation}" · since-count fed ${one.summary.fed?.bales ?? 'none'} · entries ${one.entries.length} · feeding ${one.feeding.length}`)
+
+  // 2 — the same, with one feeding after the count.
+  const two = read([...tenDays, today, day('2026-12-16', 8, '16:00')])
+  // 88 bales / 14 days over 11 days; 292 ÷ (88/14) = 46.45 → 46 days.
+  check('58b-2: one feeding after the count comes off it (292), and the rate reads all eleven days',
+    two.summary.onHand!.bales === 292 && two.summary.onHand!.fedSince.entries === 1 && two.summary.burnRate!.daysWithEntries === 11 && two.summary.burnRate!.bales === 88 && left(two.summary.runOut) === 46 && two.summary.fed!.days === 1,
+    `on hand ${two.summary.onHand!.bales} · ${two.summary.burnRate!.bales} bales on ${two.summary.burnRate!.daysWithEntries} of 14 · ${two.summary.runOut.date ? two.summary.runOut.daysLeft : two.summary.runOut.withheld} days`)
+
+  // 3 — a feeding before the count never moves the balance, whatever its size.
+  const sizes = [1, 8, 500, 100_000].map(n => read([...tenDays.slice(1), day('2026-12-06', n), today, day('2026-12-16', 8, '16:00')]).summary.onHand!.bales)
+  check('58b-3: a feeding before the count never changes on hand, whatever its size', sizes.every(b => b === 292), `on hand ${sizes.join(' · ')} with 1, 8, 500 and 100,000 bales fed ten days before the count`)
+
+  // 4 — the correction chain. The reader never receives a voided line or a
+  // superseded original; a correction arrives in the original's place.
+  const voided = read([...tenDays.slice(1), today])                                   // Dec 6 voided
+  const corrected = read([...tenDays.slice(1), day('2026-12-06', 2), today])          // Dec 6 corrected 8 → 2
+  check('58b-4: a voided feeding before the count is not in the rate; a corrected one counts as corrected, once',
+    voided.summary.burnRate!.bales === 72 && voided.summary.burnRate!.daysWithEntries === 9 && corrected.summary.burnRate!.bales === 74 && corrected.summary.burnRate!.entries === 10 && voided.summary.onHand!.bales === 300 && corrected.summary.onHand!.bales === 300,
+    `voided: ${voided.summary.burnRate!.bales} bales on ${voided.summary.burnRate!.daysWithEntries} days · corrected 8 → 2: ${corrected.summary.burnRate!.bales} bales, ${corrected.summary.burnRate!.entries} lines · on hand ${voided.summary.onHand!.bales} / ${corrected.summary.onHand!.bales}`)
+
+  // 5 — four feeding days in the window, a count in the middle: still withheld.
+  const four = read([day('2026-12-08', 8), day('2026-12-10', 8), count('m', '2026-12-11', '2026-12-11T18:00:00Z', 300), day('2026-12-13', 8), day('2026-12-15', 8)])
+  check('58b-5: feeding on 4 of the last 14 days with a count in the middle: still the one line, and on hand is the count less the two since',
+    four.summary.runOut.withheld === 'not_enough_feeding' && four.summary.burnRate!.daysWithEntries === 4 && four.summary.onHand!.bales === 284 && howLongWithheld(four.summary.runOut) === NOT_ENOUGH_FEEDING,
+    `runOut ${four.summary.runOut.date ?? four.summary.runOut.withheld} · ${four.summary.burnRate!.daysWithEntries} of 14 · on hand ${four.summary.onHand!.bales}`)
+
+  // 6 — a heavy fortnight that ended before the count.
+  const snap = Array.from({ length: 14 }, (_, i) => day(addDays('2026-11-10', i), 20))   // Nov 10–23, 20 a day
+  const light = Array.from({ length: 22 }, (_, i) => day(addDays('2026-11-24', i), 6))   // Nov 24 – Dec 15
+  const six = read([...snap, ...light, today])
+  const sixOld = worstStretch(six.entries, NOW)
+  check('58b-6: the worst stretch is the heavy fortnight that ended before the count — and the plan is worked at it against the counted balance',
+    !six.plan.withheld && six.plan.rate.full && six.plan.rate.balesPerDay === 20 && six.plan.rate.from === '2026-11-10' && six.plan.rate.to === '2026-11-23' && six.plan.onHand === 300 && six.plan.feedDays === 36 && !six.plan.thin && sixOld === null,
+    six.plan.withheld ? `withheld ${six.plan.withheld}` : `${six.plan.rate.balesPerDay} bales/day · ${six.plan.rate.from}–${six.plan.rate.to} · full ${six.plan.rate.full} · on hand ${six.plan.onHand} · ${six.plan.feedDays} feeding days · before this block: ${sixOld ? sixOld.balesPerDay : 'no feeding to plan at'}`)
+  // The domain starts at the first feeding, not the count; fewer than 14 days stays honest.
+  const young = read([count('old', '2026-11-01', '2026-11-01T18:00:00Z', 900), ...tenDays.slice(4), today])   // six days, Dec 10–15, and a November count
+  check('58b-6: fewer than 14 days of feeding is full:false whatever counts sit before it — measured from the first feeding',
+    !young.plan.withheld && !young.plan.rate.full && young.plan.rate.from === '2026-12-10' && young.plan.rate.days === 7 && young.plan.rate.bales === 48 && young.plan.thin && young.plan.feedDays === 6,
+    young.plan.withheld ? `withheld ${young.plan.withheld}` : `${young.plan.rate.bales} bales over ${young.plan.rate.days} days from ${young.plan.rate.from} · full ${young.plan.rate.full} · thin ${young.plan.thin}`)
+
+  // 7 — a back-dated count (logged today FOR Dec 12: the day rule).
+  const back = read([...tenDays, count('b', '2026-12-12', '2026-12-16T14:00:00Z', 300)])
+  // Dec 12–15 come off (32); the rate is the same ten days as case 1.
+  check('58b-7: a back-dated count cuts the balance by its day (300 − 32 = 268) and the rate reads the same ten days',
+    back.summary.onHand!.baseline.cut === 'day' && back.summary.onHand!.bales === 268 && back.summary.burnRate!.bales === 80 && back.summary.burnRate!.daysWithEntries === 10 && left(back.summary.runOut) === 46 && !back.plan.withheld && back.plan.rate.bales === 80,
+    `cut ${back.summary.onHand!.baseline.cut} · on hand ${back.summary.onHand!.bales} · ${back.summary.burnRate!.bales} bales on ${back.summary.burnRate!.daysWithEntries} of 14 · ${back.summary.runOut.date ? back.summary.runOut.daysLeft : back.summary.runOut.withheld} days`)
+
+  // The look-back is one constant, and it is a ranch-day edge.
+  const edge = recentFeeding([day(addDays('2026-12-16', -(RATE_LOOKBACK_DAYS - 1)), 5), day(addDays('2026-12-16', -RATE_LOOKBACK_DAYS), 5), today], NOW)
+  check(`the rates read ${RATE_LOOKBACK_DAYS} ranch days of feeding and no further; a count is never in the list`, RATE_LOOKBACK_DAYS === 180 && edge.length === 1 && edge[0].type === 'hay_fed', `${edge.length} of 2 feedings kept`)
 }
 
 console.log(failures === 0 ? '\nhay-ledger-harness: all checks pass' : `\nhay-ledger-harness: ${failures} FAILED`)

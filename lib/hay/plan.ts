@@ -16,7 +16,8 @@ import { MIN_FEED_DAYS, type HayEntry, type OnHand } from './queries'
 //    two targets.
 //
 //  * THE RATE COMES FROM HIS OWN LEDGER — his worst sustained fourteen days
-//    this winter, not climatology and not a new data source. Planning at the
+//    of recorded feeding (the last RATE_LOOKBACK_DAYS, on either side of a
+//    count — Block 58b), not climatology and not a new data source. Planning at the
 //    trailing average is planning for an average winter, which is not what the
 //    hay has to survive.
 //
@@ -70,26 +71,31 @@ export interface Stretch {
 }
 
 /**
- * The heaviest sustained feeding in the ledger: the WORST_WINDOW_DAYS window
- * with the most bales in it, anywhere between the first line and today. Quiet
- * days inside a window count as zero — that is what "sustained" means, and it
- * is why the answer is not simply the busiest day.
+ * The heaviest sustained feeding he has recorded: the WORST_WINDOW_DAYS window
+ * with the most bales in it, anywhere between the first feeding handed in and
+ * today. Quiet days inside a window count as zero — that is what "sustained"
+ * means, and it is why the answer is not simply the busiest day.
  *
- * When the ledger does not yet span a full window there is no worst fourteen
+ * Block 58b: it is handed the ledger's `feeding` (the last RATE_LOOKBACK_DAYS,
+ * before the count or after it), so a heavy fortnight that ended before he
+ * recounted is still the one he plans at. A count is not a feeding and is not
+ * read here.
+ *
+ * When the feeding does not yet span a full window there is no worst fourteen
  * days to find, so the rate is measured over everything there is and `full`
  * is false. The caller must say so rather than dress it up.
  */
-export function worstStretch(entries: HayEntry[], nowMs: number = Date.now()): Stretch | null {
-  const fed = entries.filter(e => e.type === 'hay_fed')
+export function worstStretch(feeding: HayEntry[], nowMs: number = Date.now()): Stretch | null {
+  const fed = feeding.filter(e => e.type === 'hay_fed')
   if (fed.length === 0) return null
 
   const perDay = new Map<string, number>()
   for (const e of fed) perDay.set(dayKey(e.ts), (perDay.get(dayKey(e.ts)) ?? 0) + e.bales)
 
   const today = todayKey(nowMs)
-  // The domain starts at the first line of ANY kind — a count then a week of
-  // feeding is a week of ledger, not a week of feeding history.
-  const first = entries.reduce((a, e) => (dayKey(e.ts) < a ? dayKey(e.ts) : a), today)
+  // The domain starts at the first FEEDING, never at a count (58b): a count
+  // this morning does not start the winter over.
+  const first = fed.reduce((a, e) => (dayKey(e.ts) < a ? dayKey(e.ts) : a), today)
   const span = daysBetween(first, today) + 1
 
   const sum = (fromKey: string, toKey: string) => {
@@ -177,18 +183,18 @@ export interface HayPlan {
  * on hand — and, when short, the day the stack runs out.
  */
 export function planToTurnout(
-  input: { turnout: string | null; onHand: OnHand | null; entries: HayEntry[] },
+  input: { turnout: string | null; onHand: OnHand | null; feeding: HayEntry[] },
   nowMs: number = Date.now(),
 ): HayPlan | { withheld: PlanWithheld } {
-  const { turnout, onHand, entries } = input
+  const { turnout, onHand, feeding } = input
   if (!turnout) return { withheld: 'no_turnout' }
   const today = todayKey(nowMs)
   if (daysBetween(today, turnout) <= 0) return { withheld: 'turnout_past' }
   if (!onHand) return { withheld: 'no_baseline' }
-  const rate = worstStretch(entries, nowMs)
+  const rate = worstStretch(feeding, nowMs)
   if (!rate || rate.balesPerDay <= 0) return { withheld: 'no_feeding' }
 
-  const feedDays = new Set(entries.filter(e => e.type === 'hay_fed').map(e => dayKey(e.ts))).size
+  const feedDays = new Set(feeding.filter(e => e.type === 'hay_fed').map(e => dayKey(e.ts))).size
   return {
     turnout,
     onHand: onHand.bales,
