@@ -2,6 +2,8 @@ import SiteHeader from '@/app/components/SiteHeaderServer'
 import { createClient } from '@/lib/supabase-server'
 import { createServiceClient } from '@/lib/supabase'
 import { inviteForToken } from '@/lib/invitations'
+import { headers } from 'next/headers'
+import { inAppName, isInAppBrowser, phonePlatform } from '@/lib/phone'
 import InviteLanding from './InviteLanding'
 
 // ─── /invite/[token] — where an invitation link lands (Phase A2) ─────────────
@@ -16,11 +18,14 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   const { token } = await params
   const [view, supabase] = await Promise.all([inviteForToken(createServiceClient(), token), createClient()])
   const { data: { user } } = await supabase.auth.getUser()
+  // Block 62 (ruling 1): read on the server, so inside another app's browser the card is the first paint.
+  const ua = (await headers()).get('user-agent') ?? ''
+  const inApp = isInAppBrowser(ua) ? { app: inAppName(ua), platform: phonePlatform(ua) } : null
   return (
     <>
       <SiteHeader />
       <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-        <InviteLanding token={token} view={view} signedInEmail={user?.email?.toLowerCase() ?? null} />
+        <InviteLanding token={token} view={view} signedInEmail={user?.email?.toLowerCase() ?? null} inApp={inApp} />
       </main>
     </>
   )

@@ -1,3 +1,4 @@
+import FirstRecordLine from '@/app/components/FirstRecordLine'
 import type { Metadata } from 'next'
 import LedgerStamp from '@/app/components/LedgerStamp'
 import { ledgerThrough } from '@/lib/ledger-through'
@@ -508,6 +509,8 @@ export async function DashboardShell({
         {today && user && (
           <div className="mb-4 space-y-3 lg:col-start-1" data-audit="morning-top" data-county-source={morning?.source ?? 'none'}>
             <h1 className="sr-only">Today</h1>
+            {/* Block 62 (ruling 4): one line for a person who has recorded nothing; gone at his first record. */}
+            <Suspense fallback={null}><FirstRecordLine supabase={supabase} userId={user.id} /></Suspense>
             <Suspense fallback={null}><LiveJobCard /></Suspense>
             {selectedCounty && (
               <Suspense fallback={null}>

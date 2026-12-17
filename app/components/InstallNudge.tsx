@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation'
 import BottomSheet from './BottomSheet'
 import { IosSteps, AndroidSteps } from './install-art'
 import { trackEvent } from '@/lib/analytics'
-import { isInAppBrowser, isStandalone, phonePlatform, type PhonePlatform } from '@/lib/phone'
+import { isInAppBrowser, isStandalone, phonePlatform, PHONE_PATH, type PhonePlatform } from '@/lib/phone'
 import { earned, noteCheck, noteDay, noteDismissed, noteInstalled, noteSave, quiet, type Moments } from '@/lib/install-moments'
 import { useOutbox } from '@/lib/outbox'
 import { useRecordSheetOpen } from '@/lib/record-sheet-state'
@@ -71,7 +71,8 @@ export default function InstallNudge() {
   // Offer the ask a beat after a moment, if the phone has earned it and
   // nothing that outranks it is on screen.
   const consider = (m: Moments) => {
-    if (standalone.current || open) return
+    // Block 62: the after-joining screen is the ask itself — never a sheet over it.
+    if (standalone.current || open || pathname === PHONE_PATH) return
     if (!earned(m, signedIn) || quiet(m)) return
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => {
@@ -115,7 +116,7 @@ export default function InstallNudge() {
   // An Undo or a record sheet outranks the ask: the sheet steps aside while
   // either is up and comes back when it is gone. Read at paint time, not held
   // in state: the browser's prompt is there or it is not.
-  const visible = open && !undoOwns && !sheetOpen
+  const visible = open && !undoOwns && !sheetOpen && pathname !== PHONE_PATH
   const canPrompt = typeof window !== 'undefined' && !!window.__dlInstall
   if (!platform && !canPrompt) return null
 

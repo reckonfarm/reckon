@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { PHONE_PATH } from '@/lib/phone'
 
 // ─── Bottom tab bar (Block 6A; Record joined it in Block 11) ──────────────────
 // Four labeled destinations — Today · Ranch · Markets · Weather — and Record.
@@ -41,7 +42,7 @@ const TABS: Tab[] = [
 
 export default function BottomTabBar() {
   const pathname = usePathname()
-  if (pathname.startsWith('/signin') || pathname.startsWith('/auth')) return null
+  if (pathname.startsWith('/signin') || pathname.startsWith('/auth') || pathname === PHONE_PATH) return null   // Block 62: the three steps are one screen with one way on
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-cream border-t border-forest-green/10 pb-safe" aria-label="Primary" data-audit="bottom-bar">
       <div className="flex items-stretch">
