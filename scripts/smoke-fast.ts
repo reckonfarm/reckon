@@ -315,9 +315,9 @@ async function main() {
         const row = rows?.[0] ?? null
         const kept = sent && json?.ok === true && !!row && row.page_path === '/ranch/cattle'
         const mail = json?.mail ?? {}
-        const subjectOk = (mail.subject ?? '').startsWith(`[Dryline feedback] ${ranchName} — `) && /off by one/.test(mail.subject ?? '')
+        const subjectOk = (mail.subject ?? '').startsWith(`[TEST] [Dryline feedback] ${ranchName} — `) && /off by one/.test(mail.subject ?? '')
         const off = mail.state === 'off'
-        record('53 (ruling 1): Tell PK, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject',
+        record('53 (ruling 1): Tell PK, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject — a suite\'s mail starts "[TEST] "',
           kept && (off || (mail.state === 'sent' && !!mail.id && subjectOk)),
           `"Sent. PK will read it." on screen ${sent} · route ${res?.status() ?? 'no answer'} · row ${row ? `page ${row.page_path}` : 'none'} · mail ${mail.state ?? 'not reported'}${mail.id ? ` · provider id ${mail.id}` : ''}${mail.subject ? ` · subject "${mail.subject}"` : ''} · role on the ranch: ${mem?.role ?? '?'}${off ? ' · GAP: mail is switched off on this BASE (EMAILS_DISABLED) — the row is proven, the send is NOT proven end to end' : ''}`)
         if (row) await admin.from('feedback').delete().eq('id', row.id)
