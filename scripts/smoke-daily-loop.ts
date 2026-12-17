@@ -742,8 +742,10 @@ async function main() {
       // Block 52: the card is on Ranch › The record. Read where it is, or zero rows proves nothing.
       await page.goto(SINCE, { waitUntil: 'domcontentloaded' })
       const cardA = await page.locator('[data-audit="ranch-since"] [data-audit="since-row"], [data-audit="ranch-since"] [data-audit="since-empty"]').first().waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
-      const ownRows = await page.locator('[data-audit="since-row"]').count()
-      record('2E: A does not see A\'s own entries as news', cardA && ownRows === 0, cardA ? `since rows on A's Ranch › The record: ${ownRows}` : 'the since-card did not paint on Ranch › The record — nothing read')
+      // B has just fed on this ranch, and that IS news to A. The claim is about A's OWN rows, so each row is read for who it names.
+      const sinceA = (await page.locator('[data-audit="since-row"]').evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/g, ' ').trim())))
+      const ownRows = sinceA.filter(t => /Smoke A/.test(t)).length
+      record('2E: A does not see A\'s own entries as news', cardA && ownRows === 0, cardA ? `since rows on A's Ranch › The record: ${sinceA.length}, naming A: ${ownRows}${sinceA.length ? ` · ${sinceA.map(t => `"${t.slice(0, 70)}"`).join(' · ')}` : ''}` : 'the since-card did not paint on Ranch › The record — nothing read')
       if (process.env.DEBUG_2E) console.log(`   [2E debug] ${new Date().toISOString()} before goto, B last_seen_at =`, JSON.stringify((await admin.from('ranch_members').select('last_seen_at').eq('user_id', userIdB).maybeSingle()).data))
       await pageB.goto(SINCE, { waitUntil: 'domcontentloaded' })
       await pageB.getByText('Recorded since you checked').waitFor({ timeout: 20_000 }).catch(() => {})
@@ -3115,8 +3117,8 @@ async function main() {
       // Block 38: no map in Record at all, and the row of actions is the FIRST thing in the picker.
       const maps = await page.locator('[data-audit="record-picker"] .leaflet-container, [data-audit="record-place-chips"]').count()
       const firstChild = await page.locator('[data-audit="record-picker"] > *').first().getAttribute('data-audit').catch(() => null)
-      record('12.2/38: Record opens straight to the actions — Feed · Move · Count · Rain · Work · Place, each icon with its word, nothing above them and no map — Preg check · Count hay · Add bales as words below, and Place offers the three ways to mark ground',
-        rowWords.join(',') === 'Feed,Move,Count,Rain,Work,Place' && rowIcons === 6 && rare.join(',') === 'Preg check,Count hay,Add bales to a stack' && groundLinks === 3 && maps === 0 && firstChild === 'record-actions',
+      record('12.2/38: Record opens straight to the actions — Feed · Move · Count · Rain · Work · Place, each icon with its word, nothing above them and no map — Note · Water · Preg check · Count hay · Add bales as words below, and Place offers the three ways to mark ground',
+        rowWords.join(',') === 'Feed,Move,Count,Rain,Work,Place' && rowIcons === 6 && rare.join(',') === 'Note,Water,Preg check,Count hay,Add bales to a stack' && groundLinks === 3 && maps === 0 && firstChild === 'record-actions',
         `row [${rowWords.join(', ')}] icons ${rowIcons} · rare [${rare.join(', ')}] · ground ${groundLinks} · maps ${maps} · first in the picker: ${firstChild}`)
       await page.keyboard.press('Escape').catch(() => {})   // Block 26c: no Close button — the pull-down, the dim, or Escape
 
@@ -4162,7 +4164,7 @@ async function main() {
       const off20 = await watchStates(page, 'Sent', 4_000, 'Fed 4 bales')
       const queued20 = (await outbox(page)).find(i => (i.body as { bales?: number }).bales === 4 && (i.body as { place_id?: string }).place_id === p20!.id)
       record('38: location and network off — Record opens straight to the actions, every one on one screen with no scrolling and no map, and a feeding saves to the outbox with the bunch\'s place',
-        cached && tiles === 6 && rare === 3 && maps === 0 && oneScreen && whereOff === p20!.id && off20[0] === 'Saved' && !off20.includes('Sent') && !!queued20,
+        cached && tiles === 6 && rare === 5 && maps === 0 && oneScreen && whereOff === p20!.id && off20[0] === 'Saved' && !off20.includes('Sent') && !!queued20,
         `cached ${cached} · tiles ${tiles} · rare ${rare} · maps ${maps} · one screen ${oneScreen} (panel ${fits.scroll}/${fits.client}, row bottom ${rowBox ? Math.round(rowBox.y + rowBox.height) : '?'} of ${vh}) · where ${whereOff === p20!.id ? 'the bunch\'s place' : whereOff || 'blank'} · [${off20.join(' → ')}] · queued with the place ${!!queued20}${rawSeen()}`)
       await page.context().setOffline(false)
       await watchStates(page, 'Sent', 45_000, 'Fed 4 bales')
@@ -4203,9 +4205,11 @@ async function main() {
       // Inside the pasture.
       await page.context().grantPermissions(['geolocation'], { origin: BASE }).catch(() => {})
       await page.context().setGeolocation({ latitude: 46.955, longitude: -110.15, accuracy: 5 })
-      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
+      // Block 52 moved the map to Ranch › Ground: its Locate is read where the map is, then Record on Today.
+      await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       const mapLocate = await page.locator('[data-audit="map-locate"]').waitFor({ timeout: 20_000 }).then(() => 1).catch(() => 0)
       const note = await page.locator('[data-audit="locate-note"]').count()
+      await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       await recordControl(page).click()
       await page.locator(`[data-audit="record-picker"][data-under-fix="${pas.id}"]`).waitFor({ timeout: 15_000 }).catch(() => {})
       const inText = ((await hereLine.innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
@@ -4218,7 +4222,7 @@ async function main() {
       const rowBox = boxes.row, lineBox = boxes.line
       record('S2: standing in a pasture, Record says so in one line under the row — the pasture and the fix\'s age — and the map keeps its Locate, the sentence under it gone',
         mapLocate === 1 && note === 0 && inPlace === pas.id && new RegExp(`In ${pas.name}`).test(inText) && /fix (just now|\d+ s ago|\d+ min ago)/.test(inText) && !!rowBox && !!lineBox && lineBox.y >= rowBox.y + rowBox.height,
-        `map Locate ${mapLocate} · note ${note} · line "${inText}" · place ${inPlace === pas.id ? 'the pasture' : inPlace} · below the row ${!!rowBox && !!lineBox && lineBox.y >= rowBox.y + rowBox.height}`)
+        `map Locate on Ranch › Ground ${mapLocate} · note ${note} · line "${inText}" · place ${inPlace === pas.id ? 'the pasture' : inPlace} · below the row ${!!rowBox && !!lineBox && lineBox.y >= rowBox.y + rowBox.height}`)
       // Count offers the count INTO it, and the plain count is still beneath.
       await page.locator('[data-audit="tile-cattle_counted"]').click()
       const into = page.locator('[data-audit="count-into"]')
@@ -4551,6 +4555,11 @@ async function main() {
       record('3c: "Opens become a new bunch" shows the two bunches it makes — name · class · head each — and one bunch when off; the explaining sentence is gone', on && twoLines === 2 && /3c bunch · Cows · 26 head/.test(keep) && /· 4 head$/.test(made) && sentence === 0 && oneLine === 1, `on ${on} · lines ${twoLines} → off ${oneLine} · keeps "${keep}" · makes "${made}" · sentence ${sentence}`)
       await page.keyboard.press('Escape').catch(() => {})
       await page.locator('[data-audit="record-throw-away"]').click({ timeout: 2_000 }).catch(() => {})
+      // The tally's count has to have landed before its bunch is deleted: deleted first, the count is
+      // refused for good ("That bunch is not on your ranch.") and rides the phone into every later section.
+      let left3c = -1
+      for (let i = 0; i < 60; i++) { left3c = (await outbox(page)).filter(o => o.state !== 'synced').length; if (left3c === 0) break; await page.waitForTimeout(1_000) }
+      record('3c: the tally\'s count has been sent before the section deletes its bunch', left3c === 0, left3c === 0 ? 'nothing unsent on the phone' : `${left3c} still unsent after 60 s — the bunch is deleted anyway, and what is left is named below`)
       await admin.from('herd_lots').delete().eq('id', lot3c)
       // 6. the Weather switch paints the row it adds.
       await page.goto(`/ranch/places/${placeId}#edit`, { waitUntil: 'domcontentloaded' })
@@ -4595,10 +4604,11 @@ async function main() {
         const { data: cm } = await admin.from('ranch_members').select('ranch_id, role').eq('user_id', cu!.user!.id)
         const { data: cr } = cm?.[0] ? await admin.from('ranches').select('name, home_county_fips').eq('id', cm[0].ranch_id).maybeSingle() : { data: null }
         await pc.locator('header [data-audit="account-button"]').waitFor({ timeout: 20_000 }).catch(() => {})
-        const headerText = ((await pc.locator('main').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
+        // The ranch's name is painted in the header (Block 56A), so it is read there.
+        const headerText = ((await pc.locator('header [data-audit="header-ranch"]').first().waitFor({ timeout: 20_000 }).then(() => pc.locator('header [data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
         record('31: name it, pick a county, and you land on Today with an empty ranch you own — county set on the ranch',
           pc.url().replace(BASE, '').startsWith('/today') && (cm ?? []).length === 1 && cm![0].role === 'owner' && (cr as { name?: string; home_county_fips?: string } | null)?.name === `${PREFIX} New ranch` && (cr as { home_county_fips?: string } | null)?.home_county_fips === '30027' && headerText.includes(`${PREFIX} New ranch`),
-          `${pc.url().replace(BASE, '')} · ${err ? `error "${err}"` : ''} memberships ${(cm ?? []).length} · role ${cm?.[0]?.role} · ranch "${(cr as { name?: string } | null)?.name}" county ${(cr as { home_county_fips?: string } | null)?.home_county_fips}`)
+          `${pc.url().replace(BASE, '')} · ${err ? `error "${err}"` : ''} memberships ${(cm ?? []).length} · role ${cm?.[0]?.role} · ranch "${(cr as { name?: string } | null)?.name}" county ${(cr as { home_county_fips?: string } | null)?.home_county_fips} · header says "${headerText}"`)
         // Again with the same account: the screen is gone (Today), and the door refuses.
         await pc.goto('/setup', { waitUntil: 'domcontentloaded' })
         const backTo = await landed()
