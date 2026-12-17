@@ -124,7 +124,10 @@ export function somethingWrongEmail(p: SomethingWrongParams): { subject: string;
     '— What the screen said —',
     p.screenText || '(nothing painted, or the sheet was all there was)',
   ].join('\n')
-  return { subject: `[Dryline feedback] ${p.ranchName ? `${p.ranchName} — ` : ''}${said}`, body }
+  // A suite's own words start "SMOKE-": its mail says so in front, and nothing
+  // else about it changes, so PK can tell a run from a hand at a glance.
+  const test = p.words.startsWith('SMOKE-') ? '[TEST] ' : ''
+  return { subject: `${test}[Dryline feedback] ${p.ranchName ? `${p.ranchName} — ` : ''}${said}`, body }
 }
 
 // Answers with the provider's own id for the mail and the subject it was given;
