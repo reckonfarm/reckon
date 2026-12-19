@@ -97,6 +97,14 @@ export interface BunchRow {
   cull: boolean
   /** The bunch's sales at his barn, oldest first — every one it has; a surface takes the last six or eight. */
   dots: Dot[]
+  /** Block 74 (F-039): the row the worth was priced from — "550–600 lb · 79 head", or "class average · 79 head" with no row in the bracket. Null unpriced. */
+  pricedFrom: string | null
+}
+
+/** "550–600 lb · 79 head" — the bracket a worth was priced from and the head sold in it. */
+export function pricedFromWords(source: { bracket?: { lo: number; hi: number } | null; head_count: number | null }): string {
+  const row = source.bracket ? `${source.bracket.lo.toLocaleString('en-US')}–${source.bracket.hi.toLocaleString('en-US')} lb` : 'class average'
+  return source.head_count != null ? `${row} · ${source.head_count.toLocaleString('en-US')} head` : row
 }
 
 export function bunchDetail(lot: Lot): string {
@@ -111,7 +119,7 @@ export function bunchDetail(lot: Lot): string {
 export function bunchRow(lot: Lot, v: LotValuation | undefined, barn: RankedBarn | null, history: SaleReport[] | null): BunchRow {
   const base: BunchRow = {
     lotId: lot.id, name: lotLabel(lot), detail: bunchDetail(lot),
-    value: null, thin: false, reason: v?.reason ?? 'No price', move: null, since: null, asOf: null, unit: null, price: null, cull: false, dots: [],
+    value: null, thin: false, reason: v?.reason ?? 'No price', move: null, since: null, asOf: null, unit: null, price: null, cull: false, dots: [], pricedFrom: null,
   }
   const s = v?.source
   if (!v || v.value == null || !s || !barn) return base
@@ -126,6 +134,7 @@ export function bunchRow(lot: Lot, v: LotValuation | undefined, barn: RankedBarn
     move: comparable ? v.value - before!.m.value : null,
     since: comparable ? before!.report.report_date : null,
     dots,
+    pricedFrom: pricedFromWords(s),
   }
 }
 

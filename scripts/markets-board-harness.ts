@@ -44,6 +44,8 @@ const r = bunchRow(L, v, A, history)
 check('the move is against the sale before that sold this bracket: $400 vs $410 on Dec 3 = −$10,350', r.move === -10_350 && r.since === '2026-12-03', `${r.move} since ${r.since}`)
 check('the dots are his barn\'s sales of this class and bracket, oldest first — a week with no steers is no dot, a thin sale is an open one', r.dots.map(d => d.date).join() === '2026-11-19,2026-12-03,2026-12-10' && r.dots[0].thin && !r.dots[2].thin, r.dots.map(d => `${d.date}${d.thin ? '°' : ''}`).join(' '))
 
+// Block 74 (F-039): the worth names the row it was priced from.
+check('the worth names the bracket it was priced from and the head sold in it', /^550–600 lb · \d[\d,]* head$/.test(r.pricedFrom ?? '') && r.pricedFrom === `550–600 lb · ${v.source?.head_count?.toLocaleString('en-US')} head`, r.pricedFrom ?? 'null')
 const noWeight = lot({ id: 'L2', avg_weight: null })
 const est2 = estimateHerd({ lots: [L, noWeight] }, resolved([A]), history)
 const rows2 = [bunchRow(L, est2.perLot[0], A, history), bunchRow(noWeight, est2.perLot[1], A, history)]
