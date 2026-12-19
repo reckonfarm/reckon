@@ -23,6 +23,7 @@ export interface UpcomingDeadline {
   deadline_type:   string
   deadline_date:   string        // ISO 'YYYY-MM-DD'
   daysUntil:       number        // ≥ 0 (today = 0); never negative
+  year?:           number        // the row's program year — for LFP, the year of the loss
   source:          string
   as_of:           string | null
 }
@@ -101,6 +102,9 @@ export function isDeadlineLoud(result: UpcomingDeadlinesResult): boolean {
 export async function getUpcomingDeadlines(
   countyFips: string,
   crops?: string[] | null,
+  // The day the list is for. The shell passes the day its page is drawn for, so the
+  // deadline card and the LFP card can never disagree about what is still open.
+  today: string = new Date().toISOString().slice(0, 10),
 ): Promise<UpcomingDeadlinesResult> {
   try {
     const db = createServiceClient()
@@ -121,7 +125,6 @@ export async function getUpcomingDeadlines(
 
     // 2) Upcoming deadlines for this state — statewide rows + this county's overrides —
     //    dated today-or-later only (the "next occurrence ≥ today" rule), soonest first.
-    const today = new Date().toISOString().slice(0, 10)   // server date, date-only
     const { data, error } = await db
       .from('rma_deadlines')
       .select('county_fips, crop_or_program, deadline_type, deadline_date, crop_year, source, as_of')
@@ -182,6 +185,7 @@ export async function getUpcomingDeadlines(
       deadline_type:   r.deadline_type,
       deadline_date:   r.deadline_date,
       daysUntil:       daysBetween(today, r.deadline_date),   // ≥ 0 (filtered ≥ today)
+      year:            r.crop_year,
       source:          r.source,
       as_of:           r.as_of,
     }))

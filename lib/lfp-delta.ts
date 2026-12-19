@@ -30,7 +30,9 @@ interface SnapRow {
   result:                  { currentD2Streak?: number } | null
 }
 
-export async function getLfpDelta(fips: string): Promise<LfpDelta | null> {
+// `lossYear` (Block 61): the year the card asking is about. The newest week is taken
+// from THAT year's snapshots, so a card about 2026 never reports a 2027 week.
+export async function getLfpDelta(fips: string, lossYear: number): Promise<LfpDelta | null> {
   try {
     const db = createServiceClient()
     const paddedFips = fips.padStart(5, '0')
@@ -40,6 +42,7 @@ export async function getLfpDelta(fips: string): Promise<LfpDelta | null> {
       .from('lfp_eligibility_snapshots')
       .select('week_date, program_year, grazing_start, ref_estimate_100hd_beef, capture_source, result')
       .eq('fips', paddedFips)
+      .eq('program_year', lossYear)
       .order('week_date', { ascending: false })
       .limit(1)
       .maybeSingle()

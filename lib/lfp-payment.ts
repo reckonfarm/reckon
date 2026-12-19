@@ -11,8 +11,16 @@
 // The published rates are the raw monthly feed cost (= AU_equivalent × monthly value of forage).
 // Source: 1-LFP Amendment 7 ¶56 C, example: $29.34 × 100 head = $2,934 → × 0.60 = $1,760.
 //
-// 2026 daily AU feed rate: $35.66 ÷ 30 = $1.18867/day
-// Source: Official 2026 LFP Payment Rates table (FSA fact sheet, May 2026)
+// 2026 rates: FSA Notice LFP-7, "2026 LFP Payment Rates", dated April 22, 2026 —
+// https://www.fsa.usda.gov/Internet/FSA_Notice/lfp_7.pdf (read Dec 19, 2026: every
+// per-head rate below matches its table 2C). The notice prints the daily AU feed
+// rate as $1.1885; this file uses $35.66 ÷ 30 = $1.18867 for the acreage step.
+//
+// A RATE BELONGS TO ITS YEAR (Block 61). The table below is 2026's and only
+// 2026's. estimateForLossYear() is how a screen asks for dollars: no notice on
+// file for that loss year → null, and the screen says the rate is not posted.
+// A new year's rates are a new table and a new LFP_RATE_NOTICES row, added by
+// hand when FSA publishes its notice — never the old table under a new label.
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -225,6 +233,39 @@ const BASE_CAVEAT =
   'If no acreage was entered, the head-count method is used as the upper bound; ' +
   "your actual payment may be lower if your acreage's normal carrying capacity " +
   'produces a smaller monthly feed cost (FSA uses the lesser of the two).'
+
+// ─── Which year's rate (Block 61) ─────────────────────────────────────────────
+
+export interface LfpRateNotice { name: string; dated: string; url: string }
+
+/** The FSA notice each year's rates were read from. A year not listed here has no dollars in Dryline. */
+export const LFP_RATE_NOTICES: Readonly<Record<number, LfpRateNotice>> = {
+  2026: { name: 'FSA Notice LFP-7', dated: '2026-04-22', url: 'https://www.fsa.usda.gov/Internet/FSA_Notice/lfp_7.pdf' },
+}
+
+export function lfpRateNotice(lossYear: number): LfpRateNotice | null {
+  return LFP_RATE_NOTICES[lossYear] ?? null
+}
+
+/** What a screen says in place of dollars for a year with no rate on file. */
+export function rateNotPostedWords(lossYear: number): string {
+  const newest = Math.max(...Object.keys(LFP_RATE_NOTICES).map(Number))
+  return lossYear > newest
+    ? `The ${lossYear} rate is not posted yet.`
+    : `Dryline does not have the ${lossYear} rate. Your FSA office does.`
+}
+
+/** Dollars for a loss year at THAT year's rate, or null when FSA's rate for it is not on file. */
+export function estimateForLossYear(
+  lossYear:    number,
+  kind:        LivestockKind,
+  headCount:   number,
+  numPayments: number,
+  opts?: { eligibleAcres?: number; acresPerAU?: number },
+): LfpPaymentEstimate | null {
+  const est = lfpRateNotice(lossYear) ? estimatePayment(kind, headCount, numPayments, opts) : null
+  return est && est.rateYear === lossYear ? est : null
+}
 
 // ─── Main export ──────────────────────────────────────────────────────────────
 

@@ -1,5 +1,5 @@
 import { readProgramAlerts } from './ProgramAlertsAsync'
-import { cropLabel, typeLabel } from './DeadlineCountdownCard'
+import { cropLabel, deadlineName, typeLabel } from './DeadlineCountdownCard'
 
 // ─── Money that needs action — one line on Today (Block 52, ruling 1) ────────
 // A program deadline inside thirty days, or a program change this person has
@@ -28,7 +28,7 @@ export default async function MoneyLine({ countyId, fips, countyName, userId }: 
   let kind = ''
   if (due) {
     const agency = AGENCY[due.crop_or_program]
-    words = `${agency ? `${agency} · ${cropLabel(due.crop_or_program)}` : `${cropLabel(due.crop_or_program)} ${typeLabel(due.deadline_type)}`} · ${day(due.deadline_date)} · ${away(due.daysUntil)}`
+    words = `${agency ? `${agency} · ${deadlineName(due)}` : `${cropLabel(due.crop_or_program)} ${typeLabel(due.deadline_type)}`} · ${day(due.deadline_date)} · ${away(due.daysUntil)}`
     kind = 'deadline'
   } else if (change) {
     // An LFP tier is FSA's to decide, wherever it is said.
