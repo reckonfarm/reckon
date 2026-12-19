@@ -2140,7 +2140,7 @@ async function main() {
         const wrong = want ? [
           ...(s.headYear === String(want.lossYear) && s.head.includes(`${want.lossYear} losses`) ? [] : [`the card is headed "${s.head}", not ${want.lossYear} losses`]),
           ...(s.lineYear === String(want.lossYear) && s.lineOpen === 'yes' ? [] : [`the year line reads "${s.line}"`]),
-          ...(/triggered/.test(s.card) && s.dollars.length === 0 && !/rate is not posted|does not have the/.test(s.card) ? ['a triggered county shows neither dollars nor a rate line'] : []),
+          ...(/meets the rule for \d+ monthly payment/.test(s.card) && s.dollars.length === 0 && !/rate is not posted|does not have the/.test(s.card) ? ['a county whose drought data meets the rule shows neither dollars nor a rate line'] : []),
           ...moneyWrong(s),
         ] : []
         record(name, sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page for today (title "${s.title}", day "${s.day}") — nothing judged`

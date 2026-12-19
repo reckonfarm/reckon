@@ -176,7 +176,7 @@ async function countyCard(fips: string) {
           )}
           {!official && !pending && !weeksUnread && (
             <span style={{ color: CREAM, fontSize: '32px', fontWeight: 400, opacity: 0.7 }}>
-              Not triggered
+              Drought data does not meet the rule
             </span>
           )}
         </div>
