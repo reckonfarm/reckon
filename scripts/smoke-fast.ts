@@ -2220,7 +2220,11 @@ async function main() {
         for (const w of [320, 390]) {
           await pg.setViewportSize({ width: w, height: 844 })
           const there = await pg.locator(landmark).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false)
-          const over = await pg.evaluate(SIDE).catch(() => 999) as number
+          // A phone does not change width; this page just did. Leaflet and the charts take a moment to
+          // lay out again (54 px for a third of a second, measured), so a width that is still over is
+          // read again for two seconds before it counts.
+          let over = await pg.evaluate(SIDE).catch(() => 999) as number
+          for (let i = 0; i < 8 && over > 1; i++) { await pg.waitForTimeout(250); over = await pg.evaluate(SIDE).catch(() => 999) as number }
           if (!there) side.push(`${what} at ${w}: not on screen — nothing measured`)
           else if (over > 1) side.push(`${what} at ${w}: ${over} px`)
         }
