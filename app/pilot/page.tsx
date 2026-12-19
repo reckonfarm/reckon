@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   title: {
     absolute: 'Dryline — Your ranch, on the record.',
   },
-  description: 'The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see. Works with no signal. Nothing to buy.',
+  description: 'The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see. Works with no signal. No hardware to buy. $99 a year after the free start, everyone on the place included. Stop any time.',
 }
 
 export default function Pilot() {

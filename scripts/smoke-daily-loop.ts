@@ -1228,7 +1228,7 @@ async function main() {
       const head1 = await headBefore()
       const where25 = ((await page.locator('[data-audit="lot-row"]').filter({ hasText: LOT6G }).locator('[data-audit="lot-where"]').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
       record('25: the move in Activity names the bunch and where it went; the bunch reads as there, with the move as its as-of; the head count stays',
-        mLot === `${LOT6G} · Cows` && mWhat.includes(`Moved ${WHO25} to ${PREFIX} West stack`) && where25.includes(`At ${PREFIX} West stack`) && /moved today/.test(where25) && head1 === head0 && Number.isFinite(head0),
+        mLot === `${LOT6G} · Cows` && mWhat.includes(`Moved ${WHO25} to ${PREFIX} West stack`) && where25.includes(`Last recorded at ${PREFIX} West stack, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Denver' })}`) && head1 === head0 && Number.isFinite(head0),
         `bunch "${mLot}" · "${mWhat}" · row "${where25}" · head ${head0} → ${head1}`)
 
       // (c) the same with the network off: it queues, sends on reconnect, and the place is set.

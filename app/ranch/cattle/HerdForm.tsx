@@ -70,6 +70,12 @@ function formatMonth(ym: string): string {
   return `${d.toLocaleDateString('en-US', { month: 'short' })} ’${d.toLocaleDateString('en-US', { year: '2-digit' })}`
 }
 
+// "Sep 6" — the day a bunch was last recorded at its place, on the ranch's own day; the year only when it is not this one.
+function recordedDay(iso: string): string {
+  const d = new Date(iso), sameYear = d.toLocaleDateString('en-US', { year: 'numeric', timeZone: 'America/Denver' }) === new Date().toLocaleDateString('en-US', { year: 'numeric', timeZone: 'America/Denver' })
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), timeZone: 'America/Denver' })
+}
+
 // "2 days ago" · "today" — the count's age, for the card's one line.
 function agoLabel(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime()
@@ -528,8 +534,11 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, purpo
             {!where[lot.id] && <p className="mt-1 font-dm-sans text-[15px] text-secondary-ink" data-audit="lot-where">{NO_PLACE_RECORDED}</p>}
             {where[lot.id] && (
               <p className="mt-1 font-dm-sans text-[15px] text-ink" data-audit="lot-where">
-                At <Link href={`/ranch/places/${where[lot.id].placeId}`} className="inline-flex min-h-[48px] items-center font-semibold underline underline-offset-2" data-audit="lot-where-place">{where[lot.id].placeName}</Link>
-                {where[lot.id].moved && <span className="text-secondary-ink"> · <Link href={`/ranch/activity/${where[lot.id].moved!.eventId}`} className="inline-flex min-h-[48px] items-center underline underline-offset-2">{where[lot.id].moved!.placement ? 'placed' : 'moved'} {agoLabel(where[lot.id].moved!.ts)}</Link></span>}
+                {/* Block 74 (F-038): the place carries its age — the day of the move or sighting that puts the bunch there, one tap from the record. */}
+                Last recorded at <Link href={`/ranch/places/${where[lot.id].placeId}`} className="inline-flex min-h-[48px] items-center font-semibold underline underline-offset-2" data-audit="lot-where-place">{where[lot.id].placeName}</Link>
+                {where[lot.id].recorded
+                  ? <>, <Link href={`/ranch/activity/${where[lot.id].recorded!.eventId}`} className="inline-flex min-h-[48px] items-center underline underline-offset-2" data-audit="lot-where-day">{recordedDay(where[lot.id].recorded!.ts)}</Link></>
+                  : <span className="text-secondary-ink" data-audit="lot-where-day">, no date recorded</span>}
               </p>
             )}
             {/* Block 14: the last count, one line, with the difference — and the

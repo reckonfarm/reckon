@@ -10,11 +10,11 @@ interface County { id: number; fips: string; name: string; state: string }
 // navigate. On success the page hard-navigates to Today: the ranch is
 // server-resolved from the new membership, and the installed PWA drops client
 // navigations (the invite landing's precedent).
-export default function SetupForm() {
+export default function SetupForm({ initialCounty = null }: { /** Block 74 (F-006): the county already picked on the front page. */ initialCounty?: County | null }) {
   const [name, setName] = useState('')
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<County[]>([])
-  const [county, setCounty] = useState<County | null>(null)
+  const [county, setCounty] = useState<County | null>(initialCounty)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -53,12 +53,12 @@ export default function SetupForm() {
       <div className="relative">
         <label className="block font-dm-sans text-[16px] font-medium text-ink">County
           {county ? (
-            <div className="mt-1 flex min-h-[48px] items-center justify-between rounded-lg border border-control-border bg-surface px-4 font-dm-sans text-[17px] text-ink" data-audit="setup-county">
+            <div className="mt-1 flex min-h-[48px] items-center justify-between rounded-lg border border-control-border bg-surface px-4 font-dm-sans text-[17px] text-ink" data-audit="setup-county" data-fips={county.fips}>
               <span>{county.name}, {county.state}</span>
               <button type="button" onClick={() => { setCounty(null); setQuery('') }} className="min-h-[48px] px-2 font-semibold text-forest-green underline underline-offset-2">Change</button>
             </div>
           ) : (
-            <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Fergus, MT" aria-autocomplete="list" aria-expanded={results.length > 0} data-audit="setup-county-search" />
+            <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="County name" aria-autocomplete="list" aria-expanded={results.length > 0} data-audit="setup-county-search" />
           )}
         </label>
         {!county && results.length > 0 && (

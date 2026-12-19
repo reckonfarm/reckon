@@ -6,7 +6,7 @@ import { Card } from '@/app/components/ui/Card'
 // ─── /pilot — what the ranch record is, with one button (Block 53, ruling 2) ──
 // One tap from the morning page ("Keep your own record"), and the page a
 // rancher reads after a buddy texts him the link. It says what it is in three
-// lines, what it costs in one, and has ONE button: Try it → sign-up. The
+// lines, what it costs in one and what stopping costs in one (Block 74), and has ONE button: Try it → sign-up. The
 // county tool keeps a quiet link. The picture is a real capture of the ledger
 // on a named fictional ranch ("Dry Creek Ranch") — never a mockup, never a
 // real operation's data — and it comes after the button: a picture of a button
@@ -24,10 +24,13 @@ export default function FrontDoor() {
           <ul className="mt-5 space-y-3 font-dm-sans text-[17px] leading-snug text-ink">
             <li>The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see.</li>
             <li>Works with no signal. Sends itself when you get back to service.</li>
-            <li>Nothing goes on your cows. Nothing to buy.</li>
+            <li>Nothing goes on your cows. No hardware to buy.</li>
           </ul>
           <p className="mt-5 font-dm-sans text-[17px] font-semibold leading-snug text-forest-green" data-audit="pilot-price">
-            Free while we&rsquo;re getting started. One flat price per ranch after that — never per head.
+            Free while we&rsquo;re getting started. $99 a year after that. Everyone on the place included. Never per head.
+          </p>
+          <p className="mt-2 font-dm-sans text-[17px] leading-snug text-ink" data-audit="pilot-stop">
+            Stop any time. You can still read your records and get a copy.
           </p>
 
           <div className="mt-6" data-audit="landing-actions">

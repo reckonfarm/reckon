@@ -2,7 +2,7 @@ import { Card } from '@/app/components/ui/Card'
 import { Heading } from '@/app/components/ui/Heading'
 import type { LfpEligibilityResult } from '@/lib/lfp-eligibility'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
-import { applyByWords, type LfpLossYear } from '@/lib/lfp-year'
+import { applyByWords, meetsRuleWords, type LfpLossYear } from '@/lib/lfp-year'
 
 // Small, always-visible LFP status alert — the compact sibling of the crop-insurance
 // deadline card. Renders ONLY real computed values from the LFP eligibility engine
@@ -37,16 +37,14 @@ function FreshnessLine({ asOf }: { asOf: string | null }) {
   )
 }
 
-// Triggered — the real monthly-payment count. NO dollar here.
+// The drought data meets the rule — the real monthly-payment count. NO dollar here, and never "triggered": FSA decides (Block 74).
 function TriggeredBody({ eligibility }: { eligibility: LfpEligibilityResult }) {
   const { payments, maxTier } = eligibility
   return (
     <div className="flex flex-col gap-2">
-      <p className="font-dm-sans text-[16px] text-secondary-ink">
-        <span className="font-semibold text-forest-green">
-          {payments} monthly payment{payments !== 1 ? 's' : ''} triggered
-        </span>
-        {' '}— Tier {maxTier}.
+      <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="lfp-meets-rule">
+        <span className="font-semibold text-forest-green">{meetsRuleWords(payments)}</span>
+        {' '}Tier {maxTier}.
       </p>
     </div>
   )
@@ -74,8 +72,8 @@ function BuildingBody({ eligibility }: { eligibility: LfpEligibilityResult }) {
       <span className="font-semibold text-forest-green">{streak} week{streak !== 1 ? 's' : ''}</span>
       {' '}into a D2 (Severe) run
       {left > 0
-        ? ` — ${left} more consecutive week${left !== 1 ? 's' : ''} triggers your first LFP payment.`
-        : ' — your first LFP payment is triggered.'}
+        ? ` — ${left} more consecutive week${left !== 1 ? 's' : ''} meets the rule for the first monthly payment.`
+        : ` — ${meetsRuleWords(1).replace(/^D/, 'd')}`}
     </p>
   )
 }

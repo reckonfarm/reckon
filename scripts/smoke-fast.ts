@@ -68,6 +68,14 @@
 //      not-confirmed line beside every dollar at 320 and 390; with the day
 //      pushed to Jan 2, 2027 it is still 2026, due March 1, 2027, with no 2027
 //      dollars; pushed to Mar 2, 2027, 2026 reads closed.
+//  24. SMALL FIXES (Block 74): three gauges at 0.30 are never 0.90 — one gauge is
+//      named against the normal and the other two stand beside it; a ranch with
+//      its own spot far from the county centre reads that point's forecast and
+//      says "For your ranch", signed out the county's; Programs for Petroleum
+//      County never says "You're triggered", "signup is open now" or "Don't
+//      wait" and carries the due date lfpYears() holds; setup starts on the
+//      county picked on the front page; a bunch says what $1 per cwt is worth
+//      on it and the row it was priced from; no sideways scroll at 320 or 390.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -79,7 +87,8 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { guardWorktree, suiteIdentity } from './lib/suite-guard'
 import exampleFixture from '../lib/example-ranch/fixture.json'
-import { lfpYears } from '../lib/lfp-year'
+import { lfpYears, askFsaWords } from '../lib/lfp-year'
+import { fmtDeadlineLong } from '../lib/programDates'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -97,6 +106,7 @@ const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SU
 const EMAIL = 'smoke-fast@dryline.farm'
 const HAND_EMAIL = 'smoke-fast-hand@dryline.farm'   // Block 59: the second person, whose feeding the owner reads on Today
 const INVITE_EMAIL = 'smoke-fast-invite@dryline.farm'   // Block 62: the invited hand, who signs up through the form
+const SETUP_EMAIL = 'smoke-fast-setup@dryline.farm'   // Block 74: signed in with no ranch, to read the setup screen
 const PREFIX = 'SMOKE-FAST'
 const FOUR = ['Saved', 'Waiting for signal', 'Sent', "Couldn't send"]
 
@@ -121,7 +131,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -668,14 +678,21 @@ async function main() {
       const pilotText = ((await p.locator('main').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
       const links = await p.evaluate(`(function(){ return Array.from(document.querySelectorAll('main a[href], main button')).map(function(a){ var b = a.getBoundingClientRect(); return { text: (a.innerText||'').replace(/\\s+/g,' ').trim(), href: a.getAttribute('href') || '', h: Math.round(b.height), bottom: Math.round(b.bottom) }; }); })()`) as { text: string; href: string; h: number; bottom: number }[]
       const imgs = await p.locator('main img').count()
-      const PRICE = "Free while we're getting started. One flat price per ranch after that — never per head."
-      const LINES = ['The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see.', 'Works with no signal. Sends itself when you get back to service.', 'Nothing goes on your cows. Nothing to buy.']
+      // Block 74 (ruling 3): the price is said ($99 a year, everyone on the place, never per head), the
+      // promise is said (stop any time, keep reading, get a copy), and it is "No hardware to buy".
+      const PRICE = "Free while we're getting started. $99 a year after that. Everyone on the place included. Never per head."
+      const STOP = 'Stop any time. You can still read your records and get a copy.'
+      const LINES = ['The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see.', 'Works with no signal. Sends itself when you get back to service.', 'Nothing goes on your cows. No hardware to buy.']
+      const pilotDesc = (await p.locator('head meta[name="description"]').getAttribute('content').catch(() => null)) ?? ''
       const straight = (t: string) => t.replace(/[‘’]/g, "'")
       const pf: string[] = []
       if (pilotPath !== '/pilot') pf.push(`landed on ${pilotPath}`)
       if (straight(pilotH1) !== 'Your ranch, on the record.') pf.push(`headline "${pilotH1.slice(0, 50)}"`)
       for (const l of LINES) if (!straight(pilotText).includes(l)) pf.push(`missing line "${l.slice(0, 32)}…"`)
       if (!straight(pilotText).includes(PRICE)) pf.push('the price line is not there word for word')
+      if (!straight(pilotText).includes(STOP)) pf.push('the stop-any-time line is not there word for word')
+      if (/nothing to buy|flat price/i.test(pilotText + ' ' + pilotDesc)) pf.push('still says "Nothing to buy" or "flat price" on the page or in its description')
+      if (!/No hardware to buy/.test(pilotDesc) || !/\$99 a year/.test(pilotDesc)) pf.push(`the page description does not match: "${pilotDesc.slice(0, 80)}"`)
       const tryIt = links.filter(l => l.text === 'Try it')
       if (tryIt.length !== 1 || tryIt[0].href !== '/signin?mode=signup' || tryIt[0].h < 48 || tryIt[0].bottom > 844) pf.push(`Try it: ${tryIt.map(l => `${l.href} ${l.h}px bottom ${l.bottom}`).join(', ') || 'not painted'}`)
       const county = links.filter(l => straight(l.text) === "Check your county's drought and programs")
@@ -687,7 +704,7 @@ async function main() {
       if (pill) pf.push('the Record pill floats over the page — a second button')
       const gone = ['winter pilot', 'Billing', 'What works today', 'built yet', 'latest reference', 'Join the'].filter(w => new RegExp(w, 'i').test(pilotText))
       if (gone.length) pf.push(`still says: ${gone.join(', ')}`)
-      record('/ signed out is the morning page, and "Keep your own record" opens /pilot: what it is in three lines, the price line, one Try it button to sign-up inside the first screen, one county link',
+      record('/ signed out is the morning page, and "Keep your own record" opens /pilot: what it is in three lines, the price line ($99 a year, everyone on the place), stop any time, "No hardware to buy" and never "Nothing to buy", one Try it button to sign-up inside the first screen, one county link',
         homeMorning && homeTemp && pf.length === 0,
         `/ morning ${homeMorning}, temperature ${homeTemp} · ${pf.length ? pf.join(' · ') : `${pilotPath}: "${pilotH1}" · Try it → ${tryIt[0]?.href} ${tryIt[0]?.h}px · ${links.length} controls · ${imgs} picture`}`)
       // Try it opens the form already on "Create your account"; the county
@@ -1108,7 +1125,7 @@ async function main() {
         const elsewhere = await op.locator('[data-audit="first-record-line"]').count()
         await other.close()
         record('62 (ruling 4): a member who has recorded nothing sees one line at the top of Today; after his first saved record it is gone, gone after a reload, and gone on another phone',
-          ranchHdr === INVITE_RANCH && lines === 1 && before === 'Tap Record when you feed. It saves even with no signal.' && fed === 1 && after === 0 && reloaded === 0 && otherTop && elsewhere === 0,
+          ranchHdr === INVITE_RANCH && lines === 1 && before === 'Tap Record when something happens.' && fed === 1 && after === 0 && reloaded === 0 && otherTop && elsewhere === 0,
           `Today of "${ranchHdr}" · line "${before}" (${lines}) · feedings of his on the ranch ${fed} · after the save ${after} · after a reload ${reloaded} · on another phone ${otherTop ? elsewhere : 'Today did not paint'}`)
 
         // 62.5 — that screen was the install ask: a second save has earned the
@@ -2133,7 +2150,7 @@ async function main() {
         const wrong = want ? [
           ...(s.headYear === String(want.lossYear) && s.head.includes(`${want.lossYear} losses`) ? [] : [`the card is headed "${s.head}", not ${want.lossYear} losses`]),
           ...(s.lineYear === String(want.lossYear) && s.lineOpen === 'yes' ? [] : [`the year line reads "${s.line}"`]),
-          ...(/triggered/.test(s.card) && s.dollars.length === 0 && !/rate is not posted|does not have the/.test(s.card) ? ['a triggered county shows neither dollars nor a rate line'] : []),
+          ...(/meets the rule for \d+ monthly payment/.test(s.card) && s.dollars.length === 0 && !/rate is not posted|does not have the/.test(s.card) ? ['a county whose drought data meets the rule shows neither dollars nor a rate line'] : []),
           ...moneyWrong(s),
         ] : []
         record(name, sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page for today (title "${s.title}", day "${s.day}") — nothing judged`
@@ -2189,6 +2206,237 @@ async function main() {
           record(name, sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page on Mar 2, 2027 (title "${s.title}", day "${s.day}") — nothing judged`
             : wrong.length ? wrong.join(' · ') : `day ${s.day} (pushed) · "${s.head}" · 2026 tab: "${o.line}"`)
         }
+      }
+    }
+
+    // ── Block 74 — small fixes: wrong numbers and loose words ─────────────────
+    // Read as painted. Identity first on every page: whose ranch, which county, which day.
+    {
+      const HDR74: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}
+      const txt = async (pg: Page, sel: string) => ((await pg.locator(sel).first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+      const SIDE = `(function(){ return document.documentElement.scrollWidth - window.innerWidth })()`
+      const side: string[] = []
+      const measure = async (pg: Page, what: string, landmark: string) => {
+        for (const w of [320, 390]) {
+          await pg.setViewportSize({ width: w, height: 844 })
+          const there = await pg.locator(landmark).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false)
+          // A phone does not change width; this page just did. Leaflet and the charts take a moment to
+          // lay out again (54 px for a third of a second, measured), so a width that is still over is
+          // read again for two seconds before it counts.
+          let over = await pg.evaluate(SIDE).catch(() => 999) as number
+          for (let i = 0; i < 8 && over > 1; i++) { await pg.waitForTimeout(250); over = await pg.evaluate(SIDE).catch(() => 999) as number }
+          if (!there) side.push(`${what} at ${w}: not on screen — nothing measured`)
+          else if (over > 1) side.push(`${what} at ${w}: ${over} px`)
+        }
+        await pg.setViewportSize({ width: 390, height: 844 })
+      }
+      const { data: pet } = await admin.from('counties').select('fips, name, lat, lon').eq('fips', '30069').maybeSingle()
+      const centre = pet as { fips: string; name: string; lat: number; lon: number } | null
+      const pt = (lat: number, lon: number) => `${lat.toFixed(4)},${lon.toFixed(4)}`
+      const sq74 = (lng: number, lat: number, d = 0.005) => [[lng - d, lat - d], [lng + d, lat - d], [lng + d, lat + d], [lng - d, lat + d], [lng - d, lat - d]]
+      const FAR = { lat: 46.4, lon: -108.55 }   // about fifty miles south of Petroleum County's centre: another NWS grid cell
+      const today74 = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Denver' })
+
+      // The fixture: this run's own ranch gets a home county, three gauges at 0.30 each (A is read
+      // twice, so it is the one with the most readings), and drawn ground far from the county centre.
+      await admin.from('profiles').update({ home_county_fips: '30069' }).eq('id', userId)
+      const gauge = async (letter: string, geometry: unknown = null) => {
+        const { data } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} ${letter}`, kind: 'pasture', ...(geometry ? { geometry, acres: 200 } : {}) }).select('id').single()
+        return (data as { id: string } | null)?.id ?? ''
+      }
+      const gA = await gauge('home', { type: 'Polygon', coordinates: [sq74(FAR.lon, FAR.lat)] }), gB = await gauge('north'), gC = await gauge('creek')
+      const rain = (place: string, inches: number, minutesAgo: number) => ({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'rain', ts: new Date(Date.now() - minutesAgo * 60_000).toISOString(), schema_version: 1, payload: { source: 'manual', inches, place_id: place, schema_version: 1 } })
+      const { error: rainErr } = await admin.from('events').insert([rain(gA, 0.1, 9), rain(gA, 0.2, 8), rain(gB, 0.3, 7), rain(gC, 0.3, 6)])
+      const seeded = !!gA && !!gB && !!gC && !rainErr && !!centre
+
+      // 1 — rain is never added across gauges (ruling 1).
+      {
+        await page.goto('/ranch', { waitUntil: 'domcontentloaded' })
+        await page.locator('[data-audit="ranch-number-rain-open"]').waitFor({ timeout: 30_000 }).catch(() => {})
+        const hdr = await txt(page, '[data-audit="header-ranch"]')
+        const value = await txt(page, '[data-audit="ranch-number-rain-value"]'), word = await txt(page, '[data-audit="ranch-number-rain-word"]')
+        await page.locator('[data-audit="ranch-number-rain-open"]').click().catch(() => {})
+        const under = await txt(page, '[data-audit="ranch-number-rain-under"]')
+        const others = await page.locator('[data-audit="rain-other-gauge"]').allInnerTexts().catch(() => [] as string[])
+        const box = await txt(page, '[data-audit="ranch-numbers"]')
+        await measure(page, 'Ranch with the rain number open', '[data-audit="ranch-number-rain-under"]')
+        await page.goto('/weather', { waitUntil: 'domcontentloaded' })
+        await page.locator('[data-audit="read-rain-line"]').waitFor({ timeout: 45_000 }).catch(() => {})
+        const title = await txt(page, '[data-audit="weather-title"]')
+        const line = await txt(page, '[data-audit="read-rain-line"]')
+        const beside = (await page.locator('[data-audit="read-rain-beside"]').allInnerTexts().catch(() => [] as string[])).map(b => b.replace(/\s+/g, ' ').trim())
+        const reads = await txt(page, '[data-audit="weather-reads"]'), places = await txt(page, '[data-audit="rain-on-my-places"]')
+        const sure = seeded && hdr.startsWith(PREFIX) && /Petroleum/.test(title)
+        const wrong = [
+          ...(value === '0.30"' ? [] : [`Ranch's rain number is "${value}"`]),
+          ...(word.startsWith(`${PREFIX} home gauge`) ? [] : [`Ranch names "${word}"`]),
+          ...(others.length === 2 && others.every(o => /0\.30"/.test(o) && o.includes(`last read ${today74}`)) ? [] : [`Ranch shows ${others.length} other gauges: ${others.map(o => o.replace(/\s+/g, ' ')).join(' | ')}`]),
+          ...(/^SMOKE-FAST home gauge · 0\.30 in · normal (\d+\.\d\d|unknown)$/.test(line) ? [] : [`Weather's line reads "${line}"`]),
+          ...(beside.length === 2 && beside.every(b => /gauge · 0\.30 in · last read /.test(b)) && beside.some(b => b.startsWith(`${PREFIX} north`)) && beside.some(b => b.startsWith(`${PREFIX} creek`)) ? [] : [`Weather shows beside it: ${beside.join(' | ') || 'nothing'}`]),
+          ...([box, under, reads, places].some(t => /0\.90/.test(t)) ? ['0.90 is on the page'] : []),
+          ...([under, line, ...beside].some(t => /added up|total|average/i.test(t)) ? ['the rain line says "added up", a total or an average'] : []),
+        ]
+        record('74 (ruling 1): three gauges at 0.30 are never 0.90 — one gauge is named against the normal on Ranch and on Weather, and the other two stand beside it with their own number and day',
+          sure && wrong.length === 0, !sure ? `could not confirm this run's ranch with three gauges on Petroleum County's Weather (ranch "${hdr}", title "${title}", fixture ${seeded}${rainErr ? `, ${rainErr.message}` : ''}) — nothing judged`
+            : wrong.length ? wrong.join(' · ') : `Ranch: ${value} ${word} · beside: ${others.map(o => o.replace(/\s+/g, ' ')).join(' | ')} · Weather: "${line}" · beside: ${beside.join(' | ')}`)
+      }
+
+      // 2 — the forecast is for the ranch's own spot (ruling 2). The page is still on /weather.
+      {
+        const scope = async (pg: Page, sel: string) => ({ text: await txt(pg, sel), scope: (await pg.locator(sel).first().getAttribute('data-scope').catch(() => null)) ?? '', point: (await pg.locator(sel).first().getAttribute('data-point').catch(() => null)) ?? '' })
+        await page.locator('[data-audit="forecast-for"]').waitFor({ timeout: 45_000 }).catch(() => {})
+        const title = await txt(page, '[data-audit="weather-title"]')
+        const panel = await scope(page, '[data-audit="forecast-for"]'), week = await scope(page, '[data-audit="reads-for"]')
+        await measure(page, 'Weather with the ranch forecast', '[data-audit="forecast-for"]')
+        await page.goto('/today', { waitUntil: 'domcontentloaded' })
+        await page.locator('[data-audit="morning-weather-for"]').waitFor({ timeout: 45_000 }).catch(() => {})
+        const card = { text: await txt(page, '[data-audit="morning-weather-for"]'), scope: (await page.locator('[data-audit="morning-weather"]').getAttribute('data-scope').catch(() => null)) ?? '', point: (await page.locator('[data-audit="morning-weather"]').getAttribute('data-point').catch(() => null)) ?? '' }
+        await measure(page, 'Today with the ranch forecast', '[data-audit="morning-weather-for"]')
+        const oc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: HDR74 })
+        const op = await oc.newPage()
+        await op.goto('/weather?fips=30069', { waitUntil: 'domcontentloaded' })
+        await op.locator('[data-audit="forecast-for"]').waitFor({ timeout: 45_000 }).catch(() => {})
+        const outTitle = await txt(op, 'main h1, [data-audit="weather-title"]')
+        const out = await scope(op, '[data-audit="forecast-for"]')
+        await measure(op, 'Weather signed out', '[data-audit="forecast-for"]')
+        await oc.close()
+        const far = pt(FAR.lat, FAR.lon), county = centre ? pt(centre.lat, centre.lon) : ''
+        const sure = seeded && /Petroleum/.test(title) && far !== county
+        const wrong = [
+          ...(panel.text === 'For your ranch' && panel.scope === 'ranch' && panel.point === far ? [] : [`the forecast panel says "${panel.text}" for ${panel.point || 'no forecast'}`]),
+          ...(week.text === 'For your ranch' && week.scope === 'ranch' && week.point === far ? [] : [`This week on my ground says "${week.text}" for ${week.point || 'no forecast'}`]),
+          ...(card.text === 'For your ranch' && card.scope === 'ranch' && card.point === far ? [] : [`the morning card says "${card.text}" for ${card.point || 'no forecast'}`]),
+          ...(out.text === 'For Petroleum County' && out.scope === 'county' && out.point === county ? [] : [`signed out it says "${out.text}" for ${out.point || 'no forecast'} (county centre ${county}, title "${outTitle.slice(0, 40)}")`]),
+        ]
+        record('74 (ruling 2): a ranch with its own spot far from the county centre reads that point\'s forecast and says "For your ranch" on the forecast panel, This week on my ground and the morning card; signed out it is "For Petroleum County" at the county centre',
+          sure && wrong.length === 0, !sure ? `could not confirm this run's ranch on Petroleum County's Weather with ground at ${far} (title "${title}", fixture ${seeded}) — nothing judged`
+            : wrong.length ? wrong.join(' · ') : `ranch ground ${far} · panel, week and morning card all "${panel.text}" at ${panel.point} · signed out "${out.text}" at ${out.point}`)
+
+        // The same NWS grid cell is one forecast: ground drawn at the county centre asks for the county's point, and still says the ranch.
+        if (centre) await admin.from('places').update({ geometry: { type: 'Polygon', coordinates: [sq74(centre.lon + 0.002, centre.lat + 0.002, 0.001)] } }).eq('id', gA)
+        await page.goto('/weather', { waitUntil: 'domcontentloaded' })
+        await page.locator('[data-audit="forecast-for"]').waitFor({ timeout: 45_000 }).catch(() => {})
+        const same = await scope(page, '[data-audit="forecast-for"]')
+        record('74 (ruling 2): ground in the same NWS grid cell as the county centre is one forecast, not two — the county\'s point is the one read, and it still says "For your ranch"',
+          sure && same.text === 'For your ranch' && same.scope === 'ranch' && same.point === county,
+          sure ? `"${same.text}" (${same.scope}) read at ${same.point || 'no forecast'} · county centre ${county}` : 'could not confirm the fixture — nothing judged')
+      }
+      await admin.from('events').delete().eq('ranch_id', ranchId).eq('type', 'rain')
+      await admin.from('places').delete().in('id', [gA, gB, gC].filter(Boolean))
+      await admin.from('profiles').update({ home_county_fips: null }).eq('id', userId)
+
+      // 3 — drought wording never speaks for FSA (ruling 4): Programs and the county page for Petroleum County.
+      {
+        const FORBID = /You.re triggered|signup is open|Don.t wait|Tier \d triggered|payments? triggered|✓ triggered/i
+        const seen: { path: string; title: string; day: string; text: string; ask: string }[] = []
+        for (const path of ['/weather/programs?fips=30069', '/dashboard?fips=30069']) {
+          const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: HDR74 })
+          const pg = await c.newPage()
+          await pg.goto(path, { waitUntil: 'domcontentloaded' })
+          await pg.locator('[data-audit="lfp-loss-year"]').first().waitFor({ timeout: 40_000 }).catch(() => {})
+          const more = pg.locator('button[aria-controls="lfp-detail"]')
+          for (let i = 0; i < 3 && (await more.count()) > 0 && (await pg.locator('[data-audit="lfp-year-line"]').count()) === 0; i++) {
+            if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click().catch(() => {})
+            await pg.locator('[data-audit="lfp-year-line"]').waitFor({ timeout: 12_000 }).catch(() => {})
+          }
+          const day = (await pg.locator('[data-lfp-day]').first().getAttribute('data-lfp-day').catch(() => null)) ?? ''
+          seen.push({ path, title: await txt(pg, 'main h1, [data-audit="weather-title"]'), day, text: await txt(pg, 'main'), ask: (await pg.locator('[data-audit="lfp-ask-fsa"]').count()) > 0 ? await txt(pg, '[data-audit="lfp-ask-fsa"]') : '' })
+          await measure(pg, path, '[data-audit="lfp-loss-year"]')
+          await c.close()
+        }
+        const prog = seen[0]
+        const sure = seen.every(x => /Petroleum/.test(x.title + x.text.slice(0, 400))) && /^\d{4}-\d{2}-\d{2}$/.test(prog.day)
+        const lead = sure ? lfpYears(prog.day).lead : null
+        const due = lead?.deadline ? fmtDeadlineLong(lead.deadline.deadline) : null
+        const wrong = lead ? [
+          ...seen.filter(x => FORBID.test(x.text)).map(x => `${x.path} still says "${(FORBID.exec(x.text) ?? [''])[0]}"`),
+          ...(due && !prog.text.includes(due) ? [`Programs does not carry ${due}`] : []),
+          ...seen.filter(x => x.ask && x.ask !== askFsaWords(lead)).map(x => `${x.path} asks "${x.ask}"`),
+        ] : []
+        record('74 (ruling 4): Programs and the county page for Petroleum County never say "You\'re triggered", "signup is open now" or "Don\'t wait", and Programs carries the due date lfpYears() holds',
+          sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page (title "${prog.title}", day "${prog.day}") — nothing judged`
+            : wrong.length ? wrong.join(' · ') : `day ${prog.day} · ${lead!.lossYear} losses · due ${due ?? 'no date on file'} on the page · ${seen.some(x => x.ask) ? `ask line "${seen.find(x => x.ask)!.ask}"` : 'the county does not meet the rule today, so no ask line is painted'}`)
+      }
+
+      // 4 — the county picked on the front page carries into setup (F-006). A signed-in person with no ranch;
+      //     the phone remembers Petroleum the way the front page's picker leaves it (the county cookie).
+      {
+        await admin.auth.admin.createUser({ email: SETUP_EMAIL, email_confirm: true, user_metadata: { smoke: true } })
+        const sl = await admin.auth.admin.generateLink({ type: 'magiclink', email: SETUP_EMAIL })
+        const sc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: HDR74 })
+        await sc.addCookies([{ name: 'dryline_county', value: '30069', url: BASE }])
+        const sp = await sc.newPage()
+        await sp.goto(`/auth/callback?token_hash=${sl.data?.properties?.hashed_token}&type=magiclink&next=/setup`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+        await sp.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+        await sp.goto('/setup', { waitUntil: 'domcontentloaded' }).catch(() => {})
+        await sp.locator('[data-audit="setup-form"]').waitFor({ timeout: 25_000 }).catch(() => {})
+        const path = new URL(sp.url()).pathname
+        const h1 = await txt(sp, 'main h1')
+        const county = await txt(sp, '[data-audit="setup-county"]'), fips = (await sp.locator('[data-audit="setup-county"]').getAttribute('data-fips').catch(() => null)) ?? ''
+        const asks = await sp.locator('[data-audit="setup-county-search"]').count()
+        const form = await txt(sp, '[data-audit="setup-form"]')
+        await measure(sp, 'setup', '[data-audit="setup-form"]')
+        await sc.close()
+        const sure = path === '/setup' && h1 === 'Name your ranch'
+        record('74 (F-006): setup, after Petroleum was picked on the front page, starts on Petroleum — it does not ask again and names no other county',
+          sure && fips === '30069' && /^Petroleum/.test(county) && asks === 0 && !/Fergus/.test(form),
+          sure ? `county "${county}" (${fips || 'none'}) · search boxes ${asks}` : `could not confirm the setup screen for a signed-in person with no ranch (landed on ${path}, h1 "${h1}") — nothing judged`)
+      }
+
+      // 5 — a bunch's place carries its age (F-038), its worth names the row it was priced from (F-039), and the
+      //     opened bunch says what $1 per cwt is worth on it (ruling 7). Read on the Test Ranch as its owner, read-only.
+      {
+        const tc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: HDR74 })
+        const tp = await tc.newPage()
+        const tl = await admin.auth.admin.generateLink({ type: 'magiclink', email: 'kiehl.preston+testranch@gmail.com' })
+        await tp.goto(`/auth/callback?token_hash=${tl.data?.properties?.hashed_token}&type=magiclink&next=/markets`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+        await tp.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+        const { data: tr } = await admin.from('ranches').select('id').eq('name', 'Test Ranch').maybeSingle()
+        const { data: tlots } = tr ? await admin.from('herd_lots').select('id, name, head_count, avg_weight, weight_unit, class').eq('ranch_id', (tr as { id: string }).id).eq('class', 'steers').is('retired_at', null).not('avg_weight', 'is', null).limit(1) : { data: null }
+        const lot = ((tlots ?? []) as { id: string; name: string | null; head_count: number; avg_weight: number; weight_unit: string }[])[0] ?? null
+        await tp.goto('/markets', { waitUntil: 'domcontentloaded' })
+        const ranch = ((await tp.locator('[data-audit="header-ranch"]').first().waitFor({ timeout: 25_000 }).then(() => tp.locator('[data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').trim()
+        await tp.locator('[data-audit="markets-total-block"], [data-audit="markets-barn"], [data-audit="markets-barn-none"]').first().waitFor({ timeout: 40_000 }).catch(() => {})
+        const first = await txt(tp, 'main')
+        const rowsFrom = (await tp.locator('[data-audit="bunch-row"][data-priced="true"]').count()), rowsNamed = await tp.locator('[data-audit="bunch-priced-from"]').count()
+        await measure(tp, 'Markets', 'main')
+        let per = '', from = '', worth = ''
+        if (lot) {
+          await tp.goto(`/markets?lot=${lot.id}`, { waitUntil: 'domcontentloaded' })
+          await tp.locator('[data-audit="bunch-view"]').waitFor({ timeout: 40_000 }).catch(() => {})
+          per = await txt(tp, '[data-audit="bunch-per-cwt"]'); from = await txt(tp, '[data-audit="bunch-view-priced-from"]'); worth = await txt(tp, '[data-audit="bunch-view-worth"]')
+          await measure(tp, 'an opened bunch', '[data-audit="bunch-view"]')
+        }
+        await tp.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
+        await tp.locator('[data-audit="lot-row"]').first().waitFor({ timeout: 30_000 }).catch(() => {})
+        const wheres = (await tp.locator('[data-audit="lot-where"]').allInnerTexts().catch(() => [] as string[])).map(w => w.replace(/\s+/g, ' ').trim())
+        await measure(tp, 'Cattle', '[data-audit="lot-row"]')
+        await tc.close()
+        const sure = /Test Ranch/i.test(ranch) && !!lot
+        const priced = /\$\s?\d/.test(worth)
+        const want = lot ? Math.round(lot.head_count * ((lot.weight_unit === 'cwt' ? lot.avg_weight * 100 : lot.avg_weight) / 100)) : 0
+        const wrong = sure ? [
+          ...(/per cwt is/.test(first) ? ['the first Markets screen carries the $1-per-cwt line'] : []),
+          ...(rowsNamed === rowsFrom ? [] : [`${rowsNamed} of ${rowsFrom} priced rows name the row they were priced from`]),
+          ...(priced && per !== `Every $1 per cwt is $${want.toLocaleString('en-US')} on this bunch.` ? [`the opened bunch says "${per}" (${lot!.head_count} head at ${lot!.avg_weight} ${lot!.weight_unit} is $${want.toLocaleString('en-US')})`] : []),
+          ...(priced && !/^Priced from (\d[\d,]*–\d[\d,]* lb|class average)( · \d[\d,]* head)?$/.test(from) ? [`the opened bunch is priced from "${from}"`] : []),
+          ...(wheres.every(w => /^Last recorded at .+, ([A-Z][a-z]{2} \d{1,2}(, \d{4})?|no date recorded)$/.test(w) || !/^(At|Last recorded at) /.test(w)) && !wheres.some(w => /^At /.test(w)) ? [] : [`a bunch's place reads "${wheres.find(w => !/^Last recorded at .+, ([A-Z][a-z]{2} \d{1,2}(, \d{4})?|no date recorded)$/.test(w)) ?? ''}"`]),
+        ] : []
+        const name = '74 (ruling 7, F-038, F-039): on the Test Ranch an opened bunch says what $1 per cwt is worth on it and the row it was priced from, the first Markets screen does not carry the per-cwt line, and every bunch\'s place reads "Last recorded at …" with its day'
+        if (sure && !priced) gap(name, `the Test Ranch's steers have no price at their barn today ("${worth}") — the per-cwt line and the priced-from line could not be read`)
+        else record(name, sure && wrong.length === 0, !sure ? `could not confirm the Test Ranch and its steers (header says "${ranch}", steers ${lot ? 'found' : 'not found'}) — nothing read`
+          : wrong.length ? wrong.join(' · ') : `"${per}" · "${from}" · ${rowsNamed} of ${rowsFrom} rows named · places: ${wheres.slice(0, 3).join(' | ')}`)
+      }
+
+      // 6 — nothing touched runs off the side at 320 or 390. /pilot is measured here; the rest were measured as each was on screen.
+      {
+        const c = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: HDR74 })
+        const pg = await c.newPage()
+        await pg.goto('/pilot', { waitUntil: 'domcontentloaded' })
+        await measure(pg, '/pilot', '[data-audit="pilot-stop"]')
+        await c.close()
+        record('74: no sideways scroll at 320 or 390 on any surface this block touched — Ranch, Weather, Today, Programs, the county page, setup, Markets, an opened bunch, Cattle, /pilot',
+          side.length === 0, side.length ? side.join(' · ') : 'eleven surfaces, both widths')
       }
     }
   } catch (e) {

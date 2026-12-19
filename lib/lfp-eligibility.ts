@@ -100,10 +100,9 @@ export type LfpEnforcement = 'officially_eligible' | 'pending_obbba' | 'not_elig
 
 // Oct 1 – Sep 30 is NOT FSA's LFP year (that is the calendar year of the loss —
 // lib/lfp-year.ts). No screen uses this window: every one passes a county window
-// from lib/grazing-window.ts. It is left only as the fallback for the Thursday
-// email (lib/alert-service.ts, a county with no FSA period on file) and for
-// lib/test-lfp.ts. Block 61 reported it to PK and did not change it, because
-// changing it changes which counties get an alert.
+// from lib/grazing-window.ts, and since Block 74 the Thursday email asks
+// lib/alert-window.ts. It is left only for lib/test-lfp.ts and for a caller
+// that passes no window at all.
 // Default end date is today so the check reflects the most recent USDM release.
 export function defaultGrazingPeriod(): GrazingPeriod {
   const today = new Date()

@@ -6,7 +6,7 @@ import { Card } from '@/app/components/ui/Card'
 import { Heading } from '@/app/components/ui/Heading'
 import type { LfpEligibilityResult, LfpTierStatus } from '@/lib/lfp-eligibility'
 import { fmtDeadlineLong, fmtVerifiedMonth, isUrgent } from '@/lib/programDates'
-import { closedWords, type LfpLossYear, type LfpYears } from '@/lib/lfp-year'
+import { askFsaWords, closedWords, type LfpLossYear, type LfpYears } from '@/lib/lfp-year'
 import {
   estimateForLossYear,
   lfpRateNotice,
@@ -335,7 +335,7 @@ function ActionCards({ y, today }: {
               </p>
             ) : isUrgent(deadline, today) ? (
               <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans leading-relaxed">
-                Applications for {programYear} losses are due by {fmtDeadlineLong(deadline.deadline)}. Do not wait — FSA offices get busy as the deadline approaches.
+                {askFsaWords(y)} FSA offices get busy as the date gets close.
               </p>
             ) : (
               <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans leading-relaxed">
@@ -572,7 +572,7 @@ function LivestockPanel({
               className="mt-2 font-dm-sans text-[16px] font-medium"
               style={{ color: style.fg, opacity: 0.9 }}
             >
-              You&apos;re triggered. Don&apos;t wait — sign up at your local FSA office.
+              {askFsaWords(y)}
             </p>
           </div>
         ) : notStarted ? (
@@ -707,7 +707,7 @@ function LivestockPanel({
                     {usd(estimate.cappedEstimate, 0)}
                   </p>
                   <span className="rounded-full bg-forest-green px-2 py-0.5 font-dm-sans text-[14px] font-semibold text-white">
-                    ✓ triggered
+                    meets the rule
                   </span>
                 </div>
                 <LfpNotConfirmed />

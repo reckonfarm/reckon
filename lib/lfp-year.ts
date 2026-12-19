@@ -65,3 +65,23 @@ export function closedWords(y: LfpLossYear): string {
     ? `Applications for ${y.lossYear} losses closed ${fmtDeadlineLong(y.deadline.deadline)}.`
     : `Applications for ${y.lossYear} losses are closed.`
 }
+
+// ─── Words that never speak for FSA (Block 74, ruling 4) ─────────────────────
+// Dryline reads the U.S. Drought Monitor against FSA's published rule. It does
+// not decide who is paid, and it does not know whether an office is taking
+// applications today. So no screen says "you're triggered", "signup is open"
+// or "don't wait": it says what the drought data meets, and to ask the office,
+// with the due date lfpYears() holds — never a date typed into a screen.
+
+/** "Drought data meets the rule for 3 monthly payments." */
+export function meetsRuleWords(payments: number): string {
+  return `Drought data meets the rule for ${payments} monthly payment${payments !== 1 ? 's' : ''}.`
+}
+
+/** "Ask your FSA county office. Applications for 2026 losses are due March 1, 2027." — the date only when it is verified; a closed year says closed. */
+export function askFsaWords(y: LfpLossYear): string {
+  if (!y.open) return closedWords(y)
+  return y.deadline
+    ? `Ask your FSA county office. Applications for ${y.lossYear} losses are due ${fmtDeadlineLong(y.deadline.deadline)}.`
+    : `Ask your FSA county office when applications for ${y.lossYear} losses are due.`
+}

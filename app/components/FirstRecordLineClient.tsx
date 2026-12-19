@@ -12,5 +12,5 @@ export default function FirstRecordLineClient() {
   const before = useSyncExternalStore(never, seen, () => false)
   useEffect(() => { if (recorded) { try { localStorage.setItem(KEY, '1') } catch { /* the server's count still knows */ } } }, [recorded])
   if (recorded || before) return null
-  return <p className="font-dm-sans text-[17px] text-ink" data-audit="first-record-line">Tap Record when you feed. It saves even with no signal.</p>
+  return <p className="font-dm-sans text-[17px] text-ink" data-audit="first-record-line">Tap Record when something happens.</p>
 }

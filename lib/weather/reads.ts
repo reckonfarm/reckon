@@ -26,6 +26,8 @@ export interface Read {
   why: string[]
   /** Days from today to the first day the line names; null when it names none. Orders the lines when more than three are in season. */
   day: number | null
+  /** Block 74: what stands beside the line without a tap — the ranch's other gauges, each with its own number and day. */
+  beside?: string[]
 }
 
 // NWS stamps every period in the place's own clock, so a day is read off the string.
@@ -214,15 +216,22 @@ export function sprayHours(hours: NWSHour[]): Read | null {
   return { line: ranges.length ? `${ranges.join(', ')} under ${SPRAY_MPH} mph` : `Nothing under ${SPRAY_MPH} mph today`, why, day: 0 }
 }
 
-/** Recorded rain this season on the ranch's places against the county normal to date. */
-export function rainAgainstNormal(recordedYtd: number, normalYtd: number | null, placesCounted: number): Read {
-  const rec = `${recordedYtd.toFixed(2)}"`
-  if (normalYtd == null) return { line: `${rec} recorded · normal unknown`, why: [`Recorded on ${placesCounted} ${placesCounted === 1 ? 'place' : 'places'} this season.`, 'No normal for the county to date.'], day: null }
-  const diff = recordedYtd - normalYtd
+/**
+ * ONE gauge this season against the county normal to date (Block 74, ruling 1).
+ * Rain is never added across gauges; the others stand beside it, each with its
+ * own number and the day it was last read.
+ */
+export function rainAgainstNormal(gauge: { name: string; inches: number; readings: number }, normalYtd: number | null, others: { name: string; inches: number; last: string }[] = []): Read {
+  const rec = gauge.inches.toFixed(2)
+  const beside = others.map(g => `${g.name} gauge · ${g.inches.toFixed(2)} in · last read ${g.last}`)
+  const readings = `${gauge.readings} ${gauge.readings === 1 ? 'reading' : 'readings'} at ${gauge.name} this season.`
+  if (normalYtd == null) return { line: `${gauge.name} gauge · ${rec} in · normal unknown`, why: [readings, 'No normal for the county to date.'], day: null, beside }
+  const diff = gauge.inches - normalYtd
   return {
-    line: `${rec} recorded · ${normalYtd.toFixed(2)}" normal · ${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(2)}"`,
-    why: [`Recorded on ${placesCounted} ${placesCounted === 1 ? 'place' : 'places'} this season, added up.`, `Normal is the county's 30-year normal to today's date (NOAA / ACIS).`, `${rec} − ${normalYtd.toFixed(2)}" = ${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(2)}"`],
+    line: `${gauge.name} gauge · ${rec} in · normal ${normalYtd.toFixed(2)}`,
+    why: [readings, `Normal is the county's 30-year normal to today's date (NOAA / ACIS).`, `${rec} − ${normalYtd.toFixed(2)} = ${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(2)} in`],
     day: null,
+    beside,
   }
 }
 

@@ -1,13 +1,12 @@
 import { Suspense } from 'react'
 import type { LfpEligibilityResult } from '@/lib/lfp-eligibility'
 import { estimateForLossYear, rateNotPostedWords } from '@/lib/lfp-payment'
-import type { LfpLossYear } from '@/lib/lfp-year'
+import { askFsaWords, meetsRuleWords, type LfpLossYear } from '@/lib/lfp-year'
 import LfpNotConfirmed from '@/app/components/LfpNotConfirmed'
 import { getLfpDelta } from '@/lib/lfp-delta'
 import LfpDisclaimer from '@/app/components/LfpDisclaimer'
 import LfpEstimateNote from '@/app/components/LfpEstimateNote'
 import { Card } from '@/app/components/ui/Card'
-import { isUrgent, fmtDeadlineLong, fmtVerifiedMonth } from '@/lib/programDates'
 
 // ─── LFP hero — THE single contextual LFP card of the drought view ─────────────
 // A1 absorbed the old TriggeredBanner into this card: one hero line per enforcement
@@ -65,22 +64,11 @@ function fmtAsOf(iso: string): string {
   })
 }
 
-// The LFP application deadline line under the triggered CTA. Reads
-// lib/programDates.ts ONLY — never the grazing period (its end date is when
-// grazing stops, not when FSA stops taking applications; the two were confused
-// before Block 1). Urgent phrasing only inside the 60-day window; otherwise the
-// plain date with the month it was last verified. No row → honest FSA-office copy.
-function LfpDeadlineLine({ year, today }: { year: LfpLossYear; today: string }) {
-  const d = year.deadline
-  const lossYear = year.lossYear
-  if (!d) {
-    return <>Ask your FSA office for the application deadline for {lossYear} losses.</>
-  }
-  if (isUrgent(d, today)) {
-    return <>Don&apos;t wait — applications for {lossYear} losses are due {fmtDeadlineLong(d.deadline)}.</>
-  }
-  return <>Applications for {lossYear} losses are due {fmtDeadlineLong(d.deadline)} · verified {fmtVerifiedMonth(d)}.</>
-}
+// The line under the status claim: ask the office, with the due date (Block 74, ruling 4).
+// The words and the date are lib/lfp-year.ts's — the date is a verified row in
+// lib/programDates.ts or it is not printed; it is never the grazing period's end
+// (when grazing stops is not when FSA stops taking applications), and it is never
+// "don't wait": Dryline does not know what an FSA office is doing today.
 
 // "Find your county FSA office" — USDA service-center locator. Shown on the pending
 // CTA row, where the only honest next step is to check with the local office directly.
@@ -168,7 +156,7 @@ function ProgressTracker({ eligibility }: { eligibility: LfpEligibilityResult })
       <p className="font-dm-sans text-[16px] leading-relaxed text-secondary-ink">
         {pending
           ? `Your county meets the Tier ${maxTier} threshold under OBBBA's new D2 rule, but FSA hasn't implemented it yet — so it's not officially triggered.`
-          : `Your county has reached Tier ${maxTier} — ${payments} monthly payment${payments !== 1 ? 's' : ''}. You're paid at your highest qualifying tier.`}
+          : `${meetsRuleWords(payments)} That is Tier ${maxTier}, the highest tier the data meets.`}
         {nextTier
           ? ` Tier ${nextTier.tier} requires ${shortLabel(nextTier.label)} (${nextTier.payments} payment${nextTier.payments !== 1 ? 's' : ''}).`
           : ' This is the highest tier.'}
@@ -304,14 +292,14 @@ export default function LfpHero({ eligibility, countyName, year, today }: LfpHer
       {/* c. Plain-language line — small, gray, money/decision framing under the hero */}
       <p className="mt-4 max-w-xl font-dm-sans text-[16px] leading-relaxed text-secondary-ink">
         {official
-          ? `Your county qualifies for ${payments} monthly LFP payment${payments !== 1 ? 's' : ''} — ${tierLabel}.${refEstimate ? ' Estimate assumes ~100 head of adult beef cattle; your herd may differ.' : ''}`
+          ? `${meetsRuleWords(payments)} ${tierLabel}.${refEstimate ? ' Estimate assumes ~100 head of adult beef cattle; your herd may differ.' : ''}`
           : notStarted
             ? 'Nothing is measured before then.'
           : pending
             ? `Your county meets the new OBBBA D2 threshold (4+ consecutive weeks of D2). It's not officially triggered until FSA loads the updated rules into its maps — so there's no payment estimate yet.`
             : currentD2Streak > 0
-              ? `Your county is in D2 (Severe) drought — ${currentD2Streak} consecutive week${currentD2Streak !== 1 ? 's' : ''} so far. Four consecutive weeks triggers your first LFP payment.`
-              : `Your county isn't in a qualifying drought yet. Four consecutive weeks of D2 (Severe) drought triggers the first LFP payment.`}
+              ? `Your county is in D2 (Severe) drought — ${currentD2Streak} consecutive week${currentD2Streak !== 1 ? 's' : ''} so far. Four consecutive weeks meets the rule for the first monthly payment.`
+              : `Your county isn't in a qualifying drought yet. Four consecutive weeks of D2 (Severe) drought meets the rule for the first monthly payment.`}
       </p>
 
       {/* c2. CTA row — absorbed from the old TriggeredBanner. Official: the triggered
@@ -320,11 +308,11 @@ export default function LfpHero({ eligibility, countyName, year, today }: LfpHer
       {official && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-lg bg-forest-green/[0.06] px-4 py-3">
           <div>
-            <p className="font-dm-sans text-[16px] font-medium text-forest-green">
-              Tier {maxTier} triggered — FSA signup is open now.
+            <p className="font-dm-sans text-[16px] font-medium text-forest-green" data-audit="lfp-meets-rule">
+              {meetsRuleWords(payments)}
             </p>
-            <p className="mt-0.5 font-dm-sans text-[14px] text-secondary-ink">
-              <LfpDeadlineLine year={year} today={today} />
+            <p className="mt-0.5 font-dm-sans text-[14px] text-secondary-ink" data-audit="lfp-ask-fsa">
+              {askFsaWords(year)}
             </p>
           </div>
           <a

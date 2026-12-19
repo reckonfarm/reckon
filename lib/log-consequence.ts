@@ -74,10 +74,10 @@ export async function consequenceFor(
         lines.push(`${inches.toFixed(2)}" recorded${at}`)
         const ledger = await getRainLedger(supabase)
         const placeId = typeof payload.place_id === 'string' ? payload.place_id : null
-        const group = ledger.places.find(p => p.place_id === placeId) ?? null
-        const y = group?.ytd ?? ledger.ytd
-        if (y.entries > 1) {
-          lines.push(`${y.inches.toFixed(2)}" ${placeName ? `at ${placeName}` : 'on the ranch'} since Jan 1, ${y.year} (${plural(y.entries, 'reading')})`)
+        // Block 74: a running total belongs to one gauge. A reading given no place is not added to anything.
+        const y = placeId ? ledger.places.find(p => p.place_id === placeId)?.ytd ?? null : null
+        if (y && y.entries > 1 && placeName) {
+          lines.push(`${y.inches.toFixed(2)}" at ${placeName} since Jan 1, ${y.year} (${plural(y.entries, 'reading')})`)
         }
         return { lines }
       }
