@@ -9,6 +9,7 @@ import { LOT_CLASS_LABELS, type LotClass } from '@/lib/herd'
 import { recentFeeding, summarizeHay, sinceCount, type HayEntry, type HayLedger } from '@/lib/hay/queries'
 import { hayNumber } from '@/lib/hay/explain'
 import type { TurnoutState } from '@/lib/hay/turnout'
+import { summarizeRain, ranchGauges, gaugeDay } from '@/lib/rain/queries'
 import type { PlaceRow } from '@/lib/places/rows'
 import type { PlaceHistory, PlaceMemory } from '@/lib/places/history'
 import { whenLabel } from '@/lib/places/history'
@@ -150,11 +151,15 @@ export function exampleView(): RanchView {
   for (const l of lots) { const e = by.get(l.class) ?? { head: 0, bunches: 0 }; e.head += l.head_count; e.bunches += 1; by.set(l.class, e) }
   const head = lots.length ? { total: lots.reduce((n, l) => n + l.head_count, 0), bunches: lots.length, byClass: [...by.entries()].sort((a, b) => b[1].head - a[1].head).map(([k, v]) => ({ label: LOT_CLASS_LABELS[k as LotClass] ?? k, head: v.head, bunches: v.bunches })) } : null
   const s = hay.summary
-  // Rain this season on the ranch's places — no county normal: the example ranch has no county.
+  // Rain this season — one gauge, never a sum across places (Block 74). No county normal: the example ranch has no county.
   const { rows } = exampleRanch()
-  const year = exampleRanch().today.slice(0, 4)
-  const rain = rows.filter(x => x.type === 'rain' && !x.superseded_by && !x.voided_at && num(x.payload.inches) != null && x.ts.slice(0, 4) === year)
-  const rainNumber = rain.length ? { recorded: Math.round(rain.reduce((n, x) => n + num(x.payload.inches)!, 0) * 100) / 100, entries: rain.length, places: new Set(rain.map(x => str(x.payload.place_id)).filter(Boolean)).size, normal: null, normalSource: null, year } : null
+  const live = rows.filter(x => x.type === 'rain' && !x.superseded_by && !x.voided_at && num(x.payload.inches) != null)
+  const gauges = ranchGauges(summarizeRain(
+    live.map(x => ({ id: x.id, ts: x.ts, inches: num(x.payload.inches)!, place_id: str(x.payload.place_id), user_id: null })),
+    new Map(places.map(p => [p.id, p.name])),
+    Date.parse(`${exampleRanch().today}T18:00:00Z`),
+  ))
+  const rainNumber = gauges ? { gauge: gauges.main.name, recorded: gauges.main.inches, entries: gauges.main.readings, others: gauges.others.map(g => ({ name: g.name, inches: g.inches, last: gaugeDay(g.last) })), normal: null, normalSource: null, year: gauges.year } : null
   const acres = new Map<string, { acres: number; places: number }>()
   for (const p of places) { if (typeof p.acres !== 'number') continue; const e = acres.get(p.kind) ?? { acres: 0, places: 0 }; e.acres += p.acres; e.places += 1; acres.set(p.kind, e) }
   return { head, hay: hayNumber(s, hay.feeding, Date.parse(`${exampleRanch().today}T18:00:00Z`)), rain: rainNumber, acresByKind: [...acres.entries()].map(([kind, v]) => ({ kind, ...v })) }

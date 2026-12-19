@@ -1,6 +1,6 @@
 import { createClient } from '@/lib/supabase-server'
 import { getHourlyForecast, type LocalForecast } from '@/lib/nws'
-import { getRainLedger } from '@/lib/rain/queries'
+import { getRainLedger, ranchGauges, gaugeDay } from '@/lib/rain/queries'
 import type { PrecipNormalResult } from '@/lib/precip-normal'
 import { RANCH_TZ } from '@/lib/jobs/format'
 import { inSeason } from '@/lib/weather/seasons'
@@ -41,8 +41,10 @@ export default async function WeatherReads({ lat, lon, forecastPromise, precipPr
   if (on.frost) add('frost', 'Frost', frostNights(periods, day))
   if (on.spraying) add('spray', 'Spraying', sprayHours(hours ?? []))
   // Rain on my ground only when a reading exists this season. With none the line is gone.
-  const rainLine: ReadLine | null = rain && rain.ytd.entries > 0
-    ? { key: 'rain', word: 'Rain on my ground', read: rainAgainstNormal(rain.ytd.inches, normal, rain.places.filter(p => p.place_id).length) }
+  // Block 74: ONE gauge against the normal, named; the others beside it. Rain is never added across gauges.
+  const gauges = rain ? ranchGauges(rain) : null
+  const rainLine: ReadLine | null = gauges
+    ? { key: 'rain', word: 'Rain on my ground', read: rainAgainstNormal(gauges.main, normal, gauges.others.map(g => ({ name: g.name, inches: g.inches, last: gaugeDay(g.last) }))) }
     : null
   const reads = pickLines(rainLine, rest)
   if (reads.length === 0) return null
@@ -53,6 +55,7 @@ export default async function WeatherReads({ lat, lon, forecastPromise, precipPr
         {reads.map(r => (
           <div key={r.key} className="py-3" data-audit={`read-${r.key}`}>
             <p className="font-dm-sans text-[17px] text-ink"><span className="font-semibold">{r.word}</span> · <span data-audit={`read-${r.key}-line`}>{r.read.line}</span></p>
+            {r.read.beside?.map(b => <p key={b} className="mt-0.5 font-dm-sans text-[15px] text-secondary-ink" data-audit={`read-${r.key}-beside`}>{b}</p>)}
             {r.read.why.length > 0 && (
               <Disclosure title="How" audit={`read-${r.key}-why`} className="mt-1" summary="">
                 <ul className="font-dm-sans text-[15px] text-ink">{r.read.why.map((w, i) => <li key={i}>{w}</li>)}</ul>

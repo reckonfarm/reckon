@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getRanchLots } from './herd-lots'
 import { getHayLedger } from './hay/queries'
 import { hayNumber } from './hay/explain'
-import { getRainLedger } from './rain/queries'
+import { getRainLedger, ranchGauges, gaugeDay } from './rain/queries'
 import { getPrecipNormal } from './precip-normal'
 import { LOT_CLASS_LABELS, type LotClass } from './herd'
 import { ranchYearStart } from './jobs/format'
@@ -40,10 +40,12 @@ export interface HayNumber {
   fedThisSeason: { bales: number; entries: number; days: number; since: string | null } | null
 }
 
+/** Block 74: ONE gauge against the normal, named; the others beside it, never added in. */
 export interface RainNumber {
+  gauge: string
   recorded: number
   entries: number
-  places: number
+  others: { name: string; inches: number; last: string }[]
   normal: number | null
   normalSource: string | null
   year: string
@@ -82,9 +84,10 @@ export async function ranchView(supabase: SupabaseClient, userId: string): Promi
   const s = ledger?.summary
   if (s) hay = hayNumber(s, ledger?.feeding ?? [])
 
-  // Rain — recorded on the ranch's places this season; the county normal to date beside it when the county is known.
+  // Rain — ONE gauge this season (the most-read place), the county normal to date beside it when the county is known.
   let rainNumber: RainNumber | null = null
-  if (rain && rain.ytd.entries > 0) {
+  const gauges = rain ? ranchGauges(rain) : null
+  if (gauges) {
     let normal: number | null = null, normalSource: string | null = null
     if (home) {
       try {
@@ -96,7 +99,7 @@ export async function ranchView(supabase: SupabaseClient, userId: string): Promi
         }
       } catch { /* the normal is a courtesy; recorded rain stands on its own */ }
     }
-    rainNumber = { recorded: rain.ytd.inches, entries: rain.ytd.entries, places: rain.places.filter(p => p.place_id).length, normal, normalSource, year: rain.ytd.year }
+    rainNumber = { gauge: gauges.main.name, recorded: gauges.main.inches, entries: gauges.main.readings, others: gauges.others.map(g => ({ name: g.name, inches: g.inches, last: gaugeDay(g.last) })), normal, normalSource, year: gauges.year }
   }
 
   // Acres by kind — drawn ground only (reference, under Ground).

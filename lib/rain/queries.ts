@@ -162,3 +162,31 @@ export function summarizeRain(
   const ytdRows = entries.filter(e => dayKey(e.ts).startsWith(year))
   return { entries, places, total: total(entries), ytd: { ...total(ytdRows), year } }
 }
+
+// ─── The ranch's one gauge (Block 74, ruling 1) ──────────────────────────────
+// Rain is never added across gauges: three gauges at 0.30 are not 0.90. What
+// the ranch holds against the county normal is ONE gauge — the place with the
+// most readings this season, ties to the newest reading — and the line names
+// it. Every other gauge stands beside it with its own number and the day it
+// was last read. No total, no average. Readings given no place are not a
+// gauge: they stay on their own row under Rain on my places.
+export interface GaugeRead {
+  placeId: string
+  name: string
+  inches: number     // this season, at this one gauge
+  readings: number
+  last: string       // ISO ts of its newest reading
+}
+export interface RanchGauges { main: GaugeRead; others: GaugeRead[]; year: string }
+
+export function ranchGauges(ledger: RainLedger): RanchGauges | null {
+  const gauges: GaugeRead[] = ledger.places
+    .filter(p => p.place_id !== null && p.ytd.entries > 0)
+    .map(p => ({ placeId: p.place_id as string, name: p.name?.trim() || 'A place', inches: p.ytd.inches, readings: p.ytd.entries, last: p.last }))
+    .sort((a, b) => b.readings - a.readings || b.last.localeCompare(a.last))
+  if (gauges.length === 0) return null
+  return { main: gauges[0], others: gauges.slice(1), year: ledger.ytd.year }
+}
+
+/** "Sep 6" — the day a gauge was last read, on the ranch's own day. */
+export const gaugeDay = (iso: string) => new Date(`${dayKey(iso)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })

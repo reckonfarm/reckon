@@ -66,11 +66,17 @@ export default function RanchView({ view, todayCount, cattle, ground, record, in
     const r = view.rain
     const diff = r.normal != null ? r.recorded - r.normal : null
     numbers.push({
-      key: 'rain', value: inches(r.recorded), word: `rain this season${r.normal != null ? ` · ${inches(r.normal)} normal` : ''}`,
+      // Block 74: one gauge, named, against the normal. Rain is never added across gauges.
+      key: 'rain', value: inches(r.recorded), word: `${r.gauge} gauge${r.normal != null ? ` · normal ${inches(r.normal)}` : ''}`,
       under: (
         <>
-          <p className="font-dm-sans text-[16px] text-ink" data-audit="rain-arithmetic">{r.entries} {r.entries === 1 ? 'reading' : 'readings'} on {r.places} {r.places === 1 ? 'place' : 'places'} since Jan 1, {r.year}, added up.</p>
+          <p className="font-dm-sans text-[16px] text-ink" data-audit="rain-arithmetic">{r.entries} {r.entries === 1 ? 'reading' : 'readings'} at {r.gauge} since Jan 1, {r.year}.</p>
           {r.normal != null && diff != null && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="rain-normal">{inches(r.recorded)} − {inches(r.normal)} normal to date = {diff >= 0 ? '+' : '−'}{inches(Math.abs(diff))} · normal from {r.normalSource}</p>}
+          {r.others.length > 0 && (
+            <ul className="mt-2 divide-y divide-forest-green/10" data-audit="rain-other-gauges">
+              {r.others.map(g => <li key={g.name} className="flex justify-between gap-3 py-1.5 font-dm-sans text-[16px] text-ink" data-audit="rain-other-gauge"><span>{g.name} gauge · last read {g.last}</span><span className="tabular-nums">{inches(g.inches)}</span></li>)}
+            </ul>
+          )}
           <p className="mt-2 font-dm-sans text-[15px]"><Link href="/weather" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Rain on my places</Link></p>
         </>
       ),
