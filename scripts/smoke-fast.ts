@@ -1522,14 +1522,26 @@ async function main() {
           for (let i = 0; i < 40 && before !== WANT; i++) { before = await lineSays(); if (before !== WANT) await page.waitForTimeout(500) }
           const row6 = `[data-audit="lot-row"]#lot-${lot6}`
           await page.locator(row6).waitFor({ timeout: 20_000 }).catch(() => {})
-          await hold(page, row6)
-          await page.locator('[data-audit="row-action-extra"]', { hasText: 'Split' }).first().click().catch(() => {})
-          await page.locator('[data-audit="split-lot-choice"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
-          await page.getByLabel('How many leave').fill('22').catch(() => {})
+          // Each step says whether it happened, so a split that was never made names the step it stopped at —
+          // a check that could not get to its subject says so, and what was on the screen.
+          const steps: string[] = []
+          let heldOpen = false
+          for (let i = 0; i < 3 && !heldOpen; i++) {
+            await page.locator(row6).first().evaluate(e => e.scrollIntoView({ block: 'center' })).catch(() => {})
+            await page.waitForTimeout(400)
+            heldOpen = await hold(page, row6)
+            if (!heldOpen) await page.waitForTimeout(1_500)
+          }
+          steps.push(`hold menu ${heldOpen}`)
           const OFF = `${PREFIX} undo off ${kind} ${width}`
-          await page.locator('[data-audit="split-name"]').fill(OFF).catch(() => {})
-          await page.getByRole('button', { name: 'Record the split', exact: true }).click().catch(() => {})
-          await page.locator('[data-audit="take-back"]').waitFor({ timeout: 45_000 }).catch(() => {})
+          const step = async (name: string, run: () => Promise<unknown>) => { const did = await run().then(() => true).catch(() => false); steps.push(`${name} ${did}`); return did }
+          await step('Split tapped', () => page.locator('[data-audit="row-action-extra"]', { hasText: 'Split' }).first().click({ timeout: 8_000 }))
+          await step('split form', () => page.locator('[data-audit="split-lot-choice"]').first().waitFor({ timeout: 20_000 }))
+          await step('22 typed', () => page.getByLabel('How many leave').fill('22', { timeout: 8_000 }))
+          await step('named', () => page.locator('[data-audit="split-name"]').fill(OFF, { timeout: 8_000 }))
+          await step('Record the split tapped', () => page.getByRole('button', { name: 'Record the split', exact: true }).click({ timeout: 8_000 }))
+          const undoCame = await step('receipt Undo painted', () => page.locator('[data-audit="take-back"]').waitFor({ timeout: 45_000 }))
+          if (!undoCame) steps.push(`on screen: ${await page.evaluate(`(function(){ var named = Array.from(document.querySelectorAll('[data-audit$="sheet"], [role="dialog"], [data-audit="save-strip"], [data-audit="undo-strip"], [role="alert"]')).map(function(e){ return (e.getAttribute('data-audit') || e.getAttribute('role')) + ' "' + (e.innerText || '').split(/[\\n\\r\\t ]+/).join(' ').trim().slice(0, 140) + '"' }); return location.pathname + ' · ' + (named.join(' · ') || 'no sheet, strip or alert') })()`).catch(() => 'unreadable')}`)
           // Its ten seconds, read five times: the worst reading is the one that counts.
           let worst: Undo6 | null = null, reads = 0, clean = 0
           const t0 = Date.now()
@@ -1564,7 +1576,7 @@ async function main() {
           const good = before === WANT && reads >= 4 && clean === reads && (made?.length ?? 0) === 1 && putBack && head === 220 && left === 0 && undosLeft === 0 && after === WANT
           if (!good) ok = false
           const bad = worst ?? last
-          seen.push(`${width}: line before "${before}" · Undo "${last.text}" ${last.w}×${last.h} clear in ${clean} of ${reads} reads over ten seconds${clean === reads ? '' : ` (worst: present ${bad.undo}, in view ${bad.inView}, ${bad.missed} of 21 points taken by ${bad.over.join(', ') || 'nothing'}, touching ${bad.touching.join(', ') || 'nothing'}, line drawn "${bad.line}", unsent on the phone ${bad.unsent})`} · split made ${made?.length ?? 0} bunch · the tap: put-back strip ${putBack}, bunch back to ${head} head, new bunch left ${left} · line after "${after}" with ${undosLeft} Undo left`)
+          seen.push(`${width}: ${undoCame ? 'split made by hand' : `THE SPLIT WAS NOT MADE — ${steps.join(', ')}`} · line before "${before}" · Undo "${last.text}" ${last.w}×${last.h} clear in ${clean} of ${reads} reads over ten seconds${clean === reads ? '' : ` (worst: present ${bad.undo}, in view ${bad.inView}, ${bad.missed} of 21 points taken by ${bad.over.join(', ') || 'nothing'}, touching ${bad.touching.join(', ') || 'nothing'}, line drawn "${bad.line}", unsent on the phone ${bad.unsent})`} · split made ${made?.length ?? 0} bunch · the tap: put-back strip ${putBack}, bunch back to ${head} head, new bunch left ${left} · line after "${after}" with ${undosLeft} Undo left`)
           await page.evaluate(`localStorage.removeItem('dryline_outbox_v1')`).catch(() => {})
           await admin.from('herd_lots').delete().eq('ranch_id', ranchId).like('name', `${PREFIX} undo off%`)
           await admin.from('herd_lots').update({ head_count: 220 }).eq('id', lot6)
