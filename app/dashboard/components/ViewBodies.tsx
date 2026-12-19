@@ -7,6 +7,7 @@ import { computeLfpEligibility, type LfpEligibilityResult } from '@/lib/lfp-elig
 import { resolveDefaultGrazingWindow } from '@/lib/grazing-window'
 import { getPrecipNormal, type PrecipNormalResult } from '@/lib/precip-normal'
 import { getLocalForecast, getActiveAlerts, type LocalForecast, type ActiveAlert } from '@/lib/nws'
+import { forecastPoint, type ForecastPoint } from '@/lib/weather/point'
 import { timeoutSignal } from '@/lib/external-fetch'
 import { ageNow, ageWords } from '@/lib/held'
 import { HOLD as MORNING_HOLD, FORECAST_OLD_HOLDS } from '@/lib/morning/held'
@@ -196,14 +197,16 @@ export function RainfallPanelSkeleton() {
 // ForecastPanel's "temporarily unavailable", never a stale or blank-as-loaded card.
 /** Minutes past which a forecast says its age in words — the morning page's own three hours. */
 const FORECAST_OLD_MIN = (MORNING_HOLD.forecast * FORECAST_OLD_HOLDS) / 60
-export async function ForecastPanelAsync({ dataPromise }: { dataPromise: Promise<LocalForecast | null> }) {
-  const data = await dataPromise
+export async function ForecastPanelAsync({ dataPromise, pointPromise = null }: { dataPromise: Promise<LocalForecast | null>; pointPromise?: Promise<ForecastPoint | null> | null }) {
+  const [data, point] = await Promise.all([dataPromise, pointPromise ?? Promise.resolve(null)])
   // Block 64: an old forecast always says its age. Past three hours — the morning page's own line and
   // its own words — the copy says how old it is, above the days it is about to be read for.
   const ageMin = data?.readAt ? ((await ageNow()) - Date.parse(data.readAt)) / 60_000 : 0
   const old = Number.isFinite(ageMin) && ageMin > FORECAST_OLD_MIN
   return (
     <>
+      {/* Block 74: which point this forecast is for — the ranch's own spot, or the county. */}
+      {point && <p className="mb-2 font-dm-sans text-[16px] text-ink" data-audit="forecast-for" data-scope={point.scope} data-point={data ? `${data.lat.toFixed(4)},${data.lon.toFixed(4)}` : ''}>{point.label}</p>}
       {old && <p className="mb-2 font-dm-sans text-[17px] font-semibold text-amber-900" data-audit="forecast-old" data-read-at={data?.readAt ?? ''}>This forecast is {ageWords(ageMin)} old.</p>}
       <ForecastPanel data={data} />
     </>
@@ -244,7 +247,7 @@ export type LfpFetchOutcome = { ok: true; result: LfpEligibilityResult | null } 
 // degrade states are unchanged inside.
 
 export async function WeatherViewBody({
-  selectedCounty, latest, nationalMap, user, lfpPromise, precipPromise, forecastPromise = null, alertsPromise = null, titled = false, programs = null, only = null,
+  selectedCounty, latest, nationalMap, user, lfpPromise, precipPromise, forecastPromise = null, pointPromise = null, alertsPromise = null, titled = false, programs = null, only = null,
 }: {
   selectedCounty: CountyRow
   latest: DroughtReading | null
@@ -253,6 +256,7 @@ export async function WeatherViewBody({
   lfpPromise: Promise<LfpFetchOutcome>
   precipPromise: Promise<PrecipNormalResult>
   forecastPromise?: Promise<LocalForecast | null> | null   // Block 6B — the forecast leads the Weather destination
+  pointPromise?: Promise<ForecastPoint | null> | null      // Block 74 — the point that forecast is for: the ranch's own spot, or the county
   alertsPromise?: Promise<ActiveAlert[] | null> | null      // Block 7 — an active warning, when present, comes first
   titled?: boolean                                         // Block 6B — the private /weather route owns its h1
   only?: 'programs' | null                                 // Block 7D.6 — /weather/programs renders this section alone
@@ -501,13 +505,13 @@ export async function WeatherViewBody({
         <section aria-labelledby="wx-forecast-h" data-audit="weather-forecast">
           <h2 id="wx-forecast-h" className={`${EYEBROW} mb-3 !text-ink`}>7-day forecast · NWS</h2>
           <Suspense fallback={<ForecastPanelSkeleton />}>
-            <ForecastPanelAsync dataPromise={forecastPromise} />
+            <ForecastPanelAsync dataPromise={forecastPromise} pointPromise={pointPromise} />
           </Suspense>
         </section>
       )}
       {forecastPromise && (
         <Suspense fallback={null}>
-          <WeatherReads lat={selectedCounty.lat ?? 0} lon={selectedCounty.lon ?? 0} forecastPromise={forecastPromise} precipPromise={precipPromise} />
+          <WeatherReads lat={selectedCounty.lat ?? 0} lon={selectedCounty.lon ?? 0} forecastPromise={forecastPromise} pointPromise={pointPromise} precipPromise={precipPromise} />
         </Suspense>
       )}
       {/* 2. Recorded rain at my places — gauge readings only, source named. */}
@@ -1182,8 +1186,13 @@ export async function renderDeferredView(key: DeferredViewKey, params: ViewParam
       // ?view=drought already streamed the seven-day forecast; a tab switch came through here
       // without it (layout commit 3 had left the forecast to Today), so a signed-out person saw
       // the forecast on Today and never on Weather.
+      // Block 74: the same point the page's own render asks for — the ranch's spot on its own county, else the county.
+      const pointPromise: Promise<ForecastPoint | null> = forecastPoint({
+        county, supabase: user ? supabase : null, userId: user?.id ?? null,
+        homeFips: user ? getHomeCountyFips(user.id).catch(() => null) : null,
+      }).catch(() => null)
       const forecastPromise: Promise<LocalForecast | null> =
-        county.lat != null && county.lon != null ? getLocalForecast(county.lat, county.lon).catch(() => null) : Promise.resolve(null)
+        pointPromise.then(p => (p ? getLocalForecast(p.lat, p.lon) : null)).catch(() => null)
       const alertsPromise: Promise<ActiveAlert[] | null> =
         county.lat != null && county.lon != null ? getActiveAlerts(county.lat, county.lon).catch(() => null) : Promise.resolve(null)
       return (
@@ -1196,6 +1205,7 @@ export async function renderDeferredView(key: DeferredViewKey, params: ViewParam
             lfpPromise={lfpPromise}
             precipPromise={precipPromise}
             forecastPromise={forecastPromise}
+            pointPromise={pointPromise}
             alertsPromise={alertsPromise}
           />
         </Suspense>

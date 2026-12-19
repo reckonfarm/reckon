@@ -117,6 +117,22 @@ export interface ActiveAlert {
   instruction: string | null
   senderName: string | null
 }
+/**
+ * The NWS forecast grid cell a point falls in — "BYZ/104,131" (Block 74, ruling 2).
+ * Two points in one cell get the same forecast, so a caller holding both asks
+ * for one of them and never fetches twice. The same week-held point lookup the
+ * forecast read makes; null when NWS does not answer, which a caller reads as
+ * "not known to be the same".
+ */
+export async function forecastCell(lat: number, lon: number): Promise<string | null> {
+  try {
+    const res = await fetch(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`, { headers: { 'User-Agent': UA }, signal: timeoutSignal(), next: { revalidate: 604800 } })
+    if (!res.ok) return null
+    const p = ((await res.json()) as { properties?: { gridId?: string; gridX?: number; gridY?: number } }).properties
+    return p?.gridId && typeof p.gridX === 'number' && typeof p.gridY === 'number' ? `${p.gridId}/${p.gridX},${p.gridY}` : null
+  } catch { return null }
+}
+
 /** Asks NWS now. Pages call getActiveAlerts. */
 export async function readActiveAlerts(lat: number, lon: number): Promise<ActiveAlert[] | null> {
   try {

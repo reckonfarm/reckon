@@ -27,6 +27,7 @@ import WatchlistButton from './components/WatchlistButton'
 import { type OfficialMapRecord } from './components/OfficialMap'
 import { getPrecipNormal, type PrecipNormalResult } from '@/lib/precip-normal'
 import { getLocalForecast, getActiveAlerts, type LocalForecast, type ActiveAlert } from '@/lib/nws'
+import { forecastPoint, type ForecastPoint } from '@/lib/weather/point'
 import ConditionsStrip from './components/ConditionsStrip'
 import { getOperationProfile } from '@/lib/operation-profile-service'
 import { getUpcomingDeadlines, isDeadlineLoud, type UpcomingDeadlinesResult } from '@/lib/rma-deadline-service'
@@ -372,12 +373,24 @@ export async function DashboardShell({
         .catch(() => 'data_unavailable' as const)
     : Promise.resolve(null)
 
+  // The home county is read ONCE per request (layout, commit 2): the forecast's
+  // point, the herd anchor chain and the orientation line share it. Signed out → null, no read.
+  const homeFipsPromise: Promise<string | null> = homeFipsRead !== undefined
+    ? Promise.resolve(homeFipsRead)   // already read above for this member
+    : user
+      ? getHomeCountyFips(user.id).catch(() => null)
+      : Promise.resolve(null)
   // 7-day NWS forecast — same streamed-behind-Suspense pattern. Started here (concurrent
   // with the cheap reads); resolved in ForecastPanelAsync. A rejection degrades to null →
-  // honest "temporarily unavailable". Needs the county centroid for the gridpoint lookup.
+  // honest "temporarily unavailable". Block 74: the point is the ranch's own spot when a
+  // signed-in ranch has one and this is its county; otherwise the county centre
+  // (lib/weather/point.ts). The point rides beside the forecast so each surface says which.
+  const pointPromise: Promise<ForecastPoint | null> = selectedCounty && needsCounty
+    ? forecastPoint({ county: selectedCounty, supabase: user ? supabase : null, userId: user?.id ?? null, homeFips: homeFipsPromise }).catch(() => null)
+    : Promise.resolve(null)
   const forecastPromise: Promise<LocalForecast | null> =
-    selectedCounty && needsCounty && selectedCounty.lat != null && selectedCounty.lon != null
-      ? getLocalForecast(selectedCounty.lat, selectedCounty.lon).catch(() => null)
+    selectedCounty && needsCounty
+      ? pointPromise.then(p => (p ? getLocalForecast(p.lat, p.lon) : null)).catch(() => null)
       : Promise.resolve(null)
   // Block 7 (Part 2): active NWS warnings for the county center — first on Weather when present.
   const alertsPromise: Promise<ActiveAlert[] | null> =
@@ -413,13 +426,6 @@ export async function DashboardShell({
     // the Latest Reading chrome card, independent of which view is open), the
     // deadlines, and the herd-anchor chain. Only the chain is serial, and only
     // because the anchor genuinely needs the profile's lots + home county first.
-    // The home county is read ONCE per request (layout, commit 2): the herd
-    // anchor chain and the orientation line share it. Signed out → null, no read.
-    const homeFipsPromise: Promise<string | null> = homeFipsRead !== undefined
-      ? Promise.resolve(homeFipsRead)   // already read above for this member
-      : user
-        ? getHomeCountyFips(user.id).catch(() => null)
-        : Promise.resolve(null)
     const [{ data: latestRow }, deadlineRes, home] = await Promise.all([
       // Drought rows and deadlines are the county's and the programs'. On Today
       // only the change-only alerts read them, inside their own boundary.
@@ -537,7 +543,7 @@ export async function DashboardShell({
               <RepeatLastFeeding supabase={supabase} userId={user.id} />
             </Suspense>
             <LogIt sheet={false} />
-            {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} />}
+            {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} ranch={{ supabase, userId: user.id }} />}
             <MorningOpen signedIn />
           </div>
         )}
@@ -687,7 +693,7 @@ export async function DashboardShell({
                     <div>
                       <p className={`${EYEBROW} mb-3`}>7-day forecast</p>
                       <Suspense fallback={<ForecastPanelSkeleton />}>
-                        <ForecastPanelAsync dataPromise={forecastPromise} />
+                        <ForecastPanelAsync dataPromise={forecastPromise} pointPromise={pointPromise} />
                       </Suspense>
                     </div>
 
@@ -717,6 +723,7 @@ export async function DashboardShell({
                           lfpPromise={lfpPromise}
                           precipPromise={precipPromise}
                           forecastPromise={forecastPromise}
+                          pointPromise={pointPromise}
                           alertsPromise={alertsPromise}
                           titled={route === 'weather'}
                           only={route === 'programs' ? 'programs' : null}

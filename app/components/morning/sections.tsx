@@ -15,6 +15,10 @@ import { reportUrl, saleAge } from '@/lib/market-scope'
 import { getPlaceNumbers } from '@/lib/morning/place'
 import { fmtDay } from '@/lib/jobs/format'
 import type { CountyRow } from '@/lib/morning/county'
+import type { HeldForecast } from '@/lib/morning/held'
+import { getLocalForecast, getHourlyForecast } from '@/lib/nws'
+import { forecastPoint, forCounty } from '@/lib/weather/point'
+import { countyLabel } from '@/lib/county-label'
 
 // ─── The morning page's sections (Block 51, ruling 2) ────────────────────────
 // Weather, cattle, news — and, signed in, the ranch's own three numbers. Every
@@ -49,11 +53,25 @@ const HEAD = `${EYEBROW} !text-ink`
 const GO = '-my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-[16px] font-semibold text-forest-green'
 
 // ── Weather ──────────────────────────────────────────────────────────────────
-async function MorningWeather({ county, href }: { county: CountyRow; href: string }) {
+// Block 74 (ruling 2): signed in on the ranch's own county, the forecast is for the
+// ranch's own spot (lib/weather/point.ts) and the card says so. That copy is held by
+// its point in lib/nws.ts, the way the strip under the ranch map has always read it —
+// never in the county-keyed copies every visitor shares (lib/morning/held.ts is public
+// only). Same NWS grid cell as the county centre: the county's shared copy, one fetch.
+async function ranchForecast(lat: number, lon: number): Promise<HeldForecast | null> {
+  const [forecast, hours] = await Promise.all([getLocalForecast(lat, lon).catch(() => null), getHourlyForecast(lat, lon).catch(() => null)])
+  if (!forecast && !hours) return null
+  return { value: { forecast, hours }, readAt: forecast?.readAt ?? new Date().toISOString() } as HeldForecast
+}
+
+async function MorningWeather({ county, href, ranch = null }: { county: CountyRow; href: string; ranch?: { supabase: SupabaseClient; userId: string } | null }) {
   const { lat, lon } = county
-  const [held, rain] = lat == null || lon == null ? [null, null] : await Promise.all([
-    within(heldForecast(county.fips, lat, lon), null),
-    within(getRecentRain(county.fips, lat, lon), null),
+  const point = await within(forecastPoint({ county, supabase: ranch?.supabase ?? null, userId: ranch?.userId ?? null, homeFips: ranch ? county.fips : null }), null, 2_500)
+    ?? (lat != null && lon != null ? { lat, lon, scope: 'county' as const, label: forCounty(county.name) } : null)
+  const own = point != null && point.scope === 'ranch' && (point.lat !== lat || point.lon !== lon)
+  const [held, rain] = await Promise.all([
+    point == null ? null : own ? within(ranchForecast(point.lat, point.lon), null) : within(heldForecast(county.fips, point.lat, point.lon), null),
+    lat == null || lon == null ? null : within(getRecentRain(county.fips, lat, lon), null),
   ])
   const w = readMorningWeather(held?.value.forecast ?? null, held?.value.hours ?? null)
   const hold = await holdFor(HELD_FOR.forecast)
@@ -63,12 +81,13 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
   const tooOld = held != null && ageMin * 60 > hold * FORECAST_OLD_HOLDS
   const any = w.now != null || w.high != null || w.low != null || w.days.length > 0
   return (
-    <section aria-labelledby="morning-weather-h" data-audit="morning-weather" data-source={any ? 'nws' : 'none'} data-read-at={held?.readAt ?? ''} data-held-store={heldStore()}>
+    <section aria-labelledby="morning-weather-h" data-audit="morning-weather" data-source={any ? 'nws' : 'none'} data-read-at={held?.readAt ?? ''} data-held-store={heldStore()} data-scope={point?.scope ?? ''} data-point={held?.value.forecast ? `${held.value.forecast.lat.toFixed(4)},${held.value.forecast.lon.toFixed(4)}` : ''}>
       <Card shadow="none" className={`${HOLD.weather} px-4 py-3`}>
         <div className="flex items-center justify-between gap-3">
           <h2 id="morning-weather-h" className={HEAD}>Weather</h2>
           <a href={href} className={GO} data-audit="morning-weather-link">Weather <span aria-hidden>›</span></a>
         </div>
+        {point && any && <p className="font-dm-sans text-[16px] text-ink" data-audit="morning-weather-for">{point.label}</p>}
         {!any && <p className="mt-2 font-dm-sans text-[17px] text-ink" data-audit="morning-weather-none">The forecast is not available right now.</p>}
         {any && tooOld && <p className="mt-1 font-dm-sans text-[17px] font-semibold text-amber-900" data-audit="morning-forecast-old">This forecast is {ageWords(ageMin)} old.</p>}
         {w.now && (
@@ -105,9 +124,11 @@ async function MorningWeather({ county, href }: { county: CountyRow; href: strin
         ) : (
           <p className="mt-2 font-dm-sans text-[17px] text-ink" data-audit="morning-rain" data-source="none">Rain totals are not available right now.</p>
         )}
-        {(rain || w.now || old) && (
+        {(rain || w.now || old || (point && any)) && (
           <p className="mt-1 font-dm-sans text-[14px] text-secondary-ink" data-audit="morning-asof">
-            {rain && <>Rain through {dayWord(rain.through)}</>}{rain && w.now && ' · '}{w.now && <>NWS forecast, {w.now.hour} hour</>}{old && <span data-audit="morning-weather-age"> · {old}</span>}
+            {/* Block 74: which point the forecast is for — the ranch's own spot, or the county. The rain totals are always the county's. */}
+            {point && any && <><span className="text-ink" data-audit="morning-weather-for">{point.label}</span>{(rain || w.now) && ' · '}</>}
+            {rain && <>{point?.scope === 'ranch' ? `${countyLabel(county.name)} rain` : 'Rain'} through {dayWord(rain.through)}</>}{rain && w.now && ' · '}{w.now && <>NWS forecast, {w.now.hour} hour</>}{old && <span data-audit="morning-weather-age"> · {old}</span>}
           </p>
         )}
       </Card>
@@ -270,11 +291,11 @@ export function MorningPlaceSection({ supabase }: { supabase: SupabaseClient }) 
  * own default (the ranch's home county), so the links go to the bare tab;
  * otherwise they carry the county, so Markets and Weather open on the same one.
  */
-export function MorningPublic({ county, own = false }: { county: CountyRow; own?: boolean }) {
+export function MorningPublic({ county, own = false, ranch = null }: { county: CountyRow; own?: boolean; /** Signed in: the ranch whose own spot the forecast is for, on its own county. */ ranch?: { supabase: SupabaseClient; userId: string } | null }) {
   const q = own ? '' : `?fips=${county.fips}`
   return (
     <div className="space-y-3" data-audit="morning-public" data-fips={county.fips}>
-      <Suspense fallback={<Hold h={HOLD.weather} />}><MorningWeather county={county} href={`/weather${q}`} /></Suspense>
+      <Suspense fallback={<Hold h={HOLD.weather} />}><MorningWeather county={county} href={`/weather${q}`} ranch={own ? ranch : null} /></Suspense>
       <Suspense fallback={<Hold h={HOLD.cattle} />}><MorningCattle county={county} href={`/markets${q}`} /></Suspense>
       <Suspense fallback={<Hold h={HOLD.news} />}><MorningNews county={county} /></Suspense>
     </div>

@@ -29,13 +29,22 @@ import { live } from '@/lib/ledger-effective'
 export const MONTANA_CENTRE: LatLng = { lat: 46.9, lng: -110.0 }
 
 
-export async function resolveMapCentre(
-  supabase: SupabaseClient,
-  userId: string,
-  drawnRings: LatLng[][],
-): Promise<LatLng> {
+/**
+ * The ranch's OWN spot — steps 1 and 2, and nothing borrowed from a county
+ * (Block 74, ruling 2: the forecast is for this point when there is one).
+ * With no rings handed in, the ranch's live shapes are read here. Null when
+ * the ranch has neither drawn ground nor a positioned record.
+ */
+export async function ranchOwnSpot(supabase: SupabaseClient, drawnRings?: LatLng[][]): Promise<LatLng | null> {
+  let rings = drawnRings
+  if (!rings) {
+    try {
+      const { data } = await supabase.from('places').select('geometry').is('deleted_at', null).is('retired_at', null).not('geometry', 'is', null)
+      rings = ((data ?? []) as { geometry: unknown }[]).map(p => placeRing(p.geometry)).filter((r): r is LatLng[] => r !== null)
+    } catch { rings = [] }
+  }
   // 1 — ground already drawn.
-  const drawn = centreOf(drawnRings.flat())
+  const drawn = centreOf(rings.flat())
   if (drawn) return drawn
 
   // 2 — the last positioned thing that happened here.
@@ -51,6 +60,17 @@ export async function resolveMapCentre(
     const lng = (data as { lng?: unknown } | null)?.lng
     if (typeof lat === 'number' && typeof lng === 'number') return { lat, lng }
   } catch { /* fall through */ }
+  return null
+}
+
+export async function resolveMapCentre(
+  supabase: SupabaseClient,
+  userId: string,
+  drawnRings: LatLng[][],
+): Promise<LatLng> {
+  // 1 and 2 — the ranch's own spot.
+  const own = await ranchOwnSpot(supabase, drawnRings)
+  if (own) return own
 
   // 3 — the home county's centroid.
   try {
