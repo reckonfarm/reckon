@@ -1,7 +1,8 @@
 // Block 61 — which LFP loss year a screen is about, by date. Pure: no clock, no
 // network, no database. Exit 1 on any failure.
 //   npx tsx scripts/lfp-year-harness.ts
-import { lfpYears, applyByWords, closedWords } from '../lib/lfp-year'
+import { lfpYears, applyByWords, closedWords, askFsaWords, meetsRuleWords } from '../lib/lfp-year'
+import { alertGrazingWindow } from '../lib/alert-window'
 import { estimateForLossYear, lfpRateNotice, rateNotPostedWords, PAYMENT_RATES_2026 } from '../lib/lfp-payment'
 import { resolveDefaultGrazingWindow } from '../lib/grazing-window'
 import { suiteIdentity } from './lib/suite-guard'
@@ -65,6 +66,21 @@ for (const c of CASES) {
   check('Petroleum County, Mar 2, 2027: the window is 2027\'s, which has not begun', w(lfpYears('2027-03-02').lead.lossYear).startDate === '2027-05-01', w(lfpYears('2027-03-02').lead.lossYear).startDate)
   const today = lfpYears()
   check('today the default window is the leading year\'s', resolveDefaultGrazingWindow('30069').startDate === w(today.lead.lossYear).startDate, `${today.today}: ${today.lead.lossYear}`)
+}
+
+// Block 74 (ruling 5): the Thursday email asks the same year the screens do.
+{
+  const a = (day: string, fips = '30069') => alertGrazingWindow(fips, day)
+  const said = (day: string, fips = '30069') => { const w = a(day, fips); return `${w.lossYear}: ${w.gp.startDate} – ${w.gp.endDate}${w.started ? '' : ' (not started)'}` }
+  for (const day of ['2026-12-19', '2026-12-31', '2027-01-02', '2027-03-01', '2027-03-02', '2027-06-15', '2027-10-01'])
+    check(`${day}: the Thursday email is about ${lfpYears(day).lead.lossYear}, the year the screens lead with`, a(day).lossYear === lfpYears(day).lead.lossYear && a(day).gp.startDate.startsWith(String(lfpYears(day).lead.lossYear)), said(day))
+  check('Dec 19, 2026: the window is what the email used before this block (May 1 – Dec 1, 2026) — no county changes today', a('2026-12-19').gp.startDate === '2026-05-01' && a('2026-12-19').gp.endDate === '2026-12-01', said('2026-12-19'))
+  check('Jan 2, 2027: still 2026\'s whole window, as before', a('2027-01-02').gp.startDate === '2026-05-01' && a('2027-01-02').gp.endDate === '2026-12-01' && a('2027-01-02').started, said('2027-01-02'))
+  check('Mar 2, 2027: 2027\'s window, not opened — nothing is measured, so nothing is alerted (the old year sat here until October)', a('2027-03-02').lossYear === 2027 && !a('2027-03-02').started, said('2027-03-02'))
+  check('Jun 15, 2027: 2027\'s window, ending today while it runs', a('2027-06-15').gp.startDate === '2027-05-01' && a('2027-06-15').gp.endDate === '2027-06-15' && a('2027-06-15').started, said('2027-06-15'))
+  check('a county with no FSA period on file gets the screens\' generic season, never Oct 1 – Sep 30', a('2027-06-15', '99999').gp.startDate === '2027-05-01' && a('2027-06-15', '99999').gp.endDate === '2027-06-15', said('2027-06-15', '99999'))
+  check('the words: what the data meets, and ask the office with the date lfpYears() holds', meetsRuleWords(3) === 'Drought data meets the rule for 3 monthly payments.' && meetsRuleWords(1) === 'Drought data meets the rule for 1 monthly payment.' && askFsaWords(lfpYears('2026-12-19').lead) === 'Ask your FSA county office. Applications for 2026 losses are due March 1, 2027.', askFsaWords(lfpYears('2026-12-19').lead))
+  check('a year with no verified date prints none, and a closed year says closed', askFsaWords(lfpYears('2027-03-02').lead) === 'Ask your FSA county office when applications for 2027 losses are due.' && askFsaWords(lfpYears('2027-03-02').other) === 'Applications for 2026 losses closed March 1, 2027.', askFsaWords(lfpYears('2027-03-02').lead))
 }
 
 console.log(`\n${failures ? `${failures} FAILURE(S)` : 'all clear'}  —  ${suiteIdentity()}`)
