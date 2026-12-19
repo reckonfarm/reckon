@@ -668,14 +668,21 @@ async function main() {
       const pilotText = ((await p.locator('main').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ')
       const links = await p.evaluate(`(function(){ return Array.from(document.querySelectorAll('main a[href], main button')).map(function(a){ var b = a.getBoundingClientRect(); return { text: (a.innerText||'').replace(/\\s+/g,' ').trim(), href: a.getAttribute('href') || '', h: Math.round(b.height), bottom: Math.round(b.bottom) }; }); })()`) as { text: string; href: string; h: number; bottom: number }[]
       const imgs = await p.locator('main img').count()
-      const PRICE = "Free while we're getting started. One flat price per ranch after that — never per head."
-      const LINES = ['The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see.', 'Works with no signal. Sends itself when you get back to service.', 'Nothing goes on your cows. Nothing to buy.']
+      // Block 74 (ruling 3): the price is said ($99 a year, everyone on the place, never per head), the
+      // promise is said (stop any time, keep reading, get a copy), and it is "No hardware to buy".
+      const PRICE = "Free while we're getting started. $99 a year after that. Everyone on the place included. Never per head."
+      const STOP = 'Stop any time. You can still read your records and get a copy.'
+      const LINES = ['The record of your whole outfit — hay, cattle, ground, rain — that everyone on the place can see.', 'Works with no signal. Sends itself when you get back to service.', 'Nothing goes on your cows. No hardware to buy.']
+      const pilotDesc = (await p.locator('head meta[name="description"]').getAttribute('content').catch(() => null)) ?? ''
       const straight = (t: string) => t.replace(/[‘’]/g, "'")
       const pf: string[] = []
       if (pilotPath !== '/pilot') pf.push(`landed on ${pilotPath}`)
       if (straight(pilotH1) !== 'Your ranch, on the record.') pf.push(`headline "${pilotH1.slice(0, 50)}"`)
       for (const l of LINES) if (!straight(pilotText).includes(l)) pf.push(`missing line "${l.slice(0, 32)}…"`)
       if (!straight(pilotText).includes(PRICE)) pf.push('the price line is not there word for word')
+      if (!straight(pilotText).includes(STOP)) pf.push('the stop-any-time line is not there word for word')
+      if (/nothing to buy|flat price/i.test(pilotText + ' ' + pilotDesc)) pf.push('still says "Nothing to buy" or "flat price" on the page or in its description')
+      if (!/No hardware to buy/.test(pilotDesc) || !/\$99 a year/.test(pilotDesc)) pf.push(`the page description does not match: "${pilotDesc.slice(0, 80)}"`)
       const tryIt = links.filter(l => l.text === 'Try it')
       if (tryIt.length !== 1 || tryIt[0].href !== '/signin?mode=signup' || tryIt[0].h < 48 || tryIt[0].bottom > 844) pf.push(`Try it: ${tryIt.map(l => `${l.href} ${l.h}px bottom ${l.bottom}`).join(', ') || 'not painted'}`)
       const county = links.filter(l => straight(l.text) === "Check your county's drought and programs")
@@ -687,7 +694,7 @@ async function main() {
       if (pill) pf.push('the Record pill floats over the page — a second button')
       const gone = ['winter pilot', 'Billing', 'What works today', 'built yet', 'latest reference', 'Join the'].filter(w => new RegExp(w, 'i').test(pilotText))
       if (gone.length) pf.push(`still says: ${gone.join(', ')}`)
-      record('/ signed out is the morning page, and "Keep your own record" opens /pilot: what it is in three lines, the price line, one Try it button to sign-up inside the first screen, one county link',
+      record('/ signed out is the morning page, and "Keep your own record" opens /pilot: what it is in three lines, the price line ($99 a year, everyone on the place), stop any time, "No hardware to buy" and never "Nothing to buy", one Try it button to sign-up inside the first screen, one county link',
         homeMorning && homeTemp && pf.length === 0,
         `/ morning ${homeMorning}, temperature ${homeTemp} · ${pf.length ? pf.join(' · ') : `${pilotPath}: "${pilotH1}" · Try it → ${tryIt[0]?.href} ${tryIt[0]?.h}px · ${links.length} controls · ${imgs} picture`}`)
       // Try it opens the form already on "Create your account"; the county
@@ -1108,7 +1115,7 @@ async function main() {
         const elsewhere = await op.locator('[data-audit="first-record-line"]').count()
         await other.close()
         record('62 (ruling 4): a member who has recorded nothing sees one line at the top of Today; after his first saved record it is gone, gone after a reload, and gone on another phone',
-          ranchHdr === INVITE_RANCH && lines === 1 && before === 'Tap Record when you feed. It saves even with no signal.' && fed === 1 && after === 0 && reloaded === 0 && otherTop && elsewhere === 0,
+          ranchHdr === INVITE_RANCH && lines === 1 && before === 'Tap Record when something happens.' && fed === 1 && after === 0 && reloaded === 0 && otherTop && elsewhere === 0,
           `Today of "${ranchHdr}" · line "${before}" (${lines}) · feedings of his on the ranch ${fed} · after the save ${after} · after a reload ${reloaded} · on another phone ${otherTop ? elsewhere : 'Today did not paint'}`)
 
         // 62.5 — that screen was the install ask: a second save has earned the
