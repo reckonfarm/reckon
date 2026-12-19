@@ -2072,12 +2072,15 @@ async function main() {
     {
       const NOTE = 'Estimate. Not confirmed by FSA. Your county office decides.'
       const HDR61: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}
-      const see61 = (pg: Page) => pg.evaluate((note) => {
-        const t = (el: Element | null | undefined) => ((el as HTMLElement | null | undefined)?.innerText ?? '').replace(/\s+/g, ' ').trim()
-        const q = (s: string) => document.querySelector(s)
+      // Handed to the page as text: tsx wraps a named function in a helper the page does not have.
+      interface Seen61 { title: string; day: string; head: string; headYear: string; card: string; line: string; lineYear: string; lineOpen: string; tabs: string[]; money: string[]; dollars: { text: string; noted: boolean }[]; stray: string[]; shouted: number; side: number }
+      const see61 = (pg: Page) => pg.evaluate<Seen61>(`(() => {
+        const note = ${JSON.stringify(NOTE)}
+        const t = function (el) { return ((el && el.innerText) || '').replace(/\\s+/g, ' ').trim() }
+        const q = function (s) { return document.querySelector(s) }
         const head = q('[data-audit="lfp-loss-year"]')
         const line = q('[data-audit="lfp-year-line"]')
-        const detail = q('#lfp-detail')?.cloneNode(true) as HTMLElement | undefined
+        const detail = q('#lfp-detail')?.cloneNode(true)
         detail?.querySelectorAll('[data-audit="lfp-money"]').forEach(n => n.remove())
         return {
           title: t(q('[data-audit="programs-title"]')),
@@ -2088,11 +2091,11 @@ async function main() {
           tabs: Array.from(document.querySelectorAll('[data-audit="lfp-year-tabs"] button')).map(b => t(b)),
           money: Array.from(document.querySelectorAll('[data-audit="lfp-money"]')).map(m => t(m)),
           dollars: Array.from(document.querySelectorAll('[data-audit="lfp-dollar"]')).map(d => ({ text: t(d), noted: t(d.closest('[data-audit="lfp-money"]')).includes(note) })),
-          stray: (detail?.textContent ?? '').match(/\$\s?\d[\d,.]*/g) ?? [],
+          stray: (detail?.textContent ?? '').match(/\\$\\s?\\d[\\d,.]*/g) ?? [],
           shouted: Array.from(document.querySelectorAll('[data-audit="lfp-not-confirmed"]')).filter(n => getComputedStyle(n).textTransform !== 'none' || !(n.textContent ?? '').includes(note)).length,
           side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         }
-      }, NOTE)
+      })()`)
       const open61 = async (width: number, day: string | null) => {
         const c = await browser.newContext({ baseURL: BASE, viewport: { width, height: 844 }, locale: 'en-US', extraHTTPHeaders: { ...HDR61, ...(day ? { 'x-ranch-day': day } : {}) } })
         const pg = await c.newPage()
@@ -2111,7 +2114,6 @@ async function main() {
         await b.first().click()
         return pg.waitForFunction(y => document.querySelector('[data-audit="lfp-year-line"]')?.getAttribute('data-loss-year') === y, String(year), { timeout: 10_000 }).then(() => true).catch(() => false)
       }
-      type Seen61 = Awaited<ReturnType<typeof see61>>
       // Every dollar has the line with it, as written; no dollar stands outside one; nothing runs off the side.
       const moneyWrong = (s: Seen61) => [
         ...s.dollars.filter(d => !d.noted).map(d => `${d.text} has no not-confirmed line`),
