@@ -95,11 +95,15 @@ async function countyCard(fips: string) {
     // LFP payment estimate — SAME audited estimator + default grazing window as the dashboard.
     if (dLevel !== null && dLevel >= 2) {
       const { computeLfpEligibility } = await import('@/lib/lfp-eligibility')
-      const { estimatePayment } = await import('@/lib/lfp-payment')
+      const { estimateForLossYear } = await import('@/lib/lfp-payment')
       const { resolveDefaultGrazingWindow } = await import('@/lib/grazing-window')
+      const { lfpYears } = await import('@/lib/lfp-year')
+      // Block 61: the loss year that leads today (last year's through its due date), and
+      // a dollar only at that year's own FSA rate.
+      const lossYear = lfpYears().lead.lossYear
       // computeLfpEligibility throws when the drought-weeks count cannot be read (and
       // warns with the county itself). The card then says the county and its D-level only.
-      const lfp = await computeLfpEligibility(fips, { grazingPeriod: resolveDefaultGrazingWindow(fips) })
+      const lfp = await computeLfpEligibility(fips, { grazingPeriod: resolveDefaultGrazingWindow(fips, undefined, lossYear) })
         .catch(() => { weeksUnread = true; return null })
       enforcement = lfp?.enforcement ?? null
       // The dollar travels in the link preview ONLY for officially-eligible counties. A
@@ -107,8 +111,8 @@ async function countyCard(fips: string) {
       // 2026 maps, so no payment figure is shown — same gate as every dashboard surface.
       if (lfp && lfp.enforcement === 'officially_eligible' && lfp.payments > 0) {
         // County-level / 100-head-beef reference figure — matches the dashboard banner. Never personalized.
-        const est = estimatePayment('beef_adult', 100, lfp.payments).cappedEstimate
-        payLabel = `$${Math.round(est).toLocaleString()}`
+        const est = estimateForLossYear(lossYear, 'beef_adult', 100, lfp.payments)
+        if (est) payLabel = `$${Math.round(est.cappedEstimate).toLocaleString()} est. for ${lossYear}`
       }
     }
   }
@@ -156,8 +160,13 @@ async function countyCard(fips: string) {
             {dLabel}
           </span>
           {official && payLabel && (
-            <span style={{ color: CREAM, fontSize: '40px', fontWeight: 700 }}>
-              {payLabel} est. payment
+            <span style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={{ color: CREAM, fontSize: '40px', fontWeight: 700 }}>
+                {payLabel}
+              </span>
+              <span style={{ color: CREAM, fontSize: '22px' }}>
+                Estimate. Not confirmed by FSA. Your county office decides.
+              </span>
             </span>
           )}
           {pending && (

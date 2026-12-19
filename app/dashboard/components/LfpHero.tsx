@@ -1,11 +1,13 @@
 import { Suspense } from 'react'
 import type { LfpEligibilityResult } from '@/lib/lfp-eligibility'
-import { estimatePayment } from '@/lib/lfp-payment'
+import { estimateForLossYear, rateNotPostedWords } from '@/lib/lfp-payment'
+import type { LfpLossYear } from '@/lib/lfp-year'
+import LfpNotConfirmed from '@/app/components/LfpNotConfirmed'
 import { getLfpDelta } from '@/lib/lfp-delta'
 import LfpDisclaimer from '@/app/components/LfpDisclaimer'
 import LfpEstimateNote from '@/app/components/LfpEstimateNote'
 import { Card } from '@/app/components/ui/Card'
-import { nextDeadline, isUrgent, fmtDeadlineLong, fmtVerifiedMonth } from '@/lib/programDates'
+import { isUrgent, fmtDeadlineLong, fmtVerifiedMonth } from '@/lib/programDates'
 
 // ─── LFP hero — THE single contextual LFP card of the drought view ─────────────
 // A1 absorbed the old TriggeredBanner into this card: one hero line per enforcement
@@ -26,9 +28,14 @@ import { nextDeadline, isUrgent, fmtDeadlineLong, fmtVerifiedMonth } from '@/lib
 //   • One flat card, one accent (forest green) for the hero, whitespace is the polish.
 // Sober financial status — never a game. Progress-tracker + delta placeholders unchanged.
 
+// Block 61: `year` is the loss year this card is about and `today` the day the page
+// was drawn for — both from lib/lfp-year.ts by way of the shell. The card reads no
+// clock of its own.
 interface LfpHeroProps {
   eligibility: LfpEligibilityResult
   countyName:  string
+  year:        LfpLossYear
+  today:       string
 }
 
 // Display label for the engine's maxTier (+ current streak) — a label for a number the
@@ -63,13 +70,13 @@ function fmtAsOf(iso: string): string {
 // grazing stops, not when FSA stops taking applications; the two were confused
 // before Block 1). Urgent phrasing only inside the 60-day window; otherwise the
 // plain date with the month it was last verified. No row → honest FSA-office copy.
-function LfpDeadlineLine() {
-  const d = nextDeadline('LFP')
+function LfpDeadlineLine({ year, today }: { year: LfpLossYear; today: string }) {
+  const d = year.deadline
+  const lossYear = year.lossYear
   if (!d) {
-    return <>Ask your FSA office for this year&apos;s application deadline.</>
+    return <>Ask your FSA office for the application deadline for {lossYear} losses.</>
   }
-  const lossYear = d.lossYear ?? ''
-  if (isUrgent(d)) {
+  if (isUrgent(d, today)) {
     return <>Don&apos;t wait — applications for {lossYear} losses are due {fmtDeadlineLong(d.deadline)}.</>
   }
   return <>Applications for {lossYear} losses are due {fmtDeadlineLong(d.deadline)} · verified {fmtVerifiedMonth(d)}.</>
@@ -180,8 +187,8 @@ function sincePhrase(priorWeek: string, currentWeek: string): string {
   return days <= 8 ? 'since last Thursday' : `since the week of ${fmtAsOf(priorWeek)}`
 }
 
-async function DeltaLine({ fips, official }: { fips: string; official: boolean }) {
-  const delta = await getLfpDelta(fips)
+async function DeltaLine({ fips, official, lossYear }: { fips: string; official: boolean; lossYear: number }) {
+  const delta = await getLfpDelta(fips, lossYear)   // this card's year only — never a week from another year
   if (!delta) return null   // graceful empty state — render nothing at all
 
   // No "↑ $X" climb on a non-official county — a money delta would imply a payment that
@@ -203,10 +210,19 @@ async function DeltaLine({ fips, official }: { fips: string; official: boolean }
       text = `Unchanged ${sincePhrase(delta.priorWeek, delta.currentWeek)}.`
       break
   }
+  // A dollar here is an LFP dollar like any other: the not-confirmed line sits with it.
+  if (delta.kind === 'money') {
+    return (
+      <div data-audit="lfp-money">
+        <p className="font-dm-sans text-[16px] text-secondary-ink">{text}</p>
+        <LfpNotConfirmed />
+      </div>
+    )
+  }
   return <p className="font-dm-sans text-[16px] text-secondary-ink">{text}</p>
 }
 
-export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
+export default function LfpHero({ eligibility, countyName, year, today }: LfpHeroProps) {
   const { maxTier, payments, weeksUntilTier1, currentD2Streak, tiers, dataAsOf } = eligibility
 
   // Three-way FSA-enforcement state. 'pending_obbba' = county meets OBBBA's new D2 threshold
@@ -218,9 +234,13 @@ export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
 
   // County-level / 100-head adult-beef REFERENCE figure — the same basis as the dashboard
   // banner and the OG card. Never a personalized number. Computed ONLY when official.
-  const refEstimate = official
-    ? estimatePayment('beef_adult', 100, payments).cappedEstimate
+  // At THIS loss year's own FSA rate, or null: a 2026 rate is never shown as 2027's.
+  const refEstimate = official && payments > 0
+    ? estimateForLossYear(year.lossYear, 'beef_adult', 100, payments)
     : null
+  // A period that has not begun has nothing measured in it — the card says when it starts.
+  const notStarted = eligibility.periodStatus === 'not_started'
+  const startsOn = fmtAsOf(eligibility.grazingPeriod.startDate)
 
   const tierLabel = tiers.find(t => t.tier === maxTier)?.label ?? ''
   const weeksLeft = weeksUntilTier1 ?? 4
@@ -228,7 +248,7 @@ export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
   const chip      = severityChip(sev)
 
   return (
-    <Card as="section" shadow="soft" className="p-6 sm:p-8">
+    <Card as="section" shadow="soft" className="p-6 sm:p-8" data-audit="lfp-hero" data-lfp-day={today} data-loss-year={year.lossYear}>
 
       {/* a. County + severity chip — small, orienting, above the hero */}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -246,15 +266,29 @@ export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
 
       {/* b. HERO LINE — largest element by a wide margin, forest green, generous air */}
       <div className="mt-7 sm:mt-8">
-        {official ? (
-          <>
-            <p className="type-main-number text-ink">
-              ~${Math.round(refEstimate!).toLocaleString()}
+        {official && refEstimate ? (
+          <div data-audit="lfp-money">
+            <p className="type-main-number text-ink" data-audit="lfp-dollar">
+              ~${Math.round(refEstimate.cappedEstimate).toLocaleString()}
             </p>
             <p className="mt-3 font-dm-sans text-[16px] text-secondary-ink">
-              estimated LFP payment
+              estimated LFP payment · {year.lossYear} losses · {refEstimate.rateYear} FSA rate
+            </p>
+            <div className="mt-2"><LfpNotConfirmed /></div>
+          </div>
+        ) : official ? (
+          <>
+            <p className="max-w-md font-fraunces text-3xl font-semibold leading-tight tracking-tight text-forest-green sm:text-4xl">
+              {payments} monthly LFP payment{payments !== 1 ? 's' : ''} · {year.lossYear} losses
+            </p>
+            <p className="mt-3 font-dm-sans text-[16px] text-ink" data-audit="lfp-rate-not-posted">
+              {rateNotPostedWords(year.lossYear)}
             </p>
           </>
+        ) : notStarted ? (
+          <p className="max-w-md font-fraunces text-3xl font-semibold leading-tight tracking-tight text-forest-green sm:text-4xl" data-audit="lfp-not-started">
+            The {year.lossYear} grazing period starts {startsOn}
+          </p>
         ) : pending ? (
           // Pending-amber hero line — the amber grammar every pending surface uses.
           <p className="max-w-md font-fraunces text-3xl font-semibold leading-tight tracking-tight text-amber-900 sm:text-4xl">
@@ -270,9 +304,11 @@ export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
       {/* c. Plain-language line — small, gray, money/decision framing under the hero */}
       <p className="mt-4 max-w-xl font-dm-sans text-[16px] leading-relaxed text-secondary-ink">
         {official
-          ? `Your county qualifies for ${payments} monthly LFP payment${payments !== 1 ? 's' : ''} — ${tierLabel}. Estimate assumes ~100 head of adult beef cattle; your herd may differ.`
+          ? `Your county qualifies for ${payments} monthly LFP payment${payments !== 1 ? 's' : ''} — ${tierLabel}.${refEstimate ? ' Estimate assumes ~100 head of adult beef cattle; your herd may differ.' : ''}`
+          : notStarted
+            ? 'Nothing is measured before then.'
           : pending
-            ? `Your county meets the new OBBBA D2 threshold (4+ consecutive weeks of D2). It's not officially triggered until FSA loads the updated rules into the 2026 maps — so there's no payment estimate yet.`
+            ? `Your county meets the new OBBBA D2 threshold (4+ consecutive weeks of D2). It's not officially triggered until FSA loads the updated rules into its maps — so there's no payment estimate yet.`
             : currentD2Streak > 0
               ? `Your county is in D2 (Severe) drought — ${currentD2Streak} consecutive week${currentD2Streak !== 1 ? 's' : ''} so far. Four consecutive weeks triggers your first LFP payment.`
               : `Your county isn't in a qualifying drought yet. Four consecutive weeks of D2 (Severe) drought triggers the first LFP payment.`}
@@ -288,7 +324,7 @@ export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
               Tier {maxTier} triggered — FSA signup is open now.
             </p>
             <p className="mt-0.5 font-dm-sans text-[14px] text-secondary-ink">
-              <LfpDeadlineLine />
+              <LfpDeadlineLine year={year} today={today} />
             </p>
           </div>
           <a
@@ -318,10 +354,10 @@ export default function LfpHero({ eligibility, countyName }: LfpHeroProps) {
       {/* d. Progress tracker — the core mechanic (slice 3). Reads engine output only. */}
       {/* e. Delta — placeholder unchanged (filled in slice 4). */}
       <div className="mt-8 space-y-6">
-        <ProgressTracker eligibility={eligibility} />
+        {!notStarted && <ProgressTracker eligibility={eligibility} />}
         {/* e. Delta — renders nothing until snapshots accumulate (empty state = non-event). */}
         <Suspense fallback={null}>
-          <DeltaLine fips={eligibility.fips} official={official} />
+          <DeltaLine fips={eligibility.fips} official={official && !!refEstimate} lossYear={year.lossYear} />
         </Suspense>
       </div>
 

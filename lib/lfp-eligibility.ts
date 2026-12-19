@@ -98,7 +98,12 @@ export type LfpEnforcement = 'officially_eligible' | 'pending_obbba' | 'not_elig
 
 // ─── Program year helpers ─────────────────────────────────────────────────────
 
-// LFP program year: Oct 1 – Sep 30.
+// Oct 1 – Sep 30 is NOT FSA's LFP year (that is the calendar year of the loss —
+// lib/lfp-year.ts). No screen uses this window: every one passes a county window
+// from lib/grazing-window.ts. It is left only as the fallback for the Thursday
+// email (lib/alert-service.ts, a county with no FSA period on file) and for
+// lib/test-lfp.ts. Block 61 reported it to PK and did not change it, because
+// changing it changes which counties get an alert.
 // Default end date is today so the check reflects the most recent USDM release.
 export function defaultGrazingPeriod(): GrazingPeriod {
   const today = new Date()
@@ -294,7 +299,10 @@ export function grazingPeriodStatus(gp: GrazingPeriod, today: string = todayIso(
 
 export async function computeLfpEligibility(
   fips:    string,
-  options?: { grazingPeriod?: GrazingPeriod },
+  // `today` only places the grazing period against a day (periodStatus) — the day a
+  // screen is drawn for, which off production a check may push. Drought readings are
+  // never read against it.
+  options?: { grazingPeriod?: GrazingPeriod; today?: string },
 ): Promise<LfpEligibilityResult | null> {
   const db = createServiceClient()
   const gp = options?.grazingPeriod ?? defaultGrazingPeriod()
@@ -409,7 +417,7 @@ export async function computeLfpEligibility(
     weeksUntilTier1,
     grazingPeriod:   gp,
     dataAsOf:        asOf,
-    periodStatus:    grazingPeriodStatus(gp),
+    periodStatus:    grazingPeriodStatus(gp, options?.today),
     disclaimer:      LFP_DISCLAIMER,
     obbbaNote:       LFP_OBBBA_NOTE,
     enforcement,

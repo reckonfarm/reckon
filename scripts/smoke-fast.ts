@@ -63,6 +63,11 @@
 //      that couldn't send on the phone (then one only waiting), a split's Undo
 //      is whole and its own for ten seconds at 390 and 320, the tap takes the
 //      split back, and the line that stood down shows again after.
+//  23. THE DROUGHT PROGRAM READS RIGHT ON JANUARY 1 (Block 61): Programs for
+//      Petroleum County names the loss year it is about and puts the
+//      not-confirmed line beside every dollar at 320 and 390; with the day
+//      pushed to Jan 2, 2027 it is still 2026, due March 1, 2027, with no 2027
+//      dollars; pushed to Mar 2, 2027, 2026 reads closed.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -74,6 +79,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { guardWorktree, suiteIdentity } from './lib/suite-guard'
 import exampleFixture from '../lib/example-ranch/fixture.json'
+import { lfpYears } from '../lib/lfp-year'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -2058,6 +2064,131 @@ async function main() {
         record('54c (PK\'s ruling): the national beef job reads both reports from here, and a dry run writes nothing',
           db.status === 200 && db.j?.job === 'national-beef-snapshot' && bres?.dryRun === true && bres.written === 0 && srcs.length > 0 && srcs.every(x => x.ok),
           db.status === 200 ? srcs.map(x => x.ok ? `${x.slug} ${x.rows} rows` : `${x.slug} FAILED: ${x.err ?? ''}`).join(' · ') : `${db.status} · ${db.j?.error ?? 'no answer'}`)
+      }
+    }
+    // ── Block 61 — the drought program reads right on January 1 ─────────────────────
+    // Signed out, /weather/programs for Petroleum County. Identity first: the page's own
+    // title, and the day it says it was drawn for (data-lfp-day) — pushed on a preview.
+    {
+      const NOTE = 'Estimate. Not confirmed by FSA. Your county office decides.'
+      const HDR61: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}
+      // Handed to the page as text: tsx wraps a named function in a helper the page does not have.
+      interface Seen61 { title: string; day: string; head: string; headYear: string; card: string; line: string; lineYear: string; lineOpen: string; tabs: string[]; money: string[]; dollars: { text: string; noted: boolean }[]; stray: string[]; shouted: number; side: number }
+      const see61 = (pg: Page) => pg.evaluate<Seen61>(`(() => {
+        const note = ${JSON.stringify(NOTE)}
+        const t = function (el) { return ((el && el.innerText) || '').replace(/\\s+/g, ' ').trim() }
+        const q = function (s) { return document.querySelector(s) }
+        const head = q('[data-audit="lfp-loss-year"]')
+        const line = q('[data-audit="lfp-year-line"]')
+        const detail = q('#lfp-detail')?.cloneNode(true)
+        detail?.querySelectorAll('[data-audit="lfp-money"]').forEach(n => n.remove())
+        return {
+          title: t(q('[data-audit="programs-title"]')),
+          day: q('[data-audit="lfp-program-status"]')?.getAttribute('data-lfp-day') ?? '',
+          head: t(head), headYear: head?.getAttribute('data-loss-year') ?? '',
+          card: t(head?.closest('section')),
+          line: t(line), lineYear: line?.getAttribute('data-loss-year') ?? '', lineOpen: line?.getAttribute('data-open') ?? '',
+          tabs: Array.from(document.querySelectorAll('[data-audit="lfp-year-tabs"] button')).map(b => t(b)),
+          money: Array.from(document.querySelectorAll('[data-audit="lfp-money"]')).map(m => t(m)),
+          dollars: Array.from(document.querySelectorAll('[data-audit="lfp-dollar"]')).map(d => ({ text: t(d), noted: t(d.closest('[data-audit="lfp-money"]')).includes(note) })),
+          stray: (detail?.textContent ?? '').match(/\\$\\s?\\d[\\d,.]*/g) ?? [],
+          shouted: Array.from(document.querySelectorAll('[data-audit="lfp-not-confirmed"]')).filter(n => getComputedStyle(n).textTransform !== 'none' || !(n.textContent ?? '').includes(note)).length,
+          side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }
+      })()`)
+      const open61 = async (width: number, day: string | null) => {
+        const c = await browser.newContext({ baseURL: BASE, viewport: { width, height: 844 }, locale: 'en-US', extraHTTPHeaders: { ...HDR61, ...(day ? { 'x-ranch-day': day } : {}) } })
+        const pg = await c.newPage()
+        await pg.goto('/weather/programs?fips=30069', { waitUntil: 'domcontentloaded' })
+        await pg.locator('[data-audit="lfp-loss-year"]').first().waitFor({ timeout: 40_000 }).catch(() => {})
+        const more = pg.locator('button[aria-controls="lfp-detail"]')
+        for (let i = 0; i < 3 && (await more.count()) > 0 && (await pg.locator('[data-audit="lfp-year-line"]').count()) === 0; i++) {
+          if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click().catch(() => {})
+          await pg.locator('[data-audit="lfp-year-line"]').waitFor({ timeout: 12_000 }).catch(() => {})
+        }
+        return { c, pg }
+      }
+      const tab61 = async (pg: Page, year: number) => {
+        const b = pg.locator('[data-audit="lfp-year-tabs"] button', { hasText: String(year) })
+        if ((await b.count()) === 0) return false
+        await b.first().click()
+        return pg.waitForFunction(y => document.querySelector('[data-audit="lfp-year-line"]')?.getAttribute('data-loss-year') === y, String(year), { timeout: 10_000 }).then(() => true).catch(() => false)
+      }
+      // Every dollar has the line with it, as written; no dollar stands outside one; nothing runs off the side.
+      const moneyWrong = (s: Seen61) => [
+        ...s.dollars.filter(d => !d.noted).map(d => `${d.text} has no not-confirmed line`),
+        ...(s.stray.length ? [`dollars outside a not-confirmed block: ${s.stray.slice(0, 4).join(' ')}`] : []),
+        ...(s.shouted ? [`${s.shouted} not-confirmed line(s) not painted as written`] : []),
+        ...(s.side > 0 ? [`${s.side} px of sideways scroll`] : []),
+      ]
+
+      // 1 — the real day, on any BASE.
+      for (const width of [390, 320]) {
+        const name = `61: Programs for Petroleum County names the loss year it is about, puts the not-confirmed line beside every dollar, and has no sideways scroll at ${width}`
+        const { c, pg } = await open61(width, null)
+        const s = await see61(pg)
+        await c.close()
+        const sure = /Petroleum/.test(s.title) && /^\d{4}-\d{2}-\d{2}$/.test(s.day) && Math.abs(Date.parse(s.day) - Date.now()) < 2 * 86_400_000
+        const want = sure ? lfpYears(s.day).lead : null
+        const wrong = want ? [
+          ...(s.headYear === String(want.lossYear) && s.head.includes(`${want.lossYear} losses`) ? [] : [`the card is headed "${s.head}", not ${want.lossYear} losses`]),
+          ...(s.lineYear === String(want.lossYear) && s.lineOpen === 'yes' ? [] : [`the year line reads "${s.line}"`]),
+          ...(/triggered/.test(s.card) && s.dollars.length === 0 && !/rate is not posted|does not have the/.test(s.card) ? ['a triggered county shows neither dollars nor a rate line'] : []),
+          ...moneyWrong(s),
+        ] : []
+        record(name, sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page for today (title "${s.title}", day "${s.day}") — nothing judged`
+          : wrong.length ? wrong.join(' · ') : `day ${s.day} · "${s.head}" · ${s.dollars.length} dollar figure(s) [${s.dollars.map(d => d.text).join(', ')}], each with the line · tabs ${s.tabs.join('/')}`)
+      }
+
+      // 2 — Jan 2, 2027: still 2026, due March 1, 2027, not closed, and no 2027 dollars.
+      for (const width of [390, 320]) {
+        const name = `61 (ruling 1): on Jan 2, 2027 Programs still leads with 2026 losses, "March 1, 2027", never "closed", no 2027 dollars, the not-confirmed line beside every dollar, at ${width}`
+        if (ON_PRODUCTION) { gap(name, `the day set to Jan 2, 2027: ${PUSHED}`); continue }
+        const { c, pg } = await open61(width, '2027-01-02')
+        const s = await see61(pg)
+        const went = await tab61(pg, 2027)
+        const n = await see61(pg)
+        await c.close()
+        const sure = /Petroleum/.test(s.title) && s.day === '2027-01-02'
+        const wrong = [
+          ...(s.headYear === '2026' && s.head.includes('2026 losses') ? [] : [`the card is headed "${s.head}"`]),
+          ...(s.card.includes('March 1, 2027') ? [] : ['"March 1, 2027" is not on the card']),
+          ...(s.lineYear === '2026' && s.lineOpen === 'yes' ? [] : [`the year line reads "${s.line}"`]),
+          ...(/closed/i.test(s.card) ? [`"closed" is on the card: "${(s.card.match(/[^.]*closed[^.]*\./i) ?? [''])[0].slice(0, 100)}"`] : []),
+          ...(s.dollars.length > 0 ? [] : ['no 2026 dollar figure to judge']),
+          ...(s.money.every(m => /2026/.test(m) && !/2027/.test(m)) ? [] : ['a dollar block is not labelled 2026, or names 2027']),
+          ...moneyWrong(s),
+          ...(went && n.lineYear === '2027' ? [] : [`the 2027 tab did not open (tabs ${s.tabs.join('/')})`]),
+          ...(n.money.some(m => /2027/.test(m)) ? ['a dollar block names 2027'] : []),
+          ...(/2027 losses closed|2027 losses are closed/.test(n.card) ? ['2027 reads closed'] : []),
+          ...moneyWrong(n),
+        ]
+        record(name, sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page on Jan 2, 2027 (title "${s.title}", day "${s.day}") — nothing judged`
+          : wrong.length ? wrong.join(' · ') : `day ${s.day} (pushed) · "${s.head}" · dollars [${s.dollars.map(d => d.text).join(', ')}] all 2026 · the 2027 tab says "${n.line}"`)
+      }
+
+      // 3 — Mar 2, 2027: 2026 reads closed, with the date it closed.
+      {
+        const name = '61 (ruling 1): on Mar 2, 2027 the 2026 tab reads "Applications for 2026 losses closed March 1, 2027." and 2027, which leads, shows no dollars'
+        if (ON_PRODUCTION) gap(name, `the day set to Mar 2, 2027: ${PUSHED}`)
+        else {
+          const { c, pg } = await open61(390, '2027-03-02')
+          const s = await see61(pg)
+          const went = await tab61(pg, 2026)
+          const o = await see61(pg)
+          await c.close()
+          const sure = /Petroleum/.test(s.title) && s.day === '2027-03-02'
+          const wrong = [
+            ...(s.headYear === '2027' ? [] : [`the card is headed "${s.head}"`]),
+            ...(s.dollars.length === 0 && !/\$\s?\d/.test(s.card.split('Program Status')[0] ?? '') ? [] : [`2027 shows dollars: ${s.dollars.map(d => d.text).join(', ')}`]),
+            ...(went && o.lineYear === '2026' && o.lineOpen === 'no' ? [] : [`the 2026 tab did not open as closed (tabs ${s.tabs.join('/')}, line "${o.line}")`]),
+            ...(o.line.includes('Applications for 2026 losses closed March 1, 2027.') ? [] : [`the 2026 line reads "${o.line}"`]),
+            ...(o.money.some(m => /2027 FSA rate|2027 losses/.test(m)) ? ['a dollar block is labelled 2027'] : []),
+            ...moneyWrong(o),
+          ]
+          record(name, sure && wrong.length === 0, !sure ? `could not confirm Petroleum County's Programs page on Mar 2, 2027 (title "${s.title}", day "${s.day}") — nothing judged`
+            : wrong.length ? wrong.join(' · ') : `day ${s.day} (pushed) · "${s.head}" · 2026 tab: "${o.line}"`)
+        }
       }
     }
   } catch (e) {

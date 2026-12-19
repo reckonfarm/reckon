@@ -31,13 +31,17 @@ export async function readProgramAlerts(countyId: number, fips: string, countyNa
   const db = createServiceClient()
   const [{ data: readings }, { data: tiers }, profileResult] = await Promise.all([
     db.from('drought_data').select('week_date, d0, d1, d2, d3, d4').eq('county_id', countyId).order('week_date', { ascending: false }).limit(2),
-    db.from('lfp_eligibility_snapshots').select('week_date, max_tier').eq('county_id', countyId).order('week_date', { ascending: false }).limit(2),
+    db.from('lfp_eligibility_snapshots').select('week_date, max_tier, program_year').eq('county_id', countyId).order('week_date', { ascending: false }).limit(2),
     getOperationProfile({ supabase, user: { id: userId } }),
   ])
   const crops = profileResult.status === 'ok' ? cropsToStringArray(profileResult.profile.crops) : null
   const [deadlines, seen] = await Promise.all([getUpcomingDeadlines(fips, crops), readDismissals(supabase, userId)])
   const r = (readings ?? []) as DatedReading[]
-  const t = (tiers ?? []) as { week_date: string; max_tier: number }[]
+  // Block 61: a tier is compared only inside ONE loss year. The first week of a new
+  // year beside the last week of the old one (2026 at tier 2, 2027 not begun) is not
+  // a change, and must never read as "no longer meets an LFP tier".
+  const snaps = (tiers ?? []) as { week_date: string; max_tier: number; program_year: number }[]
+  const t = snaps.filter(s => s.program_year === snaps[0]?.program_year)
   const all = buildProgramAlerts({
     fips,
     countyName,

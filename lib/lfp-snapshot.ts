@@ -1,8 +1,9 @@
 import 'server-only'
 import { createServiceClient } from './supabase'
 import { computeLfpEligibility } from './lfp-eligibility'
-import { estimatePayment } from './lfp-payment'
+import { estimateForLossYear } from './lfp-payment'
 import { resolveDefaultGrazingWindow } from './grazing-window'
+import { lfpYears } from './lfp-year'
 
 // ─── LFP weekly snapshot capture (increment 1 — live capture only) ─────────────
 //
@@ -80,8 +81,13 @@ async function captureOne(
   county:   ActiveCounty,
   weekDate: string,
 ): Promise<CaptureOutcome> {
-  const window      = resolveDefaultGrazingWindow(county.fips)
-  const programYear = parseInt(window.startDate.slice(0, 4), 10)  // grazing-window start year
+  // Block 61: the loss year lib/lfp-year.ts says leads today — NOT the calendar year.
+  // In January and February that is still last year, so the weeks already written for
+  // it keep their chain (same program_year, same grazing_start, a new week_date) and
+  // are never left behind by a new year's rows. program_year means what it always
+  // did: the year the grazing window opens in. No stored row is rewritten.
+  const window      = resolveDefaultGrazingWindow(county.fips, undefined, lfpYears().lead.lossYear)
+  const programYear = parseInt(window.startDate.slice(0, 4), 10)  // grazing-window start year = the loss year
 
   // The audited engine — called, never reimplemented.
   const result = await computeLfpEligibility(county.fips, { grazingPeriod: window })
@@ -115,9 +121,10 @@ async function captureOne(
   }
 
   // Reference scale only (generic 100-head beef) — NOT a real rancher's payment.
-  // estimatePayment throws when numPayments <= 0, so guard on payments > 0.
+  // The estimator throws when numPayments <= 0, so guard on payments > 0. A year whose
+  // FSA rate is not on file stores no dollars — never another year's rate under its name.
   const refEstimate = payments > 0
-    ? estimatePayment('beef_adult', 100, payments).cappedEstimate
+    ? estimateForLossYear(programYear, 'beef_adult', 100, payments)?.cappedEstimate ?? null
     : null
 
   const { error } = await db

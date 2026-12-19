@@ -10,7 +10,8 @@ import { getLocalForecast, getActiveAlerts, type LocalForecast, type ActiveAlert
 import { timeoutSignal } from '@/lib/external-fetch'
 import { ageNow, ageWords } from '@/lib/held'
 import { HOLD as MORNING_HOLD, FORECAST_OLD_HOLDS } from '@/lib/morning/held'
-import { estimatePayment } from '@/lib/lfp-payment'
+import { estimateForLossYear } from '@/lib/lfp-payment'
+import LfpNotConfirmed from '@/app/components/LfpNotConfirmed'
 import { deliveredCost, roadMiles, type DeliveredCost } from '@/lib/freight'
 import { getOperationProfile } from '@/lib/operation-profile-service'
 import { getLatestLrp, type LrpResult } from '@/lib/lrp-service'
@@ -22,7 +23,6 @@ import { resolveBarns, DISCOVERY_RADIUS_MI, DISTANCE_BASIS } from '@/lib/barn-re
 import { getHomeCountyFips } from '@/lib/concierge-service'
 import { PriceProtectionPanel } from './HerdEstimatePanel'
 import type { MapListing } from '@/app/hay/map/HayMapClient'
-import LfpEstimateNote from '@/app/components/LfpEstimateNote'
 import { Card } from '@/app/components/ui/Card'
 import CountySelector, { type County } from './CountySelector'
 import HomeCountyButton from './HomeCountyButton'
@@ -419,7 +419,8 @@ export async function WeatherViewBody({
   // Default reference estimate (100 head beef_adult) — feeds the hay card's
   // cash-to-hay line and the eligibility-math accordion preview.
   const bannerDefaultEstimate = (lfpResult && lfpResult.maxTier >= 1 && lfpResult.payments > 0)
-    ? estimatePayment('beef_adult', 100, lfpResult.payments).cappedEstimate
+    // Block 61: at the rate of the loss year the window belongs to, or no dollars at all.
+    ? estimateForLossYear(parseInt(lfpResult.grazingPeriod.startDate.slice(0, 4), 10), 'beef_adult', 100, lfpResult.payments)?.cappedEstimate ?? 0
     : 0
 
   // FSA-enforcement gate for the DOLLAR-bearing surfaces. The estimate above stays the real
@@ -632,7 +633,7 @@ export async function WeatherViewBody({
 
               {lfpOfficial && bannerDefaultEstimate > 0 && (
                 <div className="mt-3">
-                  <LfpEstimateNote />
+                  <LfpNotConfirmed />
                 </div>
               )}
             </Card>

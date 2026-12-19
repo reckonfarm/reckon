@@ -1,6 +1,6 @@
 import DashboardAccordion from './DashboardAccordion'
 import type { UpcomingDeadlinesResult } from '@/lib/rma-deadline-service'
-import { cropLabel, typeLabel } from './DeadlineCountdownCard'
+import { cropLabel, deadlineName, typeLabel } from './DeadlineCountdownCard'
 
 // Program status — the QUIET HOME (Block 2: silence is a feature). When a program card
 // has nothing actionable (deadlines far out or none listed; LFP joins in the next
@@ -34,7 +34,8 @@ export const LFP_QUIET_PREVIEW = 'LFP: no D2+ trigger'
 export function deadlineQuietPreview(result: UpcomingDeadlinesResult): string {
   if (result.status === 'ok') {
     const d = result.deadlines[0]
-    return `${cropLabel(d.crop_or_program)} ${typeLabel(d.deadline_type)} · ${fmtDate(d.deadline_date)} · ${d.daysUntil} days`
+    const name = d.crop_or_program === 'lfp' ? deadlineName(d) : `${cropLabel(d.crop_or_program)} ${typeLabel(d.deadline_type)}`
+    return `${name} · ${fmtDate(d.deadline_date)} · ${d.daysUntil} days`
   }
   return 'No upcoming USDA program deadlines listed'
 }

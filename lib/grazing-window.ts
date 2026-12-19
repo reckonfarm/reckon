@@ -1,5 +1,6 @@
 import { getGrazingPeriod } from './grazing-periods'
 import type { GrazingPeriod } from './lfp-eligibility'
+import { lfpYears } from './lfp-year'
 
 // ─── Default grazing-window resolver — single source of truth ──────────────────
 //
@@ -12,8 +13,10 @@ import type { GrazingPeriod } from './lfp-eligibility'
 //   - pastureType: the dashboard's forage selector passes the chosen type; omitted
 //     elsewhere, so getGrazingPeriod falls back to Native Pasture, then the first
 //     forage type for the county.
-//   - year: the calendar year the window opens (defaults to the current year). The
-//     dashboard's prior-year comparison passes currentYear - 1.
+//   - year: the LFP loss year, which is the calendar year the window opens in. It
+//     defaults to the year lib/lfp-year.ts says leads today — NOT the calendar year:
+//     on Jan 2 last year's losses can still be applied for and its window is the one
+//     a rancher needs (Block 61). The dashboard passes each year it shows.
 //   - Counties absent from the FOIA dataset use the generic Northern Plains season.
 //
 // This is NOT the dashboard's gs/ge query-param override — that stays at the call site.
@@ -24,7 +27,7 @@ import type { GrazingPeriod } from './lfp-eligibility'
 export function resolveDefaultGrazingWindow(
   fips: string,
   pastureType?: string,
-  year: number = new Date().getFullYear(),
+  year: number = lfpYears().lead.lossYear,
 ): GrazingPeriod {
   const period = getGrazingPeriod(fips, pastureType)
   if (period) {

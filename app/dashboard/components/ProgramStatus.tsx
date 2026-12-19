@@ -5,9 +5,12 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Card } from '@/app/components/ui/Card'
 import { Heading } from '@/app/components/ui/Heading'
 import type { LfpEligibilityResult, LfpTierStatus } from '@/lib/lfp-eligibility'
-import { deadlineFor, fmtDeadlineLong, fmtVerifiedMonth, isUrgent } from '@/lib/programDates'
+import { fmtDeadlineLong, fmtVerifiedMonth, isUrgent } from '@/lib/programDates'
+import { closedWords, type LfpLossYear, type LfpYears } from '@/lib/lfp-year'
 import {
-  estimatePayment,
+  estimateForLossYear,
+  lfpRateNotice,
+  rateNotPostedWords,
   PAYMENT_RATES_2026,
   DAILY_FEED_RATE_2026,
   type LivestockKind,
@@ -16,6 +19,7 @@ import {
 import { getGrazingPeriods, getGrazingPeriod, type GrazingPeriodEntry } from '@/lib/grazing-periods'
 import LfpDisclaimer from '@/app/components/LfpDisclaimer'
 import LfpEstimateNote from '@/app/components/LfpEstimateNote'
+import LfpNotConfirmed from '@/app/components/LfpNotConfirmed'
 import EmDesignationNote from '@/app/components/EmDesignationNote'
 
 // localStorage key for the Livestock/Row-Crop mode toggle.
@@ -27,9 +31,14 @@ import { Select } from '@/app/components/ui/Field'
 
 type FarmerMode = 'livestock' | 'rowcrop'
 
+// Block 61: the two loss years this panel shows come from lib/lfp-year.ts, by the
+// day the page was drawn for — never from this browser's clock. `eligibility` is
+// the year that leads; `otherYearEligibility` is the year just closed, or the new
+// one that has barely begun.
 export interface ProgramStatusProps {
   eligibility: LfpEligibilityResult | null
-  priorYearEligibility: LfpEligibilityResult | null
+  otherYearEligibility: LfpEligibilityResult | null
+  years: LfpYears
   fips: string
   countyName: string
 }
@@ -197,10 +206,9 @@ function PaymentBreakdown({
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function buildFsaDate(period: GrazingPeriodEntry | null, field: 'start' | 'end'): string {
+function buildFsaDate(period: GrazingPeriodEntry | null, field: 'start' | 'end', current: number): string {
   if (!period) return ''
   const mmdd    = field === 'start' ? period.start : period.end
-  const current = new Date().getFullYear()
   const startMM = parseInt(period.start.slice(0, 2), 10)
   const endMM   = parseInt(period.end.slice(0, 2), 10)
   const year = (field === 'end' && endMM < startMM) ? current + 1 : current
@@ -220,17 +228,16 @@ function PulseIndicator() {
 
 // ─── Action Cards ────────────────────────────────────────────────────────────
 
-function ActionCards({ year, currentYear }: {
-  year: 'current' | 'prior'
-  currentYear: number
+function ActionCards({ y, today }: {
+  y: LfpLossYear
+  today: string
 }) {
-  const programYear = year === 'current' ? currentYear : currentYear - 1
-  // The deadline is keyed on the LOSS year and read from lib/programDates.ts —
-  // never derived from the calendar. No verified row → honest FSA-office copy.
-  const deadline = deadlineFor('LFP', programYear)
-  const signupClosed = deadline
-    ? deadline.deadline < new Date().toISOString().slice(0, 10)
-    : year === 'prior'
+  const programYear = y.lossYear
+  // The deadline is keyed on the LOSS year and read from lib/programDates.ts, and
+  // open or closed is lib/lfp-year.ts's answer — never derived from the calendar
+  // here. No verified row → honest FSA-office copy.
+  const deadline = y.deadline
+  const signupClosed = !y.open
 
   return (
     <div id="action-cards" className="space-y-2">
@@ -318,15 +325,15 @@ function ActionCards({ year, currentYear }: {
             <p className="text-[14px] font-semibold text-forest-green font-dm-sans">
               4. File by the deadline
             </p>
-            {!deadline ? (
+            {signupClosed ? (
+              <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans leading-relaxed">
+                {closedWords(y)} Ask your FSA office if you have not enrolled.
+              </p>
+            ) : !deadline ? (
               <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans leading-relaxed">
                 Ask your FSA office for the application deadline for {programYear} losses.
               </p>
-            ) : signupClosed ? (
-              <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans leading-relaxed">
-                Applications for {programYear} losses were due {fmtDeadlineLong(deadline.deadline)}. Contact your FSA office if you have not yet enrolled.
-              </p>
-            ) : isUrgent(deadline) ? (
+            ) : isUrgent(deadline, today) ? (
               <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans leading-relaxed">
                 Applications for {programYear} losses are due by {fmtDeadlineLong(deadline.deadline)}. Do not wait — FSA offices get busy as the deadline approaches.
               </p>
@@ -370,12 +377,14 @@ function LivestockPanel({
   eligibility,
   fips,
   countyName,
-  year,
+  y,
+  today,
 }: {
   eligibility: LfpEligibilityResult | null
   fips: string
   countyName: string
-  year: 'current' | 'prior'
+  y: LfpLossYear
+  today: string
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -404,8 +413,8 @@ function LivestockPanel({
   const [eligibleAcres, setEligibleAcres] = useState<string>('')
   const [acresPerAU, setAcresPerAU]     = useState<string>('')
   const [showGrazingEdit, setShowGrazingEdit] = useState(false)
-  const [gsInput, setGsInput]           = useState(() => buildFsaDate(fsaPeriod, 'start'))
-  const [geInput, setGeInput]           = useState(() => buildFsaDate(fsaPeriod, 'end'))
+  const [gsInput, setGsInput]           = useState(() => buildFsaDate(fsaPeriod, 'start', y.lossYear))
+  const [geInput, setGeInput]           = useState(() => buildFsaDate(fsaPeriod, 'end', y.lossYear))
 
   useEffect(() => {
     const types = getGrazingPeriods(fips)
@@ -413,9 +422,9 @@ function LivestockPanel({
     const defaultType = (ptParam && types?.[ptParam]) ? ptParam : (types?.['Native Pasture'] ? 'Native Pasture' : Object.keys(types ?? {})[0] ?? '')
     setSelectedType(defaultType)
     const period = (defaultType && types?.[defaultType]) ? types[defaultType] : getGrazingPeriod(fips)
-    setGsInput(buildFsaDate(period, 'start'))
-    setGeInput(buildFsaDate(period, 'end'))
-  }, [fips])
+    setGsInput(buildFsaDate(period, 'start', y.lossYear))
+    setGeInput(buildFsaDate(period, 'end', y.lossYear))
+  }, [fips, y.lossYear])
 
   const [dateError, setDateError] = useState<string | null>(null)
 
@@ -436,8 +445,8 @@ function LivestockPanel({
   function handleTypeChange(typeName: string) {
     setSelectedType(typeName)
     if (allTypes?.[typeName]) {
-      setGsInput(buildFsaDate(allTypes[typeName], 'start'))
-      setGeInput(buildFsaDate(allTypes[typeName], 'end'))
+      setGsInput(buildFsaDate(allTypes[typeName], 'start', y.lossYear))
+      setGeInput(buildFsaDate(allTypes[typeName], 'end', y.lossYear))
     }
     const params = new URLSearchParams(searchParams.toString())
     params.set('pt', typeName)
@@ -469,6 +478,10 @@ function LivestockPanel({
 
   const { maxTier, payments, tiers, currentD2Streak, weeksUntilTier1, grazingPeriod, dataAsOf } = eligibility
   const style = TIER_STYLE[maxTier]
+  // A period that has not begun has nothing measured in it — say that, never a zero.
+  const notStarted = eligibility.periodStatus === 'not_started'
+  // A rate belongs to its year: dollars only at THIS loss year's own FSA rate.
+  const rateNotice = lfpRateNotice(y.lossYear)
 
   // FSA-enforcement gate — the SAME engine field the sibling surfaces read (TriggeredBanner /
   // LfpHero / LfpAlertCard). 'pending_obbba' = meets OBBBA's new D2 threshold but FSA hasn't
@@ -484,7 +497,8 @@ function LivestockPanel({
                         && (acresPerAUVal === null || (Number.isFinite(acresPerAUVal) && acresPerAUVal > 0))
 
   const estimate: LfpPaymentEstimate | null = (payments > 0 && headCountValid && acresInputValid)
-    ? estimatePayment(
+    ? estimateForLossYear(
+        y.lossYear,
         livestock,
         Math.max(1, headCount),
         payments,
@@ -513,7 +527,7 @@ function LivestockPanel({
             Meets the new OBBBA D2 threshold — not yet official
           </p>
           <p className="mt-2 font-dm-sans text-[16px] leading-relaxed text-amber-800">
-            FSA hasn&apos;t loaded the OBBBA rules into the 2026 eligibility maps yet, so this
+            FSA hasn&apos;t loaded the OBBBA rules into its eligibility maps yet, so this
             isn&apos;t officially triggered and there&apos;s no payment estimate. Keep your
             records, and{' '}
             <a
@@ -561,6 +575,10 @@ function LivestockPanel({
               You&apos;re triggered. Don&apos;t wait — sign up at your local FSA office.
             </p>
           </div>
+        ) : notStarted ? (
+          <p className="font-dm-sans text-[16px] text-ink" data-audit="lfp-not-started">
+            The {y.lossYear} grazing period starts {formatDateShort(grazingPeriod.startDate)}. Nothing is measured before then.
+          </p>
         ) : (
           <div>
             <p className="font-dm-sans text-[16px] font-medium text-secondary-ink">
@@ -585,11 +603,18 @@ function LivestockPanel({
       {/* Next-steps + calculator are OFFICIAL-only: the sign-up call-to-action and the payout
           math would be false claims on a pending_obbba (or any non-official) county. */}
       {official && maxTier > 0 && (
-        <ActionCards year={year} currentYear={new Date().getFullYear()} />
+        <ActionCards y={y} today={today} />
+      )}
+
+      {/* A triggered year with no FSA rate on file gets no dollars, and says why. */}
+      {official && maxTier > 0 && !rateNotice && (
+        <p className="text-[16px] text-ink font-dm-sans" data-audit="lfp-rate-not-posted">
+          {rateNotPostedWords(y.lossYear)}
+        </p>
       )}
 
       {/* ── Payment calculator ── */}
-      {official && maxTier > 0 && (
+      {official && maxTier > 0 && rateNotice && (
         <>
           <div className="space-y-3">
 
@@ -676,22 +701,25 @@ function LivestockPanel({
 
             {/* Estimate card */}
             {estimate && headCountValid ? (
-              <div className="rounded-lg border border-forest-green/10 bg-cream p-3">
+              <div className="rounded-lg border border-forest-green/10 bg-cream p-3" data-audit="lfp-money">
                 <div className="flex items-baseline gap-2">
-                  <p className="font-fraunces text-3xl font-semibold text-forest-green sm:text-4xl">
+                  <p className="font-fraunces text-3xl font-semibold text-forest-green sm:text-4xl" data-audit="lfp-dollar">
                     {usd(estimate.cappedEstimate, 0)}
                   </p>
                   <span className="rounded-full bg-forest-green px-2 py-0.5 font-dm-sans text-[14px] font-semibold text-white">
                     ✓ triggered
                   </span>
                 </div>
+                <LfpNotConfirmed />
                 {estimate.isCapped && (
                   <p className="mt-0.5 text-[14px] font-medium text-rust font-dm-sans">
                     Estimated {usd(estimate.grossEstimate, 0)}; capped at {usd(estimate.paymentCap, 0)} program-year limit.
                   </p>
                 )}
                 <p className="mt-0.5 text-[14px] text-secondary-ink font-dm-sans">
-                  2026 FSA rate · head-count{estimate.step2 !== null
+                  <span data-audit="lfp-rate-year">{estimate.rateYear} FSA rate</span> ·{' '}
+                  <a href={rateNotice.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center underline underline-offset-2">{rateNotice.name}</a>
+                  {' '}· head-count{estimate.step2 !== null
                     ? estimate.limitingStep === 2 ? ' · carrying cap is limiting factor' : ' · head count is limiting factor'
                     : ' method (enter acres for carrying-cap comparison)'}
                 </p>
@@ -704,10 +732,6 @@ function LivestockPanel({
                   does not account for payment limitations, sequestration, or prior-year
                   mitigated livestock adjustments.
                 </p>
-
-                <div className="mt-2">
-                  <LfpEstimateNote />
-                </div>
               </div>
             ) : (
               <p className="text-[14px] text-secondary-ink font-dm-sans">
@@ -720,8 +744,8 @@ function LivestockPanel({
         </>
       )}
 
-      {/* ── Tier ladder ── */}
-      <div>
+      {/* ── Tier ladder ── (not for a period that has not begun: an unmet rung is a claim) */}
+      <div hidden={notStarted}>
         <p className="mb-2 text-[14px] font-semibold uppercase tracking-wider text-secondary-ink font-dm-sans">
           LFP Tier Ladder — {countyName}{pending ? ' (OBBBA — pending FSA)' : ''}
         </p>
@@ -988,12 +1012,13 @@ function RowCropPanel({
 
 export default function ProgramStatus({
   eligibility,
-  priorYearEligibility,
+  otherYearEligibility,
+  years,
   fips,
   countyName,
 }: ProgramStatusProps) {
   const [mode, setMode] = useState<FarmerMode>('livestock')
-  const [year, setYear] = useState<'current' | 'prior'>('current')
+  const [year, setYear] = useState<'lead' | 'other'>('lead')
 
   useEffect(() => {
     const stored = localStorage.getItem(FARMER_TYPE_KEY)
@@ -1007,24 +1032,27 @@ export default function ProgramStatus({
     localStorage.setItem(FARMER_TYPE_KEY, next)
   }
 
-  const activeEligibility = year === 'current' ? eligibility : priorYearEligibility
-  const currentYear = eligibility?.grazingPeriod.startDate.slice(0, 4) ?? String(new Date().getFullYear())
-  const priorYear   = priorYearEligibility?.grazingPeriod.startDate.slice(0, 4) ?? String(new Date().getFullYear() - 1)
+  const activeEligibility = year === 'lead' ? eligibility : otherYearEligibility
+  const y = year === 'lead' ? years.lead : years.other
+  // The banner's reference figure is the leading year's, at that year's own rate — or nothing.
+  const leadEstimate = eligibility && eligibility.maxTier >= 1 && eligibility.payments > 0 && eligibility.enforcement === 'officially_eligible'
+    ? estimateForLossYear(years.lead.lossYear, 'beef_adult', 100, eligibility.payments)
+    : null
 
   return (
-    <Card shadow="soft" className="overflow-hidden">
+    <Card shadow="soft" className="overflow-hidden" data-audit="lfp-program-status" data-lfp-day={years.today}>
 
-      {eligibility && eligibility.maxTier >= 1 && eligibility.enforcement === 'officially_eligible' && (
-        <div className="mb-6 rounded-xl bg-forest-green px-5 py-4 text-cream">
-          <p className="font-dm-sans text-[14px] font-medium text-cream uppercase tracking-wide mb-1">Estimated payment</p>
-          <p className="font-fraunces text-3xl font-semibold text-cream">
-            ~${Math.round(estimatePayment('beef_adult', 100, eligibility.payments).cappedEstimate).toLocaleString()}
+      {eligibility && leadEstimate && (
+        <div className="mb-6 rounded-xl bg-forest-green px-5 py-4 text-cream" data-audit="lfp-money">
+          <p className="font-dm-sans text-[14px] font-medium text-cream uppercase tracking-wide mb-1">Estimated payment · {years.lead.lossYear} losses</p>
+          <p className="font-fraunces text-3xl font-semibold text-cream" data-audit="lfp-dollar">
+            ~${Math.round(leadEstimate.cappedEstimate).toLocaleString()}
           </p>
           <p className="font-dm-sans text-[14px] text-cream mt-1">
-            Based on 100 head beef cattle · {eligibility.payments} payment{eligibility.payments !== 1 ? 's' : ''} · Tier {eligibility.maxTier}
+            Based on 100 head beef cattle · {eligibility.payments} payment{eligibility.payments !== 1 ? 's' : ''} · Tier {eligibility.maxTier} · {leadEstimate.rateYear} FSA rate
           </p>
           <div className="mt-3">
-            <LfpEstimateNote tone="onDark" />
+            <LfpNotConfirmed tone="onDark" />
           </div>
         </div>
       )}
@@ -1035,21 +1063,22 @@ export default function ProgramStatus({
         </Heading>
 
         <div className="flex flex-wrap items-center gap-2">
-          {priorYearEligibility && (
-            <div className="flex rounded-lg border border-forest-green/15 bg-cream p-0.5">
-              {(['current', 'prior'] as const).map(y => (
+          {otherYearEligibility && (
+            <div className="flex rounded-lg border border-forest-green/15 bg-cream p-0.5" data-audit="lfp-year-tabs">
+              {(['lead', 'other'] as const).map(t => (
                 <button
-                  key={y}
-                  onClick={() => setYear(y)}
-                  style={year === y ? { color: '#ffffff' } : undefined}
+                  key={t}
+                  onClick={() => setYear(t)}
+                  aria-pressed={year === t}
+                  style={year === t ? { color: '#ffffff' } : undefined}
                   className={[
                     'rounded-md px-3 py-1.5 text-[14px] font-semibold font-dm-sans transition-colors',
-                    year === y
+                    year === t
                       ? 'bg-forest-green'
                       : 'text-secondary-ink hover:text-forest-green',
                   ].join(' ')}
                 >
-                  {y === 'current' ? currentYear : priorYear}
+                  {t === 'lead' ? years.lead.lossYear : years.other.lossYear}
                 </button>
               ))}
             </div>
@@ -1075,16 +1104,22 @@ export default function ProgramStatus({
         </div>
       </div>
 
-      {year === 'prior' && (
-        <div className="border-b border-forest-green/10 bg-amber-50/70 px-4 py-2 sm:px-6">
-          <p className="text-[14px] text-amber-800 font-dm-sans">
-            {priorYear} LFP signup closed March 1, {String(parseInt(priorYear) + 1)}. Contact your FSA office if you have not enrolled.
-          </p>
-        </div>
-      )}
+      {/* One line saying where this year stands. Open or closed is lib/lfp-year.ts's
+          answer, and a date is printed only when lib/programDates.ts has verified it. */}
+      <div className="border-b border-forest-green/10 bg-amber-50/70 px-4 py-2 sm:px-6">
+        <p className="text-[14px] text-amber-800 font-dm-sans" data-audit="lfp-year-line" data-loss-year={y.lossYear} data-open={y.open ? 'yes' : 'no'}>
+          {!y.open
+            ? `${closedWords(y)} Ask your FSA office if you have not enrolled.`
+            : y.deadline
+              ? `${y.lossYear} losses · Apply by ${fmtDeadlineLong(y.deadline.deadline)}`
+              : y.role === 'new'
+                ? `${y.lossYear} is the new year. Ask your FSA office for its application date.`
+                : `${y.lossYear} losses · Ask your FSA office for the application date.`}
+        </p>
+      </div>
 
       {mode === 'livestock' && (
-        <LivestockPanel eligibility={activeEligibility} fips={fips} countyName={countyName} year={year} />
+        <LivestockPanel eligibility={activeEligibility} fips={fips} countyName={countyName} y={y} today={years.today} />
       )}
       {mode === 'rowcrop' && (
         <RowCropPanel eligibility={activeEligibility} />

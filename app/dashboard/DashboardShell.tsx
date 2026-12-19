@@ -7,6 +7,9 @@ import { createServiceClient } from '@/lib/supabase'
 import SiteHeader from '@/app/components/SiteHeaderServer'
 import { computeLfpEligibility } from '@/lib/lfp-eligibility'
 import { resolveDefaultGrazingWindow } from '@/lib/grazing-window'
+import { lfpYears, type LfpYears } from '@/lib/lfp-year'
+import { todayISO } from '@/lib/programDates'
+import { pushedDay } from '@/lib/weather/check-clock'
 import CountySelector from './components/CountySelector'
 import DroughtCattleToggle from '@/app/components/DroughtCattleToggle'
 import { DashboardViewProvider, DashboardViewPanels, VIEW_ORDER, type ViewParams } from './components/DashboardViews'
@@ -92,11 +95,13 @@ async function LfpCardAsync({
   priorYearPromise,
   countyName,
   fips,
+  years,
 }: {
   dataPromise: Promise<LfpFetchOutcome>
-  priorYearPromise: Promise<LfpEligibilityResult | null>
+  priorYearPromise: Promise<LfpEligibilityResult | null>   // the other loss year's (Block 61)
   countyName: string
   fips: string
+  years: LfpYears
 }) {
   const res = await dataPromise
   const eligibility = res.ok ? res.result : null
@@ -106,14 +111,15 @@ async function LfpCardAsync({
   return (
     <LfpCard
       highlight={official}
-      summary={<LfpAlertCard eligibility={eligibility} unavailable={unavailable} countyName={countyName} embedded />}
+      summary={<LfpAlertCard eligibility={eligibility} unavailable={unavailable} countyName={countyName} year={years.lead} embedded />}
       detail={eligibility ? (
         <>
-          <LfpHero eligibility={eligibility} countyName={countyName} />
+          <LfpHero eligibility={eligibility} countyName={countyName} year={years.lead} today={years.today} />
           <div id="eligibility-math" className="scroll-mt-24">
             <ProgramStatus
               eligibility={eligibility}
-              priorYearEligibility={priorYear}
+              otherYearEligibility={priorYear}
+              years={years}
               fips={fips}
               countyName={countyName}
             />
@@ -212,6 +218,11 @@ export async function DashboardShell({
 }) {
   const sp = await searchParams
   const { gs, ge, pt, view: viewParam } = sp
+  // Block 61: the one day every program surface on this page is drawn for, and the
+  // two LFP loss years it is about (lib/lfp-year.ts). Off production a check may push
+  // the day (x-ranch-day, lib/weather/check-clock.ts); production ignores it.
+  const lfpDay = (await pushedDay()) ?? todayISO()
+  const years = lfpYears(lfpDay)
   const priv = route !== 'county'
   let fips = sp.fips
   // Block A: the member's client IS the request's client (one getUser, not
@@ -421,7 +432,7 @@ export async function DashboardShell({
         // before to know whether anything changed at all; one extra row on an
         // indexed read, no extra round trip.
         .limit(2),
-      !needsCounty ? Promise.resolve<UpcomingDeadlinesResult>({ status: 'none' }) : getUpcomingDeadlines(selectedCounty.fips, crops),
+      !needsCounty ? Promise.resolve<UpcomingDeadlinesResult>({ status: 'none' }) : getUpcomingDeadlines(selectedCounty.fips, crops, lfpDay),
       // The operation's county for the orientation line. When it's the county in
       // view the row is already here; only a DIFFERENT home county costs a read
       // (one indexed fips lookup, chained on the fips, concurrent with the rest).
@@ -446,8 +457,8 @@ export async function DashboardShell({
   // so eligibility is computed ONCE and shared by the alert and the hero.
   const lfpPromise: Promise<LfpFetchOutcome> = selectedCounty && needsCounty
     ? computeLfpEligibility(selectedCounty.fips, (() => {
-        if (gs && ge) return { grazingPeriod: { startDate: gs, endDate: ge } }
-        return { grazingPeriod: resolveDefaultGrazingWindow(selectedCounty.fips, pt) }
+        if (gs && ge) return { grazingPeriod: { startDate: gs, endDate: ge }, today: lfpDay }
+        return { grazingPeriod: resolveDefaultGrazingWindow(selectedCounty.fips, pt, years.lead.lossYear), today: lfpDay }
       })())
         .then(result => ({ ok: true as const, result }))
         .catch(() => ({ ok: false as const }))
@@ -459,14 +470,15 @@ export async function DashboardShell({
   // not the ranch's — so they stream in behind their own boundary
   // (ProgramAlertsAsync) and never hold the first paint.
 
-  // Prior-year LFP (same forage period, year − 1) for the card's eligibility-math
-  // comparison. Started here, awaited only inside LfpCardAsync once the current
+  // The OTHER loss year (same forage period): the year just closed, or — while last
+  // year can still be applied for — the new year that has barely begun. Which is
+  // which is lib/lfp-year.ts's answer, never the calendar's. Started here, awaited only inside LfpCardAsync once the current
   // year resolves — five USDM calls behind unstable_cache (keyed by release date),
   // a cache hit after the first load. Used to run inside the Weather body only.
   const priorYearPromise: Promise<LfpEligibilityResult | null> = selectedCounty && needsCounty
     ? computeLfpEligibility(
         selectedCounty.fips,
-        { grazingPeriod: resolveDefaultGrazingWindow(selectedCounty.fips, pt, new Date().getFullYear() - 1) },
+        { grazingPeriod: resolveDefaultGrazingWindow(selectedCounty.fips, pt, years.other.lossYear), today: lfpDay },
       ).catch(() => null)
     : Promise.resolve(null)
 
@@ -659,6 +671,7 @@ export async function DashboardShell({
                         priorYearPromise={priorYearPromise}
                         countyName={selectedCounty.name}
                         fips={selectedCounty.fips}
+                        years={years}
                       />
                     </Suspense>
                     {isDeadlineLoud(deadlineResult) && (
@@ -722,6 +735,7 @@ export async function DashboardShell({
                                   priorYearPromise={priorYearPromise}
                                   countyName={selectedCounty.name}
                                   fips={selectedCounty.fips}
+                                  years={years}
                                 />
                               </Suspense>
                               {isDeadlineLoud(deadlineResult)

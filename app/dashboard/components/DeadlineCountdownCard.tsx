@@ -26,7 +26,12 @@ const CROP_LABELS: Record<string, string> = {
   // Program-level obligations (not real crops) — clean labels for the agency filings.
   fsa_acreage:      'seeded-acres report',
   rma_acreage:      'crop insurance acreage report',
-  lfp:              'LFP application (prior grazing year)',
+  lfp:              'LFP application',
+}
+// Block 61: the LFP row names the year of the loss — "prior grazing year" was only
+// true after Jan 1, and a date for a loss year means nothing without the year.
+export function deadlineName(d: { crop_or_program: string; year?: number }): string {
+  return d.crop_or_program === 'lfp' && Number.isFinite(d.year) ? `LFP application · ${d.year} losses` : cropLabel(d.crop_or_program)
 }
 
 // Program-level rows (state-wide filings every producer makes) read with the AGENCY up
@@ -62,7 +67,7 @@ function DeadlineTitle({ d, lead }: { d: UpcomingDeadline; lead: boolean }) {
     return (
       <>
         <span className="font-medium text-forest-green">{agency}</span>
-        {' · '}{cropLabel(d.crop_or_program)}
+        {' · '}{deadlineName(d)}
       </>
     )
   }

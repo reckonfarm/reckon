@@ -2,6 +2,7 @@ import { Card } from '@/app/components/ui/Card'
 import { Heading } from '@/app/components/ui/Heading'
 import type { LfpEligibilityResult } from '@/lib/lfp-eligibility'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
+import { applyByWords, type LfpLossYear } from '@/lib/lfp-year'
 
 // Small, always-visible LFP status alert — the compact sibling of the crop-insurance
 // deadline card. Renders ONLY real computed values from the LFP eligibility engine
@@ -116,18 +117,27 @@ export default function LfpAlertCard({
   eligibility,
   unavailable,
   countyName,
+  year,
   embedded = false,
 }: {
   eligibility: LfpEligibilityResult | null
   unavailable: boolean
   countyName:  string
+  year:        LfpLossYear   // Block 61 — the loss year this status is about (lib/lfp-year.ts)
   embedded?:   boolean
 }) {
+  // The year is this number's scope, so it is always said. "Apply by" is said only
+  // to a county with something to apply for, and only with a verified date.
+  const applyBy = eligibility?.enforcement === 'officially_eligible' ? applyByWords(year) : null
+  const ended = eligibility?.periodStatus === 'ended'
   const body = (
     <>
       <div className="mb-3">
         <p className={EYEBROW}>LFP payments</p>
         <Heading level={3} visual={5} className="mt-1">LFP status</Heading>
+        <p className="mt-1 font-dm-sans text-[16px] font-medium text-ink" data-audit="lfp-loss-year" data-loss-year={year.lossYear}>
+          {year.lossYear} losses{applyBy ? ` · ${applyBy}` : ''}
+        </p>
       </div>
 
       {unavailable || !eligibility ? (
@@ -150,7 +160,7 @@ export default function LfpAlertCard({
             <BuildingBody eligibility={eligibility} />
           ) : (
             <p className="font-dm-sans text-[16px] text-secondary-ink">
-              No D2+ drought trigger for {countyLabel(countyName)} right now.
+              No D2+ drought trigger for {countyLabel(countyName)} {ended ? `in the ${year.lossYear} grazing period` : 'right now'}.
             </p>
           )}
           <FreshnessLine asOf={eligibility.dataAsOf} />
