@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { usePathname, useRouter } from 'next/navigation'
-import { useUndoOwnsTheSlot } from '@/lib/undo'
+import { useUndoStripShowing } from '@/lib/undo'
 import LogIt, { useLauncherMounted } from '@/app/dashboard/components/LogIt'
 import SaveStatus from '@/app/dashboard/components/SaveStatus'
 import { useOutbox } from '@/lib/outbox'
@@ -139,7 +139,9 @@ function GlobalSaveStatus() {
   // unmounting it for the ten seconds of an Undo threw away the receipt for
   // every record that landed during those ten seconds. The record synced; the
   // person simply never saw it say so.
-  const undoShowing = useUndoOwnsTheSlot()
+  // It yields to the STRIP's Undo only: the receipt's own Undo ("Undo this"
+  // after a split) is an Undo too, and hiding the receipt would hide it.
+  const undoShowing = useUndoStripShowing()
   if (launcher) return null
   // Block 11 (P0): keyed by pathname, so leaving a page ends its receipt. The
   // strip is fixed above the bottom nav, and on the audit it landed ON TOP of

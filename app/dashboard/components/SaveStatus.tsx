@@ -5,6 +5,7 @@ import { useOutbox, cancel, STATE_LABEL, type OutboxState } from '@/lib/outbox'
 import SaveReceipt from '@/app/components/SaveReceipt'
 import FollowUpButton from '@/app/components/FollowUpButton'
 import TakeBackButton from '@/app/components/TakeBackButton'
+import { useUndoOnScreen } from '@/lib/undo'
 
 // ─── Save status — the honest answer to "did that save?" (Block 2A) ───────────
 // Sits directly under Log it. Shows the most recent entry's state in the four
@@ -88,6 +89,7 @@ export default function SaveStatus({ itemId, fadeAfterMs = 10 * 60 * 1000, compa
     return () => { clearInterval(t); clearTimeout(first) }
   }, [holding, item?.id])
   const held = item && item.undoable && item.holdUntil && now > 0 && item.holdUntil > now && item.state === 'local' ? item : null
+  useUndoOnScreen(!!held)   // its "Undo · 8s" is an Undo: nothing floats over it (lib/undo)
 
   // Block 15 (ruling 2): a refused record is shown ONCE, in the waiting list
   // with its reason and Fix — never also here.

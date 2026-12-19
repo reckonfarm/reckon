@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation'
 import { useRecordAvailable, useRecordSheetOpen } from '@/lib/record-sheet-state'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
-import { useUndoOwnsTheSlot } from '@/lib/undo'
+import { useUndoStripShowing } from '@/lib/undo'
 import { useSession } from '@/lib/sign-in-sheet'
 
 // ─── Record — the pill, back (Block 12, 12.1) ─────────────────────────────────
@@ -34,7 +34,10 @@ export default function RecordFab() {
   // showing. The pill is the thing that used to cover it, so the pill goes —
   // for ten seconds, on a screen where the person's next tap is Undo or
   // nothing.
-  const undoShowing = useUndoOwnsTheSlot()
+  // The strip's Undo only: a receipt's Undo is on the left of the slot and the
+  // pill on the right, and taking Record away for as long as a receipt stands
+  // would cost the next record.
+  const undoShowing = useUndoStripShowing()
   // Block 49 (R1): a signed-out visitor sees the same Record — the tap opens
   // the sign-in sheet (openLogIt asks first), never a button that does nothing.
   const signedOut = useSession() === 'out'
