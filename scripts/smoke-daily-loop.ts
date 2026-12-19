@@ -4687,9 +4687,19 @@ async function main() {
         else {
           const seen: string[] = []
           let ok = true
+          // THIS CHECK BRINGS ITS OWN UNSENT RECORD. It used to read whatever the
+          // sections before it happened to leave on the phone, so it was green
+          // whenever nothing was left unsent — and the one run something was, the
+          // waiting line sat on the receipt's Undo. A sighting with no bunch: the
+          // ranch refuses it every time it is offered and writes nothing for it.
+          const stuck23: string[] = []
           for (const width of [390, 320]) {
             await page.setViewportSize({ width, height: 844 })
+            const sid = randomUUID(); stuck23.push(sid)
+            await page.evaluate(`(function(){ var k = 'dryline_outbox_v1'; var a = []; try { a = JSON.parse(localStorage.getItem(k) || '[]') } catch (e) {} a.push(${JSON.stringify({ id: sid, body: { id: sid, type: 'bunch_seen' }, label: `${PREFIX} 23 stuck record`, createdAt: Date.now() - 60_000, state: 'failed', attempts: 1, lastError: 'Pick the bunch you saw.' })}); localStorage.setItem(k, JSON.stringify(a)) })()`)
             await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
+            // Identity: the line says something is unsent BEFORE the split, or the check below proves nothing.
+            const lineBefore = await page.locator('[data-audit="waiting-line"]').waitFor({ timeout: 20_000 }).then(() => page.locator('[data-audit="waiting-line"]').innerText()).then(t => t.split('\n')[0].trim()).catch(() => '')
             const r = page.locator(`[data-audit="lot-row"]#lot-${lot23}`)
             await r.waitFor({ timeout: 20_000 }).catch(() => {})
             await hold(page, r)
@@ -4719,13 +4729,15 @@ async function main() {
               }
               return { line: (balance.textContent ?? '').trim(), px: parseFloat(cs.fontSize), extras, undoReachable, undoInView, over, pill: document.querySelectorAll('[data-audit="record-fab"]').length }
             })
-            seen.push(`${width}px: "${shape.line}" ${shape.px}px · extras ${shape.extras} · undo reachable ${shape.undoReachable}/in view ${shape.undoInView}${shape.over ? ` · ${shape.over}` : ''}`)
-            if (!/^220 → 198, 22 to /.test(shape.line) || shape.px < 20 || shape.extras !== 0 || !shape.undoReachable || !shape.undoInView) ok = false
+            // The unsent record is still on the phone while the Undo is read, and its line has stood down.
+            const phone = await page.evaluate(`(function(){ var n = 0; try { n = JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]').filter(function(i){ return i.state !== 'synced' }).length } catch (e) {} var l = document.querySelector('[data-audit="waiting-line"]'); return { unsent: n, line: l ? (l.innerText || '').split('\\n')[0].trim() : '' } })()`) as { unsent: number; line: string }
+            seen.push(`${width}px: "${shape.line}" ${shape.px}px · extras ${shape.extras} · undo reachable ${shape.undoReachable}/in view ${shape.undoInView}${shape.over ? ` · ${shape.over}` : ''} · line before the split "${lineBefore}" · unsent on the phone ${phone.unsent} · line drawn with the Undo up "${phone.line}"`)
+            if (!/^220 → 198, 22 to /.test(shape.line) || shape.px < 20 || shape.extras !== 0 || !shape.undoReachable || !shape.undoInView || !/(couldn't send|waiting)/.test(lineBefore) || phone.unsent < 1 || phone.line !== '') ok = false
             const { data: made } = await admin.from('herd_lots').select('id').eq('ranch_id', ranchId).like('name', `${PREFIX} 23 off ${width}%`)
             for (const m of (made ?? []) as { id: string }[]) await admin.from('herd_lots').delete().eq('id', m.id)
             await admin.from('herd_lots').update({ head_count: 220 }).eq('id', lot23)
           }
-          record('23 (rulings 3 + 4): the receipt after a split is ONE readable line with a reachable Undo, at 390 and at 320',
+          record('23 (rulings 3 + 4): with an unsent record on the phone, seeded here, the receipt after a split is ONE readable line with a reachable Undo, at 390 and at 320',
             ok, seen.join(' | '))
           // EVERY painted save word, wherever it is shown, read off the painted
           // page — so a transform counts as changing it, which is what "SENT"
@@ -4738,6 +4750,9 @@ async function main() {
           record('23: every painted save word is one of the four, exactly as written — no shouting, no transform',
             words.length > 0 && wrong.length === 0,
             `${words.length} painted · ${wrong.length === 0 ? 'all four, untransformed' : wrong.map(w => `"${w.text}" (${w.transform})`).join(', ')}`)
+          // Take the seeded records off the phone again, and load the page fresh so the app forgets them too.
+          await page.evaluate(`(function(){ var k = 'dryline_outbox_v1'; var gone = ${JSON.stringify(stuck23)}; try { localStorage.setItem(k, JSON.stringify(JSON.parse(localStorage.getItem(k) || '[]').filter(function(i){ return gone.indexOf(i.id) < 0 }))) } catch (e) {} })()`).catch(() => {})
+          await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' }).catch(() => {})
         }
         if (prior) await page.setViewportSize(prior)
         await admin.from('events').delete().eq('ranch_id', ranchId).eq('payload->>lot_id', lot23)

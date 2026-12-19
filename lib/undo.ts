@@ -1,6 +1,6 @@
 'use client'
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 // ─── Deleted · Undo (Block 13) ────────────────────────────────────────────────
 //
@@ -82,19 +82,49 @@ export function dismissUndo(): void { current = null; if (timer) clearTimeout(ti
 
 function subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l) } }
 /**
- * Block 23 (ruling 2): NOTHING MAY EVER COVER AN UNDO.
+ * NOTHING MAY EVER COVER AN UNDO (Block 23, ruling 2) — ANY Undo.
  *
- * Three things live in the same strip slot above the bottom bar — this one,
- * the save receipt and the waiting line — and the Record pill floats over all
- * of them at the same stacking level. On a bunch delete the pill landed on top
- * of the Undo button and swallowed the tap. Recovery that exists but cannot be
- * reached is recovery that does not exist.
+ * Several things float above the bottom bar: the Undo strip, the save receipt,
+ * the waiting line, the Record pill, the install sheet. While an Undo is on
+ * screen the bottom of the screen is its, and every other floating element
+ * asks HERE before it draws. One place, so the next floating thing cannot
+ * quietly reintroduce a covered Undo.
  *
- * So the slot has an owner while an undo is live, and every other floating
- * element asks this before it draws itself. One place, so a fourth floating
- * thing cannot quietly reintroduce the same bug.
+ * There are two kinds of Undo, and both count:
+ *   · the strip — "Deleted · Undo", this module's own;
+ *   · an Undo painted by a receipt — "Undo this" after a working or a split,
+ *     "Undo · 8s" while a record is still held on the phone. Each one says so
+ *     with useUndoOnScreen() for as long as it is painted.
+ * The first version of this rule knew only the strip, so the waiting line sat
+ * on top of a split receipt's Undo and took its taps.
+ *
+ * What yields comes back the moment the Undo is gone: a record that could not
+ * be sent is said late, never not at all.
  */
+let receiptUndos = 0
+
+/** An Undo control that is not the strip calls this while it is painted. */
+export function useUndoOnScreen(painted: boolean): void {
+  useEffect(() => {
+    if (!painted) return
+    receiptUndos++; emit()
+    return () => { receiptUndos--; emit() }
+  }, [painted])
+}
+
+/** Is any Undo on screen — the strip's or a receipt's? What floats in its way asks this and stands down. */
 export function useUndoOwnsTheSlot(): boolean {
+  const receipt = useSyncExternalStore(subscribe, () => receiptUndos > 0, () => false)
+  return useUndo() !== null || receipt
+}
+
+/**
+ * Is the STRIP's Undo showing? Only two things ask this narrower question:
+ * the receipt, which may itself be carrying the other kind of Undo and must
+ * not hide it; and the Record pill, which sits beside a receipt's Undo and
+ * never on it (measured at 390 and 320 by the fast tier, edge to edge).
+ */
+export function useUndoStripShowing(): boolean {
   return useUndo() !== null
 }
 

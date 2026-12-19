@@ -18,9 +18,10 @@ export default function WaitingLine() {
   // line, ahead of the count, because what a person does about it is
   // different — free some space, not find a hilltop.
   const full = useStorageFull()
-  // Block 23 (ruling 2): this line and an Undo are drawn in the same slot. For
-  // the ten seconds an Undo is live it has the slot to itself; the count of
-  // what is waiting has waited this long and can wait ten seconds more.
+  // Block 23 (ruling 2): this line and an Undo are drawn in the same slot.
+  // While ANY Undo is on screen — the strip's, or a receipt's own after a
+  // split — it has the slot to itself. The line is back the moment the Undo
+  // is gone: what could not be sent is said late, never not at all.
   const undoShowing = useUndoOwnsTheSlot()
   const [open, setOpen] = useState(false)
   const waiting = items.filter(i => i.state !== 'synced')

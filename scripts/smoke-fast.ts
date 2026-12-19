@@ -59,6 +59,10 @@
 //      first; a new hand's Today has one line until his first record; the
 //      People card can text the link. A real iPhone keeping its sign-in when
 //      the app goes on the home screen is NOT checkable here — PK's test.
+//  22. ANY UNDO OWNS THE BOTTOM OF THE SCREEN, a receipt's too: with a record
+//      that couldn't send on the phone (then one only waiting), a split's Undo
+//      is whole and its own for ten seconds at 390 and 320, the tap takes the
+//      split back, and the line that stood down shows again after.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -1463,6 +1467,119 @@ async function main() {
       `undo present ${reach.found} · the tap would hit ${reach.hits || 'the Undo button'} · pills ${reach.pills}`)
     await page.locator('[data-audit="undo-button"]').click().catch(() => {})
     await page.waitForTimeout(1_200)
+
+    // 6b — ANY Undo owns the bottom of the screen, a receipt's too. A record that
+    // could not be sent (then one that is only waiting) is put on the phone, a
+    // bunch is split, and for ten seconds the receipt's Undo is read off the
+    // painted page: whole, inside the screen, every point of it its own, and no
+    // fixed element touching it edge to edge. Then it is tapped where a thumb
+    // would, the split is read back off the ranch, and the line that stood down
+    // is read again once no Undo is left. Identity first: the line must have
+    // said the stuck record BEFORE the split, or the case proves nothing.
+    {
+      const lot6 = randomUUID(), LOT6 = `${PREFIX} undo bunch`
+      await admin.from('herd_lots').insert({ id: lot6, ranch_id: ranchId, class: 'cows', name: LOT6, head_count: 220, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId })
+      await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'head_count_set', ts: new Date().toISOString(), schema_version: 1, payload: { lot_id: lot6, reason: 'created', source: 'manual', head_after: 220, head_before: null, schema_version: 1 } })
+      const UNDO6 = `(function(){
+        var undo = document.querySelector('[data-audit="take-back"]');
+        var line = document.querySelector('[data-audit="waiting-line"]');
+        var unsent = 0; try { unsent = JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]').filter(function(i){ return i.state !== 'synced' }).length } catch (e) {}
+        var out = { undo: !!undo, text: undo ? (undo.innerText || '').trim() : '', w: 0, h: 0, x: 0, y: 0, inView: false, missed: -1, over: [], touching: [], line: line ? (line.innerText || '').split('\\n')[0].trim() : '', unsent: unsent };
+        if (!undo) return out;
+        var u = undo.getBoundingClientRect();
+        out.w = Math.round(u.width); out.h = Math.round(u.height); out.x = u.left + u.width / 2; out.y = u.top + u.height / 2;
+        out.inView = u.top >= 0 && u.left >= 0 && u.bottom <= window.innerHeight && u.right <= window.innerWidth && u.width > 0;
+        out.missed = 0;
+        for (var i = 1; i < 8; i++) for (var j = 1; j < 4; j++) {
+          var at = document.elementFromPoint(u.left + u.width * i / 8, u.top + u.height * j / 4);
+          if (!at || !undo.contains(at)) { out.missed++; var named = at ? at.closest('[data-audit]') : null; var who = named ? named.getAttribute('data-audit') : (at ? at.tagName.toLowerCase() : 'nothing'); if (out.over.indexOf(who) < 0) out.over.push(who) }
+        }
+        Array.from(document.querySelectorAll('body *')).forEach(function(e){
+          if (e.contains(undo) || undo.contains(e)) return;
+          var cs = getComputedStyle(e); if (cs.position !== 'fixed' || cs.visibility === 'hidden' || cs.display === 'none' || cs.pointerEvents === 'none') return;
+          var b = e.getBoundingClientRect(); if (b.width === 0 || b.height === 0) return;
+          if (b.left < u.right && b.right > u.left && b.top < u.bottom && b.bottom > u.top) out.touching.push(e.getAttribute('data-audit') || e.tagName.toLowerCase());
+        });
+        return out;
+      })()`
+      type Undo6 = { undo: boolean; text: string; w: number; h: number; x: number; y: number; inView: boolean; missed: number; over: string[]; touching: string[]; line: string; unsent: number }
+      const lineSays = async () => ((await page.locator('[data-audit="waiting-line"]').innerText().catch(() => '')) || '').split('\n')[0].trim()
+      for (const kind of ['refused', 'waiting'] as const) {
+        const WANT = kind === 'refused' ? "1 couldn't send" : '1 waiting for signal'
+        const seen: string[] = []
+        let ok = true
+        for (const width of [390, 320]) {
+          await page.setViewportSize({ width, height: 844 })
+          await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
+          // The stuck record: a sighting with no bunch, which the ranch refuses every time it is offered
+          // and writes nothing for; or the same record held back from sending, which is only waiting.
+          const stuckId = randomUUID()
+          const stuck = { id: stuckId, body: { id: stuckId, type: 'bunch_seen' }, label: `${PREFIX} stuck record`, createdAt: Date.now() - 60_000, attempts: 1,
+            ...(kind === 'refused' ? { state: 'failed', lastError: 'Pick the bunch you saw.' } : { state: 'queued', holdUntil: Date.now() + 3_600_000 }) }
+          await page.evaluate(`localStorage.setItem('dryline_outbox_v1', ${JSON.stringify(JSON.stringify([stuck]))})`)
+          await page.reload({ waitUntil: 'domcontentloaded' })
+          let before = ''
+          for (let i = 0; i < 40 && before !== WANT; i++) { before = await lineSays(); if (before !== WANT) await page.waitForTimeout(500) }
+          const row6 = `[data-audit="lot-row"]#lot-${lot6}`
+          await page.locator(row6).waitFor({ timeout: 20_000 }).catch(() => {})
+          await hold(page, row6)
+          await page.locator('[data-audit="row-action-extra"]', { hasText: 'Split' }).first().click().catch(() => {})
+          await page.locator('[data-audit="split-lot-choice"]').first().waitFor({ timeout: 20_000 }).catch(() => {})
+          await page.getByLabel('How many leave').fill('22').catch(() => {})
+          const OFF = `${PREFIX} undo off ${kind} ${width}`
+          await page.locator('[data-audit="split-name"]').fill(OFF).catch(() => {})
+          await page.getByRole('button', { name: 'Record the split', exact: true }).click().catch(() => {})
+          await page.locator('[data-audit="take-back"]').waitFor({ timeout: 45_000 }).catch(() => {})
+          // Its ten seconds, read five times: the worst reading is the one that counts.
+          let worst: Undo6 | null = null, reads = 0, clean = 0
+          const t0 = Date.now()
+          while (Date.now() - t0 < 10_000) {
+            const m = await page.evaluate(UNDO6) as Undo6
+            reads++
+            const good = m.undo && m.inView && m.missed === 0 && m.touching.length === 0 && m.line === '' && m.unsent >= 1 && m.h >= 48
+            if (good) clean++; else if (!worst) worst = m
+            await page.waitForTimeout(2_300)
+          }
+          const last = await page.evaluate(UNDO6) as Undo6
+          const { data: made } = await admin.from('herd_lots').select('id').eq('ranch_id', ranchId).eq('name', OFF).is('deleted_at', null)
+          // The tap, where a thumb would land. It must take the split back: the heads return and the new bunch is gone.
+          if (last.undo) await page.mouse.click(last.x, last.y)
+          const putBack = await page.locator('[data-audit="undo-button"]').waitFor({ timeout: 10_000 }).then(() => true).catch(() => false)
+          let head = 0, left = -1
+          for (let i = 0; i < 20; i++) {
+            const { data: src } = await admin.from('herd_lots').select('head_count').eq('id', lot6).single()
+            const { data: still } = await admin.from('herd_lots').select('id').eq('ranch_id', ranchId).eq('name', OFF).is('deleted_at', null)
+            head = (src as { head_count: number } | null)?.head_count ?? 0; left = still?.length ?? -1
+            if (head === 220 && left === 0) break
+            await page.waitForTimeout(500)
+          }
+          // And once no Undo is left on the screen, the line is back, in the same words.
+          let after = '', undosLeft = 1
+          for (let i = 0; i < 40; i++) {
+            undosLeft = await page.locator('[data-audit="undo-button"], [data-audit="take-back"]').count()
+            after = await lineSays()
+            if (undosLeft === 0 && after === WANT) break
+            await page.waitForTimeout(500)
+          }
+          const good = before === WANT && reads >= 4 && clean === reads && (made?.length ?? 0) === 1 && putBack && head === 220 && left === 0 && undosLeft === 0 && after === WANT
+          if (!good) ok = false
+          const bad = worst ?? last
+          seen.push(`${width}: line before "${before}" · Undo "${last.text}" ${last.w}×${last.h} clear in ${clean} of ${reads} reads over ten seconds${clean === reads ? '' : ` (worst: present ${bad.undo}, in view ${bad.inView}, ${bad.missed} of 21 points taken by ${bad.over.join(', ') || 'nothing'}, touching ${bad.touching.join(', ') || 'nothing'}, line drawn "${bad.line}", unsent on the phone ${bad.unsent})`} · split made ${made?.length ?? 0} bunch · the tap: put-back strip ${putBack}, bunch back to ${head} head, new bunch left ${left} · line after "${after}" with ${undosLeft} Undo left`)
+          await page.evaluate(`localStorage.removeItem('dryline_outbox_v1')`).catch(() => {})
+          await admin.from('herd_lots').delete().eq('ranch_id', ranchId).like('name', `${PREFIX} undo off%`)
+          await admin.from('herd_lots').update({ head_count: 220 }).eq('id', lot6)
+        }
+        record(kind === 'refused'
+          ? 'an Undo is never covered: with one record that couldn\'t send on the phone, a split\'s Undo is whole and its own for ten seconds at 390 and 320, the tap takes the split back, and "1 couldn\'t send" shows again after'
+          : 'an Undo is never covered: with one record waiting for signal on the phone, a split\'s Undo is whole and its own for ten seconds at 390 and 320, the tap takes the split back, and "1 waiting for signal" shows again after',
+          ok, seen.join(' | '))
+      }
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
+      await admin.from('events').delete().eq('ranch_id', ranchId).eq('type', 'group_action')
+      await admin.from('events').delete().eq('ranch_id', ranchId).eq('payload->>lot_id', lot6)
+      await admin.from('herd_lots').delete().eq('id', lot6)
+    }
 
     // ── Block 64 — "This week on my ground" says only what matters this time of year ──
     // Read as painted. Identity first: the section says which day it judged the season on (data-day)

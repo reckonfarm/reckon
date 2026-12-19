@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { deleteWithUndo, callDelete, restoreFromTrash, showNotice } from '@/lib/undo'
+import { deleteWithUndo, callDelete, restoreFromTrash, showNotice, useUndoOnScreen } from '@/lib/undo'
 
 // ─── "Undo this working" (Block 15, ruling 3) ─────────────────────────────────
 // A preg check is one record: the check and the split. One tap here takes it
@@ -13,6 +13,7 @@ export default function TakeBackButton({ eventId, label }: { eventId: string; la
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  useUndoOnScreen(!done)   // an Undo is on screen: nothing floats over it (lib/undo)
   if (done) return null
   return (
     <button type="button" disabled={busy} onClick={async () => {
