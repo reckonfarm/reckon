@@ -994,8 +994,9 @@ export async function MarketsViewBody({
               <span className={`font-semibold tabular-nums ${Math.round(row.move) === 0 ? '' : row.move > 0 ? 'text-up' : 'text-down'}`}>{arrow(row.move) && <span aria-hidden>{arrow(row.move)} </span>}{signed(row.move)}</span> since {fmtDay(row.since)}
             </p>
           )}
-          {/* Block 74 (F-039): the row the worth was priced from. */}
+          {/* Block 74 (F-039): the row the worth was priced from; (ruling 7): what a dollar a hundredweight means here. Neither is on the first screen's top. */}
           {row.pricedFrom && <p className="font-dm-sans text-[16px] text-ink" data-audit="bunch-view-priced-from">Priced from {row.pricedFrom}</p>}
+          {row.perCwtDollar != null && <p className="font-dm-sans text-[16px] text-ink" data-audit="bunch-per-cwt" data-value={row.perCwtDollar}>Every $1 per cwt is {usd(row.perCwtDollar)} on this bunch.</p>}
           {row.thin && <p className="font-dm-sans text-[16px] font-semibold text-amber-900" data-audit="bunch-view-thin">thin: priced off under {THIN_HEAD_THRESHOLD} head sold</p>}
           {basis && <p className="font-dm-sans text-[16px] font-medium text-amber-900" data-audit="basis-line">{basis}</p>}
           {row.reason && <p className="font-dm-sans text-[16px] text-ink" data-audit="bunch-view-reason">{row.reason}</p>}
