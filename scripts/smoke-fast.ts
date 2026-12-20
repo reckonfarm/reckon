@@ -2676,6 +2676,8 @@ async function main() {
         const sheet = up.locator('[data-audit="usual-sheet"]')
         const open = await sheet.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)
         const title = await txt(up, '[data-audit="usual-sheet-title"]')
+        // The earliest day comes from the ranch (its last hay count); the form is usable before it answers, so wait for it before reading it.
+        await up.waitForFunction(`(function(){ var e = document.querySelector('[data-audit="usual-from"]'); return !!e && !!e.getAttribute('min') })()`, undefined, { timeout: 20_000 }).catch(() => {})
         const asks = (await sheet.innerText().catch(() => '')).replace(/\s+/g, ' ')
         const from = await sheet.locator('[data-audit="usual-from"]').inputValue().catch(() => '')
         const min = await sheet.locator('[data-audit="usual-from"]').getAttribute('min').catch(() => null)

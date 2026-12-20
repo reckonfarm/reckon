@@ -70,7 +70,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
       <p className="font-dm-sans text-[17px] font-semibold text-ink">Usual feeding</p>
       {usual.live.length > 0 && (
         <ul className="mt-1 divide-y divide-forest-green/10">
-          {usual.live.map(u => <UsualLine key={u.key} usual={{ lotId: u.lotId, bales: u.bales, every: u.every }} title={usualTitle(u)} words={usualWords(u)} />)}
+          {usual.live.map(u => <UsualLine key={u.key} usual={{ lotId: u.lotId, label: u.label, bales: u.bales, every: u.every }} title={usualTitle(u)} words={usualWords(u)} />)}
         </ul>
       )}
       <div className="mt-2"><NewUsualButton label={usual.live.length > 0 ? 'New usual feeding' : 'Set a usual feeding'} /></div>
@@ -153,7 +153,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
         </ul>
       )}
       {/* Block 66 (ruling 2b): a usual nobody has answered — the number says the day it stopped, and asks. */}
-      {ask && <div className="mt-3" data-audit="hay-usual-ask"><UsualAsk line={ask.line} kind={ask.kind} usuals={ask.usuals.map(u => ({ lotId: u.lotId, bales: u.bales, every: u.every }))} /></div>}
+      {ask && <div className="mt-3" data-audit="hay-usual-ask"><UsualAsk line={ask.line} kind={ask.kind} usuals={ask.usuals.map(u => ({ lotId: u.lotId, label: u.label, bales: u.bales, every: u.every }))} /></div>}
       {/* Block 9 — the runway gets an end. Above Details deliberately: this is
           the answer a man opens the app for in November, and the arithmetic
           behind the balance is what moves one tap away, not the decision. */}

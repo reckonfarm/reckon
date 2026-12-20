@@ -122,7 +122,7 @@ function RepeatRow({ last, onHand, about, eyebrow }: { last: LastFeeding; onHand
 
 /** Block 66: a usual's row, with the words the server worked out for it. */
 export interface UsualRowProps { usual: UsualView; title: string; words: string }
-export interface UsualAskProps { line: string; kind: 'head' | 'stalled' | 'quiet'; usuals: Pick<UsualView, 'lotId' | 'bales' | 'every'>[] }
+export interface UsualAskProps { line: string; kind: 'head' | 'stalled' | 'quiet'; usuals: Pick<UsualView, 'lotId' | 'bales' | 'every' | 'label'>[] }
 
 export default function RepeatLastCard({ feedings, onHand = null, about = false, usuals = [], moreUsuals = 0, ask = null }: {
   feedings: LastFeeding[]; onHand?: number | null; about?: boolean

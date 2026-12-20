@@ -26,11 +26,13 @@ export function keep(body: Record<string, unknown>, label: string): void {
 
 interface SheetContext { today: string; lastCount: string | null; lots: { id: string; label: string; detail: string }[]; usuals: { herd_lot_id: string | null; bales: number; every: Every }[] }
 
-export function UsualSheet({ open, onClose, lotId, bales, every = 1, pick = false }: {
+export function UsualSheet({ open, onClose, lotId, label = null, bales, every = 1, pick = false }: {
   open: boolean
   onClose: () => void
   /** The bunch this usual is for. Undefined with `pick`: the form asks. */
   lotId?: string | null
+  /** The bunch's name when the caller already has it, so the title never waits on the network. */
+  label?: string | null
   bales?: number
   every?: Every
   /** Offer the bunch picker (the hay page's "Usual feeding"). */
@@ -58,7 +60,8 @@ export function UsualSheet({ open, onClose, lotId, bales, every = 1, pick = fals
   const existing = ctx?.usuals.find(u => (u.herd_lot_id ?? '') === lot) ?? null
   const chosen = ctx?.lots.find(l => l.id === lot) ?? null
   const count = Math.floor(Number(n) || 0)
-  const who = chosen ? ` · ${chosen.label}` : ''
+  const name = chosen?.label ?? (lot === (lotId ?? '') ? label : null)
+  const who = name ? ` · ${name}` : ''
   const shortDay = (key: string) => new Date(`${key}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
   const save = (stop: boolean) => {
@@ -76,7 +79,7 @@ export function UsualSheet({ open, onClose, lotId, bales, every = 1, pick = fals
   return (
     <BottomSheet open onClose={onClose} label="Usual feeding" z={60} panelAudit="usual-sheet">
       <form className="flex flex-col gap-4" onSubmit={e => { e.preventDefault(); save(false) }}>
-        <p className="font-dm-sans text-[20px] font-semibold text-ink" data-audit="usual-sheet-title">Usual feeding{chosen ? ` · ${chosen.label}` : ''}</p>
+        <p className="font-dm-sans text-[20px] font-semibold text-ink" data-audit="usual-sheet-title">Usual feeding{who}</p>
         {pick && (
           <label className="block">
             <span className="font-dm-sans text-[16px] font-medium text-ink">Fed to</span>

@@ -100,7 +100,7 @@ export function UsualRow({ usual, title, words }: { usual: UsualView; title: str
 
 // ── One line that asks ───────────────────────────────────────────────────────
 
-export function UsualAsk({ line, kind, usuals }: { line: string; kind: 'head' | 'stalled' | 'quiet'; usuals: Pick<UsualView, 'lotId' | 'bales' | 'every'>[] }) {
+export function UsualAsk({ line, kind, usuals }: { line: string; kind: 'head' | 'stalled' | 'quiet'; usuals: (Pick<UsualView, 'lotId' | 'bales' | 'every'> & { label?: string | null })[] }) {
   const [answered, setAnswered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -121,7 +121,7 @@ export function UsualAsk({ line, kind, usuals }: { line: string; kind: 'head' | 
           : <Link href="/ranch/hay#usual" className={`${btn} inline-flex items-center justify-center border border-forest-green/25 text-forest-green`} data-audit="usual-change">Change</Link>}
       </div>
       {error && <p role="alert" className="mt-2 font-dm-sans text-[16px] font-medium text-warning">{error}</p>}
-      {editing && <UsualSheet open onClose={() => setEditing(false)} lotId={usuals[0].lotId} bales={usuals[0].bales} every={usuals[0].every} />}
+      {editing && <UsualSheet open onClose={() => setEditing(false)} lotId={usuals[0].lotId} label={usuals[0].label} bales={usuals[0].bales} every={usuals[0].every} />}
     </div>
   )
 }
@@ -129,7 +129,7 @@ export function UsualAsk({ line, kind, usuals }: { line: string; kind: 'head' | 
 // ── The hay page's own control ───────────────────────────────────────────────
 
 /** A usual on the hay page: its line is the control (tap → the form). */
-export function UsualLine({ usual, title, words }: { usual: Pick<UsualView, 'lotId' | 'bales' | 'every'>; title: string; words: string }) {
+export function UsualLine({ usual, title, words }: { usual: Pick<UsualView, 'lotId' | 'bales' | 'every' | 'label'>; title: string; words: string }) {
   const [open, setOpen] = useState(false)
   return (
     <li data-audit="usual-line" data-lot={usual.lotId ?? ''}>
@@ -137,7 +137,7 @@ export function UsualLine({ usual, title, words }: { usual: Pick<UsualView, 'lot
         <span className="min-w-0"><span className="font-semibold">{title}</span><span className="block text-[15px] text-secondary-ink">{words}</span></span>
         <span className="shrink-0 font-semibold text-brand underline underline-offset-2">Change</span>
       </button>
-      {open && <UsualSheet open onClose={() => setOpen(false)} lotId={usual.lotId} bales={usual.bales} every={usual.every} />}
+      {open && <UsualSheet open onClose={() => setOpen(false)} lotId={usual.lotId} label={usual.label} bales={usual.bales} every={usual.every} />}
     </li>
   )
 }

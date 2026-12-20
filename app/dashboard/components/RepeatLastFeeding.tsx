@@ -123,6 +123,6 @@ export default async function RepeatLastFeeding({ supabase, userId }: { supabase
     }
   })
   const asked = ledger ? usualAsk(ledger.usual, onHand?.bales ?? null) : null
-  const ask = asked ? { line: asked.line, kind: asked.kind, usuals: asked.usuals.map(u => ({ lotId: u.lotId, bales: u.bales, every: u.every })) } : null
+  const ask = asked ? { line: asked.line, kind: asked.kind, usuals: asked.usuals.map(u => ({ lotId: u.lotId, label: u.label, bales: u.bales, every: u.every })) } : null
   return <RepeatLastCard feedings={feedings} onHand={fedToday.length && onHand ? onHand.bales : null} about={onHand?.about ?? false} usuals={usuals} moreUsuals={Math.max(0, waiting.length - USUAL_ROWS)} ask={ask} />
 }
