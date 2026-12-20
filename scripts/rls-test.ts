@@ -666,8 +666,16 @@ async function copyChecks() {
   }
   const A = await userClient('A'), B = await userClient('B'), D = await userClient('D')
   const { data: dUser } = await D.auth.getUser()
+  // D is put on ranch A as a hand for this section and taken off after, the way the sections above do it.
+  const { error: dJoin } = await admin.from('ranch_members').insert({ ranch_id: a.ranchId, user_id: dUser.user?.id ?? '', role: 'member' })
   const { data: dRow } = await admin.from('ranch_members').select('role').eq('ranch_id', a.ranchId).eq('user_id', dUser.user?.id ?? '').maybeSingle()
   const dIsHand = (dRow as { role?: string } | null)?.role === 'member'
+  try {
+    await copyAsked()
+  } finally {
+    if (!dJoin) await admin.from('ranch_members').delete().eq('ranch_id', a.ranchId).eq('user_id', dUser.user?.id ?? '')
+  }
+  async function copyAsked() {
 
   // Identity first: the route is on BASE and hands ranch A's owner ranch A's own zip.
   const mine = await get(await tokenOf(A))
@@ -685,7 +693,7 @@ async function copyChecks() {
   // A hand on the same ranch.
   const hand = await get(await tokenOf(D))
   record('user D (member of A)', '71: a hand on the same ranch is refused — 403, "Only the ranch owner can get a copy.", and no zip', dIsHand && hand.status === 403 && !hand.copy && !/zip/.test(hand.type) && hand.said.includes('Only the ranch owner can get a copy.'),
-    dIsHand ? `→ ${hand.status} ${hand.said}` : 'D is not a member of ranch A at this point in the run — the refusal was not tested')
+    dIsHand ? `→ ${hand.status} ${hand.said}` : `D could not be put on ranch A as a hand (${dJoin?.message ?? 'no row'}) — the refusal was not tested`)
 
   // The other ranch's owner, naming ranch A every way a request can.
   const tb = await tokenOf(B)
@@ -714,6 +722,7 @@ async function copyChecks() {
   // One a minute, per ranch: A's second is refused; B's first (above) was not held up by A's.
   const again = await get(await tokenOf(A))
   record('user A (owner)', '71: a second copy inside the minute is refused for that ranch only — 429 "Your copy was just made. Try again in a minute."; ranch B\'s copy, asked for after ranch A\'s, was made', again.status === 429 && again.said.includes('Your copy was just made. Try again in a minute.') && swapped.status === 200, `→ ${again.status} ${again.said} · B → ${swapped.status}`)
+  }
 }
 
 async function activityChecks() {

@@ -49,7 +49,9 @@ export function openCopy(bytes: Uint8Array): OpenedCopy | { error: string } {
   try {
     const un = unzipSync(bytes)
     const order = Object.keys(un)
-    return { order, files: new Map(order.map(n => [n, strFromU8(un[n])])), bytes: bytes.length }
+    // Decoded with the mark KEPT: the usual decoder drops it, and the mark is one of the things being checked.
+    const keep = new TextDecoder('utf-8', { ignoreBOM: true })
+    return { order, files: new Map(order.map(n => [n, keep.decode(un[n])])), bytes: bytes.length }
   } catch (e) { return { error: `the zip would not open: ${e instanceof Error ? e.message : String(e)}` } }
 }
 
