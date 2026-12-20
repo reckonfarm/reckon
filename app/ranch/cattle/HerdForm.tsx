@@ -34,6 +34,7 @@ import { UNDO_HOLD_MS } from '@/app/dashboard/components/RepeatLastCard'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
 import { navigateTo } from '@/lib/standalone-nav'
 import { deleteWithUndo, callDelete, restoreFromTrash, showNotice } from '@/lib/undo'
+import { calvesAtSideLine, countsRow, latestTallyThisYear, shortOrOver, TALLY_CLASSES, type CountEntry } from '@/lib/cattle/counts'
 
 // Capture-first herd entry. The fast path is class → head → weight (+ lb/cwt); those four
 // make a valid lot, saved instantly. Frame / weaned / sale windows are pre-filled defaults
@@ -87,7 +88,10 @@ function agoLabel(iso: string): string {
   return m === 1 ? 'a month ago' : `${m} months ago`
 }
 
-export default function HerdForm({ initialLots, lastWork = {}, where = {}, purposeSupported = false, followed = [] }: { followed?: string[]; initialLots?: Lot[]; lastWork?: Record<string, LastWork>; where?: Record<string, BunchWhere>; purposeSupported?: boolean } = {}) {
+// Block 68: the Counts list opens ten at a time.
+const COUNTS_STEP = 10
+
+export default function HerdForm({ initialLots, lastWork = {}, where = {}, counts = {}, purposeSupported = false, followed = [] }: { followed?: string[]; initialLots?: Lot[]; lastWork?: Record<string, LastWork>; where?: Record<string, BunchWhere>; counts?: Record<string, CountEntry[]>; purposeSupported?: boolean } = {}) {
   const router = useRouter()
   const [lots, setLots] = useState<Lot[]>(initialLots ?? [])
   // Block 40: the bunches Markets prices. Following one from its row is a
@@ -151,6 +155,8 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, purpo
   // Block 15 (ruling 7): after a save the list does not jump to the top — the
   // row you touched is scrolled into view and lit for a moment.
   const [litId, setLitId] = useState<string | null>(null)
+  // Block 68: how many of a bunch's counts are showing (absent = the list is closed).
+  const [countsShown, setCountsShown] = useState<Record<string, number>>({})
   useEffect(() => {
     if (!litId) return
     const el = document.getElementById(`lot-${litId}`)
@@ -494,6 +500,10 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, purpo
 
   function renderRow(lot: Lot) {
     const work = lastWork[lot.id]
+    // Block 68: this bunch's standing counts and calf tallies, newest first, and the latest tally of this year.
+    const lotCounts = counts[lot.id] ?? []
+    const calves = latestTallyThisYear(lotCounts, lot.id)
+    const shown = countsShown[lot.id] ?? 0
     return (
       <RowActions key={lot.id} links={{
         label: `${lot.head_count.toLocaleString('en-US')} head · ${lotLabel(lot)}`,
@@ -513,6 +523,8 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, purpo
         extra: [
           { label: 'Feed', onSelect: () => openLogIt({ type: 'hay_fed', lot: lot.id }) },
           { label: 'Split', onSelect: () => openLogIt({ type: 'split', lot: lot.id }) },
+          // Block 68: the calf tally is recorded FROM a bunch of pairs — or of cows, for an outfit that never renamed them.
+          ...(TALLY_CLASSES.includes(lot.class) ? [{ label: 'Calves counted', onSelect: () => openLogIt({ type: 'calves_counted', lot: lot.id }) }] : []),
         ],
         del: { onSelect: () => removeLot(lot) },
       }}>
@@ -541,19 +553,47 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, purpo
                   : <span className="text-secondary-ink" data-audit="lot-where-day">, no date recorded</span>}
               </p>
             )}
-            {/* Block 14: the last count, one line, with the difference — and the
+            {/* Block 68: the calves at side, from the latest tally of this year. No tally this year, no line — never "0 calves". */}
+            {calves && <p className="mt-1 font-dm-sans text-[15px] text-ink" data-audit="lot-calves">{calvesAtSideLine(calves)}</p>}
+            {/* Block 14: the last count, one line, short or over — and the
                 one button when it differs. A count never changed this number;
                 this button does, through the same save as any edit. */}
             {work?.count && (
               <p className="mt-1 font-dm-sans text-[15px] text-ink" data-audit="lot-last-count">
-                Last count: <Link href={`/ranch/activity/${work.count.eventId}`} className="inline-flex min-h-[48px] items-center underline underline-offset-2"><span className="font-semibold">{work.count.counted.toLocaleString()} counted</span>{work.count.expected != null && <> · {work.count.expected.toLocaleString()} expected · {work.count.counted - work.count.expected === 0 ? 'same' : work.count.counted - work.count.expected > 0 ? `+${(work.count.counted - work.count.expected).toLocaleString()}` : `−${(work.count.expected - work.count.counted).toLocaleString()}`}</>}</Link>
+                Last count: <Link href={`/ranch/activity/${work.count.eventId}`} className="inline-flex min-h-[48px] items-center underline underline-offset-2"><span className="font-semibold">{work.count.counted.toLocaleString()} counted</span>{work.count.expected != null && <> · {shortOrOver(work.count.counted, work.count.expected)}</>}</Link>
                 <span className="text-secondary-ink"> · {agoLabel(work.count.ts)}</span>
                 {work.count.counted !== lot.head_count && (
                   <button type="button" disabled={status === 'saving'} onClick={() => void setHeadFromCount(lot, work.count!.counted)} className="ml-3 inline-flex min-h-[48px] items-center rounded-lg border border-forest-green/40 px-3 font-dm-sans text-[15px] font-semibold text-forest-green disabled:opacity-50" data-audit="lot-change-to-count">
-                    Change bunch to {work.count.counted.toLocaleString()}?
+                    Change bunch to {work.count.counted.toLocaleString()}
                   </button>
                 )}
               </p>
+            )}
+            {/* Block 68: Counts — every standing count and calf tally of this bunch, newest
+                first, ten at a time, each one tap from its own entry. Closed until asked for:
+                the line above is the answer, this is the record behind it. */}
+            {lotCounts.length > 0 && (
+              <div data-audit="lot-counts" data-open={shown > 0 ? 'true' : 'false'}>
+                <button type="button" aria-expanded={shown > 0} onClick={() => setCountsShown(m => ({ ...m, [lot.id]: shown > 0 ? 0 : COUNTS_STEP }))}
+                  className="inline-flex min-h-[48px] items-center font-dm-sans text-[16px] font-semibold text-forest-green underline underline-offset-2" data-audit="lot-counts-toggle">
+                  Counts
+                </button>
+                {shown > 0 && (
+                  <ul className="divide-y divide-rule border-y border-rule">
+                    {lotCounts.slice(0, shown).map(e => (
+                      <li key={e.id}>
+                        <Link href={`/ranch/activity/${e.id}`} className="flex min-h-[48px] items-center py-2 font-dm-sans text-[16px] leading-snug text-ink" data-audit="lot-count-row" data-kind={e.kind}>{countsRow(e)}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {shown > 0 && lotCounts.length > shown && (
+                  <button type="button" onClick={() => setCountsShown(m => ({ ...m, [lot.id]: shown + COUNTS_STEP }))}
+                    className="inline-flex min-h-[48px] items-center font-dm-sans text-[16px] font-semibold text-forest-green underline underline-offset-2" data-audit="lot-counts-more">
+                    {Math.min(COUNTS_STEP, lotCounts.length - shown)} more
+                  </button>
+                )}
+              </div>
             )}
             {work && (work.bales != null || work.what) && (
               <p className="mt-1 font-dm-sans text-[15px] text-secondary-ink" data-audit="lot-last-work">

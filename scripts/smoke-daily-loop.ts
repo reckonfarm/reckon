@@ -5160,35 +5160,35 @@ async function main() {
           await page.locator('[data-audit="record-save"]').first().click()
           return preview
         }
-        // Below: 274 → −1, and the change is offered.
+        // Below: 274 — one short — and the change is offered. (Block 68: the words are the notebook's, short or over.)
         const pv1 = await countOnce(274)
         const seq1 = await watchStates(page, 'Sent', 30_000, 'Counted 274 head')
         const strip1 = (await page.locator('[role="status"]').first().innerText().catch(() => '')).replace(/\s+/g, ' ')
         const offer1 = await page.locator('[data-audit="follow-up-take"]').count()
         const offer1Text = await text('[data-audit="follow-up-take"]')
         const headAfter1 = await headOf(lot14)
-        record('14: counting below expected — the sheet previews "274 counted · 275 expected · −1", the receipt says the same, and "Change bunch to 274?" is offered — the head count itself unmoved',
-          /274 counted · 275 expected · −1/.test(pv1) && seq1.includes('Sent') && /274 counted · 275 expected · −1/.test(strip1) && offer1 === 1 && /Change bunch to 274\?/.test(offer1Text) && headAfter1 === 275,
+        record('14/68: counting below what the bunch holds — the sheet previews "1 short of 275.", the receipt says the same, and "Change bunch to 274" is offered — the head count itself unmoved',
+          pv1 === '1 short of 275.' && seq1.includes('Sent') && /1 short of 275\./.test(strip1) && offer1 === 1 && offer1Text === 'Change bunch to 274' && headAfter1 === 275,
           `preview "${pv1.slice(0, 40)}" · strip "${strip1.slice(0, 70)}" · offer ${offer1} "${offer1Text}" · head ${headAfter1}`)
         // Ignore it. Count again, above: +1, still 275 stored — two rows, neither overwritten.
         const pv2 = await countOnce(276)
         await watchStates(page, 'Sent', 30_000, 'Counted 276 head')
         const { data: counts } = await admin.from('events').select('id, payload').eq('ranch_id', ranchId).eq('type', 'cattle_counted').eq('payload->>herd_lot_id', lot14).is('deleted_at', null).order('ts')
         const cs = (counts ?? []) as { payload: { counted?: number; expected?: number } }[]
-        record('14: counting above expected — +1 — and two counts in a row are two rows, both with the expected they saw; nothing overwrote',
-          /276 counted · 275 expected · \+1/.test(pv2) && cs.length === 2 && cs[0].payload.counted === 274 && cs[1].payload.counted === 276 && cs.every(c => c.payload.expected === 275) && (await headOf(lot14)) === 275,
+        record('14/68: counting above what the bunch holds — "1 over 275." — and two counts in a row are two rows, both with the head they saw; nothing overwrote',
+          pv2 === '1 over 275.' && cs.length === 2 && cs[0].payload.counted === 274 && cs[1].payload.counted === 276 && cs.every(c => c.payload.expected === 275) && (await headOf(lot14)) === 275,
           `preview "${pv2.slice(0, 40)}" · rows ${cs.length} [${cs.map(c => `${c.payload.counted}/${c.payload.expected}`).join(', ')}] · head ${await headOf(lot14)}`)
         // Equal: same, and nothing offered.
         const pv3 = await countOnce(275)
         await watchStates(page, 'Sent', 30_000, 'Counted 275 head')
         const offer3 = await page.locator('[data-audit="follow-up-take"]').count()
-        record('14: counting equal to expected — "same" — and no change is offered', /275 counted · 275 expected · same/.test(pv3) && offer3 === 0, `preview "${pv3.slice(0, 40)}" · offers ${offer3}`)
+        record('14/68: counting what the bunch holds — "275. Same as the bunch." — and no change is offered', pv3 === '275. Same as the bunch.' && offer3 === 0, `preview "${pv3.slice(0, 40)}" · offers ${offer3}`)
         // The bunch card: last count on one line, with the change button because the last count (275) equals… no: take the −1 path on the card.
         await page.goto('/ranch/cattle', { waitUntil: 'domcontentloaded' })
         const card = page.locator('[data-audit="lot-row"]').filter({ hasText: LOT14 })
         await card.waitFor({ timeout: 20_000 }).catch(() => {})
         const lastCount = (await card.locator('[data-audit="lot-last-count"]').innerText().catch(() => '')).replace(/\s+/g, ' ')
-        record('14: the bunch card shows the last count and how long ago, on one line', /Last count: 275 counted · 275 expected · same · today/.test(lastCount), `"${lastCount.slice(0, 80)}"`)
+        record('14: the bunch card shows the last count and how long ago, on one line', /^Last count: 275 counted · same as the bunch · today/.test(lastCount), `"${lastCount.slice(0, 80)}"`)
         // Take the change from a fresh count of 274: the card's button.
         await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
         await countOnce(274)
@@ -5197,7 +5197,7 @@ async function main() {
         await page.locator('[data-audit="follow-up-done"]').waitFor({ timeout: 15_000 }).catch(() => {})
         const changed = await headOf(lot14)
         const { count: setRows } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('type', 'head_count_set').eq('payload->>lot_id', lot14).eq('payload->>head_after', '274')
-        record('14: tapping "Change bunch to 274?" sets the bunch to 274 through its own save, with a head_count_set row', changed === 274 && (setRows ?? 0) >= 1, `head ${changed} · head_count_set rows ${setRows ?? 0}`)
+        record('14: tapping "Change bunch to 274" sets the bunch to 274 through its own save, with a head_count_set row', changed === 274 && (setRows ?? 0) >= 1, `head ${changed} · head_count_set rows ${setRows ?? 0}`)
 
         // New bunch mid-flow: from inside Feed hay's "Fed to", make one and land back with it picked.
         await recordControl(page).click()
@@ -5392,7 +5392,7 @@ async function main() {
     // and nothing of the first person survives into the second's session, with
     // or without a clean sign-out in between.
     await section('Block 5D, gate 6: sign out with a receipt open; sign in as another person', async () => {
-      const PRIVATE_KEYS = ['dryline_outbox_v1', 'manual_log_draft_v1', 'manual_log_last_lot', 'manual_log_last_place', 'dryline_hay_draft_v1', 'farmer_type', 'dryline_session_uid', 'dryline_tell_pk_draft_v1']
+      const PRIVATE_KEYS = ['dryline_outbox_v1', 'manual_log_draft_v1', 'manual_log_last_lot', 'manual_log_last_place', 'dryline_hay_draft_v1', 'farmer_type', 'dryline_session_uid', 'dryline_tell_pk_draft_v1', 'dryline_counts_v1']
       await page.goto(`/today?fips=${HOME_FIPS}`, { waitUntil: 'domcontentloaded' })
       await page.locator('[role="status"]').first().waitFor({ timeout: 15_000 }).catch(() => {})
       const beforeText = (await page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ')

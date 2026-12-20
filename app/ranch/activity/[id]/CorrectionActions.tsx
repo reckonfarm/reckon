@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { navigateTo } from '@/lib/standalone-nav'
 import { newEventId } from '@/lib/outbox'
 import { LIMITS, WATER_STATES, WATER_WORDS, waterLine } from '@/lib/manual-log'
+import { WORKINGS, WORKING_WORDS } from '@/lib/cattle/counts'
 import { warning } from '@/lib/brand-colors'
 import { forgetSynced } from '@/lib/outbox'
 import { deleteWithUndo, callDelete, restoreFromTrash } from '@/lib/undo'
@@ -55,13 +56,14 @@ function labelFor(e: Editable): string {
     case 'cattle_counted': return `Counted ${String(v.counted ?? '?')} head`
     case 'note': return 'Note'                       // Block 60
     case 'water_check': return e.line ?? waterLine(v.state)
+    case 'calves_counted': return e.line ?? 'Calves counted'   // Block 68
     default: return e.type.replace(/_/g, ' ')
   }
 }
 type RefKey = typeof REF_KEYS[number]
-const NUM_KEYS = ['bales', 'inches', 'count', 'head', 'counted'] as const
+const NUM_KEYS = ['bales', 'inches', 'count', 'head', 'counted', 'cows', 'heifer_calves', 'steer_calves'] as const
 type NumKey = typeof NUM_KEYS[number]
-type Draft = Record<RefKey | NumKey | 'what' | 'as_of' | 'date' | 'time' | 'reason' | 'note' | 'state', string>
+type Draft = Record<RefKey | NumKey | 'what' | 'as_of' | 'date' | 'time' | 'reason' | 'note' | 'state' | 'working', string>
 
 const inputCls = 'mt-1 block w-full min-h-[48px] rounded-lg border border-control-border bg-surface px-3 font-dm-sans text-[17px] text-ink disabled:opacity-70'
 const labelCls = 'block font-dm-sans text-[14px] font-medium text-secondary-ink'
@@ -84,6 +86,7 @@ function fromOriginal(event: Editable): Draft {
   const v = event.values, t = localParts(event.ts)
   return {
     bales: num(v.bales), inches: num(v.inches), count: num(v.count), head: num(v.head), counted: num(v.counted),
+    cows: num(v.cows), heifer_calves: num(v.heifer_calves), steer_calves: num(v.steer_calves), working: str(v.working),
     what: str(v.what), as_of: str(v.as_of), note: str(v.note), state: str(v.state),
     herd_lot_id: str(v.herd_lot_id), place_id: str(v.place_id), from_place_id: str(v.from_place_id), to_place_id: str(v.to_place_id),
     date: t.date, time: t.time, reason: '',
@@ -139,6 +142,11 @@ export default function CorrectionActions({ event, children }: { event: Editable
       case 'cattle_moved': numKey('head'); refKey('herd_lot_id'); refKey('from_place_id'); refKey('to_place_id'); break
       case 'cattle_worked': numKey('head'); if (draft.what.trim() && draft.what !== str(v.what)) p.what = draft.what; refKey('herd_lot_id'); refKey('place_id'); break
       case 'cattle_counted': numKey('counted'); refKey('herd_lot_id'); refKey('place_id'); break
+      // Block 68: a calf tally — the working, and the three numbers. Cows may be cleared (they are optional); the calves may not.
+      case 'calves_counted':
+        if (draft.working && draft.working !== str(v.working)) p.working = draft.working
+        if (draft.cows === '' ? v.cows != null : Number(draft.cows) !== v.cows) p.cows = draft.cows === '' ? null : Number(draft.cows)
+        numKey('heifer_calves'); numKey('steer_calves'); refKey('herd_lot_id'); refKey('place_id'); break
       // Block 60: a note's words may change but never go blank; a water check's short note may be cleared.
       case 'note': if (draft.note.trim() && draft.note.trim() !== str(v.note)) p.note = draft.note.trim(); refKey('herd_lot_id'); refKey('place_id'); break
       case 'water_check': if (draft.state !== str(v.state)) p.state = draft.state; if (draft.note.trim() !== str(v.note)) p.note = draft.note.trim(); refKey('place_id'); break
@@ -267,7 +275,15 @@ export default function CorrectionActions({ event, children }: { event: Editable
           {event.type === 'hay_inventory' && <label className={labelCls}>Counted as of<input name="as_of" type="date" value={draft.as_of} onChange={e => set('as_of', e.target.value)} className={inputCls} required /></label>}
           {(event.type === 'cattle_moved' || event.type === 'cattle_worked') && numInput('head', 'Head', LIMITS.head, { inputMode: 'numeric' })}
           {event.type === 'cattle_counted' && numInput('counted', 'Counted (head)', LIMITS.counted, { inputMode: 'numeric' })}
-          {(event.type === 'cattle_moved' || event.type === 'cattle_worked' || event.type === 'cattle_counted') && refSelect('herd_lot_id', 'Bunch', 'lot')}
+          {event.type === 'calves_counted' && <label className={labelCls}>Which working?
+            <Select name="working" value={draft.working} onChange={e => set('working', e.target.value)} className={inputCls} data-audit="correction-working">
+              {WORKINGS.map(w => <option key={w} value={w}>{WORKING_WORDS[w]}</option>)}
+            </Select>
+          </label>}
+          {event.type === 'calves_counted' && <label className={labelCls}>Cows<input name="cows" type="number" inputMode="numeric" min={LIMITS.counted.min} max={LIMITS.counted.max} value={draft.cows} onChange={e => set('cows', e.target.value)} className={inputCls} /></label>}
+          {event.type === 'calves_counted' && numInput('heifer_calves', 'Heifer calves', LIMITS.calves, { inputMode: 'numeric' })}
+          {event.type === 'calves_counted' && numInput('steer_calves', 'Steer calves', LIMITS.calves, { inputMode: 'numeric' })}
+          {(event.type === 'cattle_moved' || event.type === 'cattle_worked' || event.type === 'cattle_counted' || event.type === 'calves_counted') && refSelect('herd_lot_id', 'Bunch', 'lot')}
           {event.type === 'cattle_worked' && <label className={labelCls}>What was done<input name="what" type="text" maxLength={LIMITS.what.maxLen} value={draft.what} onChange={e => set('what', e.target.value)} className={inputCls} required /></label>}
           {event.type === 'note' && <label className={`${labelCls} sm:col-span-2`}>Note<textarea name="note" rows={3} maxLength={LIMITS.note.maxLen} value={draft.note} onChange={e => set('note', e.target.value)} className={`${inputCls} py-2`} required data-audit="correction-note" /></label>}
           {event.type === 'note' && refSelect('herd_lot_id', 'Bunch', 'lot')}

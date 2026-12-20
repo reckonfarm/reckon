@@ -5,6 +5,8 @@ import { explainOnHand, howLongWithheld, usualRateWords } from './hay/explain'
 import { getRainLedger } from './rain/queries'
 import { fmtDay, plural, ranchYearStart } from './jobs/format'
 import type { ManualEventType } from './manual-log'
+import { countsByLot } from './cattle/count-reads'
+import { comesUpDifferent, countReceipt, tallyReceipt } from './cattle/counts'
 
 // ─── Every log returns an answer (Block 2C) ───────────────────────────────────
 //
@@ -37,6 +39,8 @@ export async function consequenceFor(
   type: ManualEventType,
   payload: Record<string, unknown>,
   placeName: string | null,
+  /** Block 68: the entry itself, so a count's trail leaves that count out. */
+  self: { id?: string | null; ts?: string | null } = {},
 ): Promise<Consequence> {
   const lines: string[] = []
   const num = (k: string) => (typeof payload[k] === 'number' && Number.isFinite(payload[k] as number) ? (payload[k] as number) : null)
@@ -112,8 +116,11 @@ export async function consequenceFor(
         lines.push(`${head.toLocaleString()} head ${what || 'worked'}${at}`)
         return { lines }
       }
-      // Block 14: counted, expected, and the difference — the whole answer in
-      // one line. The bunch's stored number does NOT move here.
+      // Block 14: the count against what the bunch held. The bunch's stored
+      // number does NOT move here. Block 68: said in the notebook's words —
+      // short or over — and, when it is not what the bunch held, the last few
+      // counts of that bunch right under it, which is what a person checks
+      // before deciding to count again.
       case 'cattle_counted': {
         const counted = num('counted'), expected = num('expected')
         if (counted == null) return { lines }
@@ -123,20 +130,26 @@ export async function consequenceFor(
         if (payload.set_head === true && expected != null && expected !== counted) {
           return { lines: [`${expected.toLocaleString()} → ${counted.toLocaleString()}`] }
         }
-        lines.push(countLine(counted, expected))
-        return { lines }
+        const lotId = typeof payload.herd_lot_id === 'string' ? payload.herd_lot_id : ''
+        const me = { id: self.id ?? '', lotId, ts: self.ts ?? new Date().toISOString(), kind: 'count' as const, counted, held: expected }
+        // The trail is read only when it will be shown: a count that matches says one line.
+        const all = lotId && comesUpDifferent(counted, expected) ? (await countsByLot(supabase, [lotId]))[lotId] ?? [] : []
+        return { lines: countReceipt(all, me) }
+      }
+      // Block 68: the calf tally. Its own two lines, the earlier tally of the
+      // year if there is one, and — only when cows were counted and are not
+      // what the bunch holds — the count's own receipt after them.
+      case 'calves_counted': {
+        const heifers = num('heifer_calves'), steers = num('steer_calves')
+        const lotId = typeof payload.herd_lot_id === 'string' ? payload.herd_lot_id : ''
+        if (heifers == null || steers == null) return { lines }
+        const me = { id: self.id ?? '', lotId, ts: self.ts ?? new Date().toISOString(), kind: 'tally' as const, counted: num('cows'), held: num('expected'), heifers, steers }
+        const all = lotId ? (await countsByLot(supabase, [lotId]))[lotId] ?? [] : []
+        return { lines: tallyReceipt(all, me) }
       }
     }
   } catch {
     // The row is saved; a failed read of the ledgers costs the answer, not the entry.
   }
   return { lines }
-}
-
-/** "274 counted · 275 expected · −1" — the count, what the bunch said, the difference. */
-export function countLine(counted: number, expected: number | null): string {
-  if (expected == null) return `${counted.toLocaleString()} counted`
-  const d = counted - expected
-  const diff = d === 0 ? 'same' : d > 0 ? `+${d.toLocaleString()}` : `−${Math.abs(d).toLocaleString()}`
-  return `${counted.toLocaleString()} counted · ${expected.toLocaleString()} expected · ${diff}`
 }

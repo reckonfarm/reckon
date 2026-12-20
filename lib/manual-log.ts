@@ -7,6 +7,8 @@
 // payload, which always carries source:'manual' so readers can find these
 // rows without a schema change.
 
+import { isWorking, type Working } from './cattle/counts'
+
 export const MANUAL_EVENT_TYPES = [
   'rain',
   'hay_fed',
@@ -25,6 +27,9 @@ export const MANUAL_EVENT_TYPES = [
   // Block 66: a bunch's usual feeding did not happen that day. It carries the
   // bunch; the hay ledger reads that day as zero for it (lib/hay/usual).
   'feed_skipped',
+  // Block 68: the calf tally — heifer and steer calves counted at a working,
+  // against the cows. It carries the bunch and NEVER changes its head.
+  'calves_counted',
 ] as const
 export type ManualEventType = (typeof MANUAL_EVENT_TYPES)[number]
 
@@ -44,6 +49,7 @@ export const MANUAL_EVENT_LABELS: Record<ManualEventType, string> = {
   note: 'Note',
   water_check: 'Water',
   feed_skipped: 'Skipped feeding',
+  calves_counted: 'Calves counted',
 }
 
 export const MANUAL_SCHEMA_VERSION = 1
@@ -72,6 +78,7 @@ export const LIMITS = {
   waterNote: { maxLen: 80 },
   onHand: { min: 0, max: 100000 }, // 0 is honest ("stack's empty")
   counted: { min: 0, max: 20000 }, // 0 is honest ("counted the pen, nobody in it")
+  calves:  { min: 0, max: 20000 }, // 0 is honest ("no steer calves in this bunch") — but it must be typed
 } as const
 
 export type ManualPayload = {
@@ -98,6 +105,9 @@ export type ManualPayload = {
   | { note: string; herd_lot_id: string | null }
   // Block 60: a water check — place_id is required; a short note is optional.
   | { state: WaterState; note?: string }
+  // Block 68: a calf tally. `cows` is null when the cows were not counted;
+  // `expected` is what the bunch held when it landed (the route fills it).
+  | { herd_lot_id: string; working: Working; cows: number | null; heifer_calves: number; steer_calves: number; expected: number | null }
 )
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -120,6 +130,12 @@ function boundedNumber(v: unknown, name: string, min: number, max: number, integ
 }
 
 export class ValidationError extends Error {}
+
+// Block 68: the calf tally's refusals — said by the sheet first (a corral has
+// no signal to wait on) and by the route in the same words.
+export const TALLY_NEEDS_BUNCH = 'Pick the bunch the calves are in.'
+export const TALLY_NEEDS_WORKING = 'Tap Branding, Preconditioning or Other.'
+export const tallyNeeds = (which: 'heifer' | 'steer') => `Type the ${which} calves. Type 0 if there were none.`
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -223,6 +239,26 @@ export function buildManualPayload(type: ManualEventType, body: Record<string, u
         expected,
         herd_lot_id: lot,
         ...(body.set_head === true ? { set_head: true } : {}),
+      }
+    }
+    // Block 68: the calf tally. Heifer and steer calves are both needed — a
+    // blank is not a zero, so an absent number is refused here in the same
+    // words the sheet uses. Cows are optional. Nothing here names a head count
+    // to change: the tally moves no bunch.
+    case 'calves_counted': {
+      const lot = optionalUuid(body.herd_lot_id, 'herd_lot_id')
+      if (!lot) throw new ValidationError(TALLY_NEEDS_BUNCH)
+      if (!isWorking(body.working)) throw new ValidationError(TALLY_NEEDS_WORKING)
+      if (body.heifer_calves == null || body.heifer_calves === '') throw new ValidationError(tallyNeeds('heifer'))
+      if (body.steer_calves == null || body.steer_calves === '') throw new ValidationError(tallyNeeds('steer'))
+      return {
+        ...base,
+        herd_lot_id: lot,
+        working: body.working,
+        cows: body.cows == null || body.cows === '' ? null : boundedNumber(body.cows, 'cows', LIMITS.counted.min, LIMITS.counted.max, true),
+        heifer_calves: boundedNumber(body.heifer_calves, 'heifer calves', LIMITS.calves.min, LIMITS.calves.max, true),
+        steer_calves: boundedNumber(body.steer_calves, 'steer calves', LIMITS.calves.min, LIMITS.calves.max, true),
+        expected: body.expected == null ? null : boundedNumber(body.expected, 'expected', 0, LIMITS.head.max, true),
       }
     }
     // Block 66: the usual did not happen for this bunch on this day. No bales.

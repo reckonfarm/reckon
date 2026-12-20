@@ -7,6 +7,7 @@ import { ranchView } from '@/lib/ranch-view'
 import { getRanchLots, lotPurposeSupported } from '@/lib/herd-lots'
 import { readFollowed } from '@/lib/herd-follow'
 import { lastWorkByLot, whereByLot } from '@/lib/ranch-summary'
+import { countsByLot } from '@/lib/cattle/count-reads'
 import { listActivity, entriesToday } from '@/lib/activity'
 import { listWork } from '@/lib/jobs/work'
 import { placeRows } from '@/lib/places/rows'
@@ -62,11 +63,12 @@ export default async function RanchPage({ searchParams }: { searchParams: Promis
     listWork(supabase, { limit: 60 }).catch(() => []),
     placeRows(supabase).catch(() => ({ live: [], retired: [] })),
   ])
-  const [lastWork, where, purposeSupported, followed] = await Promise.all([
+  const [lastWork, where, purposeSupported, followed, counts] = await Promise.all([
     lastWorkByLot(supabase, lots.map(l => l.id)).catch(() => ({})),
     whereByLot(supabase, lots).catch(() => ({})),
     lotPurposeSupported(supabase).catch(() => false),
     readFollowed(supabase, user.id).catch(() => [] as string[]),
+    countsByLot(supabase, lots.map(l => l.id), { names: true }).catch(() => ({})),   // Block 68: each bunch's counts and calf tallies
   ])
   // Session 3b: the Ground tab IS the places page — the map, the ways to mark
   // ground, and the devices, which are at places. The separate pages went.
@@ -105,7 +107,7 @@ export default async function RanchPage({ searchParams }: { searchParams: Promis
           todayCount={todayCount}
           cattle={(
             <div data-audit="ranch-cattle">
-              <HerdForm initialLots={lots} lastWork={lastWork} where={where} purposeSupported={purposeSupported} followed={followed} />
+              <HerdForm initialLots={lots} lastWork={lastWork} where={where} counts={counts} purposeSupported={purposeSupported} followed={followed} />
             </div>
           )}
           ground={(

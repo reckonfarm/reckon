@@ -168,6 +168,8 @@ export async function copyChecks(d: Deps): Promise<void> {
       await step('deleted note', admin.from('events').insert(trashed))
       await step('formula note', admin.from('events').insert(ev('note', uid, 10, { place_id: placeId, note: FORMULA, herd_lot_id: lot })))
       await step('water', admin.from('events').insert(ev('water_check', uid, 5, { place_id: placeId, state: 'low' })))
+      // Block 68: a calf tally — its own kind, with its own four columns.
+      await step('calf tally', admin.from('events').insert(ev('calves_counted', hand, 4, { place_id: placeId, herd_lot_id: lot, working: 'branding', cows: 58, heifer_calves: 27, steer_calves: 29, expected: 60 })))
     }
     const seedErr = errs.join(' · ')
 
@@ -250,6 +252,17 @@ export async function copyChecks(d: Deps): Promise<void> {
       record('71 (c): a corrected record and a deleted record are both in the copy, marked the way README says — the old feeding does not count and points at the one that replaced it; the deleted note says when and who',
         !!copy && said && corrected && deleted,
         copy ? `README says how ${said} · old ${o ? `counts ${o.counts}, corrected_by ${o.corrected_by_id === fedNew ? 'the new one' : o.corrected_by_id || 'empty'}` : 'MISSING'} · new ${n ? `counts ${n.counts}, corrects ${n.corrects_id === fedOld ? 'the old one' : n.corrects_id || 'empty'}` : 'MISSING'} · deleted ${g ? `counts ${g.counts}, ${g.deleted_day || 'no day'}, by "${g.deleted_by}"` : 'MISSING'}` : cant)
+    }
+    {
+      // Block 68: the calf tally is a row in both sheets, kind "Calves counted", with its own four columns (README explains each — the check above).
+      const want = { kind: 'Calves counted', working: 'Branding', cows_counted: '58', heifer_calves: '27', steer_calves: '29' }
+      const rowIn = (name: string) => (copy ? csv(name).rows : []).filter(r => r.kind === want.kind)
+      const m = rowIn('cattle-moves.csv'), r = rowIn('record.csv')
+      const fits = (row: Record<string, string> | undefined) => !!row && row.working === want.working && row.cows_counted === want.cows_counted && row.heifer_calves === want.heifer_calves && row.steer_calves === want.steer_calves && row.counts === 'yes'
+      const others = copy ? csv('cattle-moves.csv').rows.filter(x => x.kind !== want.kind && (x.working || x.cows_counted || x.heifer_calves || x.steer_calves)).length : -1
+      record('68 (copy): a calf tally is one row in record.csv and one in cattle-moves.csv, kind "Calves counted", with working, cows_counted, heifer_calves and steer_calves filled — and those four empty on every other row',
+        !!copy && m.length === 1 && r.length === 1 && fits(m[0]) && fits(r[0]) && m[0].expected === '60' && r[0].number === '56' && r[0].unit === 'calves' && others === 0,
+        copy ? `cattle-moves ${m.length} row${m[0] ? ` (${m[0].working}, cows ${m[0].cows_counted}, heifers ${m[0].heifer_calves}, steers ${m[0].steer_calves}, bunch held ${m[0].expected})` : ''} · record ${r.length} row${r[0] ? ` (number ${r[0].number} ${r[0].unit}; "${(r[0].words ?? '').slice(0, 80)}")` : ''} · other rows with a tally column filled ${others}` : cant)
     }
     {
       const rain = copy ? csv('rain.csv').rows : []

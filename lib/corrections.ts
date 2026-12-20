@@ -96,7 +96,7 @@ async function insertSuperseding(
     .select(ACTIVITY_COLS)
     .single()
   const answer = async (): Promise<Consequence> => {
-    const c = await consequenceFor(supabase, original.type as ManualEventType, fields.payload, await placeNameOf(supabase, fields.payload.place_id))
+    const c = await consequenceFor(supabase, original.type as ManualEventType, fields.payload, await placeNameOf(supabase, fields.payload.place_id), { id: (data as { id?: string } | null)?.id ?? fields.id, ts: fields.ts })
     // The first line of a plain answer restates the number recorded; a void
     // reverses one, so its first line says so and the balance lines follow.
     return fields.voided ? { lines: ['Entry voided — it no longer counts', ...c.lines.slice(1)] } : { lines: ['Entry corrected', ...c.lines] }
@@ -125,7 +125,7 @@ async function alreadyLanded(supabase: SupabaseClient, original: string, body: R
   const row = data as ActivityRow | null
   if (!row) return null
   if (row.supersedes_event_id !== original) return { ok: false, status: 409, error: 'That id already names a different entry' }
-  const c = await consequenceFor(supabase, row.type as ManualEventType, row.payload, await placeNameOf(supabase, row.payload.place_id))
+  const c = await consequenceFor(supabase, row.type as ManualEventType, row.payload, await placeNameOf(supabase, row.payload.place_id), { id: row.id, ts: row.ts })
   return { ok: true, status: 200, event: row, duplicate: true, consequence: row.voided_at ? { lines: ['Entry voided — it no longer counts', ...c.lines.slice(1)] } : { lines: ['Entry corrected', ...c.lines] } }
 }
 

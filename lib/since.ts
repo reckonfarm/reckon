@@ -8,6 +8,7 @@ import { getRanchLots } from '@/lib/herd-lots'
 import { lotLabel, type Lot } from '@/lib/herd'
 import { moveLine, isPlacement, removedName, type MovedBunch } from '@/lib/move-line'
 import { fmtDay, plural } from '@/lib/jobs/format'
+import { tallyActivityLine } from '@/lib/cattle/counts'
 
 // ─── Block 29: what changed since you checked — ONE read, two readers ────────
 // The card on Today and the map's stepper read the same list: everything
@@ -46,7 +47,7 @@ export interface Since {
 }
 
 export const SHOW = 5
-const KIND: Record<string, ChangeKind> = { cattle_moved: 'move', hay_fed: 'feeding', rain: 'rain', cattle_worked: 'work', cattle_counted: 'count', bales_stacked: 'stack', hay_inventory: 'inventory', bunch_seen: 'sighting', note: 'note', water_check: 'water', feed_skipped: 'feeding', alert: 'alert' }
+const KIND: Record<string, ChangeKind> = { cattle_moved: 'move', hay_fed: 'feeding', rain: 'rain', cattle_worked: 'work', cattle_counted: 'count', bales_stacked: 'stack', hay_inventory: 'inventory', calves_counted: 'count', bunch_seen: 'sighting', note: 'note', water_check: 'water', feed_skipped: 'feeding', alert: 'alert' }
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const isoHoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
@@ -65,6 +66,7 @@ function what(r: Row, placeName: (id: unknown) => string | null, lotName: (id: u
     case 'cattle_moved': { const l = moveLine(num(p.head), bunch(p.herd_lot_id), placeName(p.from_place_id), placeName(p.to_place_id), isPlacement(p)); return l[0].toLowerCase() + l.slice(1) }
     case 'cattle_worked': { const h = num(p.head); const w = str(p.what); return `${w ?? 'worked'} ${h == null ? 'cattle' : `${h.toLocaleString()} head`}${suffix}` }
     case 'cattle_counted': { const c = num(p.counted); const l = lotName(p.herd_lot_id); return `counted ${c == null ? 'cattle' : `${c.toLocaleString()} head`}${l ? ` of ${l}` : ''}` }
+    case 'calves_counted': { const l = tallyActivityLine(p, lotName(p.herd_lot_id)); return l[0].toLowerCase() + l.slice(1) }   // Block 68
     case 'bunch_seen': { const l = lotName(p.herd_lot_id); return `saw ${l ?? 'cattle'}${suffix}` }   // Block 30
     case 'note': { const t = str(p.note); return t ? `noted: ${t}` : 'wrote a note' }   // Block 60
     case 'feed_skipped': { const to = lotName(p.herd_lot_id); return `skipped feeding${to ? ` ${to}` : ''}` }   // Block 66

@@ -42,7 +42,7 @@ export interface RanchMap {
   unplaced: { lotId: string; label: string; color: string }[]
 }
 
-const TYPE_WORDS: Record<string, string> = { hay_fed: 'Hay fed', bales_stacked: 'Bales stacked', hay_inventory: 'Hay counted', rain: 'Rain recorded', cattle_moved: 'Cattle moved', cattle_worked: 'Cattle worked', cattle_counted: 'Cattle counted', group_action: 'Cattle worked', note: 'Note written', water_check: 'Water checked' }
+const TYPE_WORDS: Record<string, string> = { hay_fed: 'Hay fed', bales_stacked: 'Bales stacked', hay_inventory: 'Hay counted', rain: 'Rain recorded', cattle_moved: 'Cattle moved', cattle_worked: 'Cattle worked', cattle_counted: 'Cattle counted', calves_counted: 'Calves counted', group_action: 'Cattle worked', note: 'Note written', water_check: 'Water checked' }
 
 export async function getRanchMap(supabase: SupabaseClient, userId: string): Promise<RanchMap | null> {
   const [{ live }, lots, activity] = await Promise.all([

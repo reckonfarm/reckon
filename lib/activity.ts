@@ -11,6 +11,7 @@ import { fmtDay, fmtTime, plural, dayKey, todayKey, RANCH_TZ } from './jobs/form
 import { live } from './ledger-effective'
 import { liveOnly } from './trash'
 import { droughtAlertLine } from './drought-words'
+import { calvesWords, countActivityLine, tallyActivityLine } from './cattle/counts'
 
 // ─── The activity record (Block 5A) ───────────────────────────────────────────
 // Everything a person recorded on the ranch, findable by stable id forever.
@@ -143,7 +144,8 @@ function describeBody(r: ActivityRow, names: Names): string {
     case 'feed_skipped': { const lot = names.lot(p.herd_lot_id); return `Skipped feeding${lot ? ` ${lot}` : ''}` }   // Block 66
     case 'cattle_moved': return moveLine(num(p.head), names.bunch(p.herd_lot_id), names.place(p.from_place_id), names.place(p.to_place_id), isPlacement(p))   // Block 25: the one move wording
     case 'cattle_worked': { const head = num(p.head); const what = str(p.what); const lot = names.lot(p.herd_lot_id); const who = (head == null ? 'cattle' : `${head.toLocaleString()} head`) + (lot ? ` of ${lot}` : ''); return `${what ? what[0].toUpperCase() + what.slice(1) : 'Worked'} ${who}${suffix}` }
-    case 'cattle_counted': { const c = num(p.counted); const e = num(p.expected); const lot = names.lot(p.herd_lot_id); return `Counted ${c == null ? 'cattle' : `${c.toLocaleString()} head`}${lot ? ` of ${lot}` : ''}${e != null && c != null ? ` · ${e.toLocaleString()} expected · ${c - e === 0 ? 'same' : c - e > 0 ? `+${c - e}` : `−${e - c}`}` : ''}${suffix}` }
+    case 'cattle_counted': return countActivityLine(num(p.counted), num(p.expected), names.lot(p.herd_lot_id), suffix)   // Block 68: short or over, the one wording
+    case 'calves_counted': return tallyActivityLine(p, names.lot(p.herd_lot_id))   // Block 68
     case 'hay_inventory': { const bales = num(p.bales); const asOf = str(p.as_of); const when = asOf ? ` as of ${fmtDay(`${asOf}T12:00:00-06:00`)}` : ''; return bales == null ? `Bales on hand counted${when}` : `${plural(bales, 'bale')} on hand${when}${suffix}` }
     case GROUP_ACTION_TYPE: {
       // One line, like every other row (8B.3). The full arithmetic is on the
@@ -179,6 +181,7 @@ export function quantityOf(r: ActivityRow): string | null {
     case 'hay_inventory': { const b = num(p.bales); return b == null ? null : `${plural(b, 'bale')} on hand` }
     case 'cattle_moved': case 'cattle_worked': { const h = num(p.head); return h == null ? null : `${h.toLocaleString()} head` }
     case 'cattle_counted': { const c = num(p.counted); return c == null ? null : `${c.toLocaleString()} head counted` }
+    case 'calves_counted': { const h = num(p.heifer_calves), st = num(p.steer_calves); return h == null || st == null ? null : calvesWords(h, st) }   // Block 68
     default: return null
   }
 }
