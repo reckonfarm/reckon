@@ -12,8 +12,9 @@
 // a void gone. Cutoffs are ranch days (America/Denver), never UTC.
 
 import { MAX_RUNOUT_DAYS, MIN_WINDOW_FEED_DAYS, NOT_ENOUGH_FEEDING, RATE_LOOKBACK_DAYS, recentFeeding, sinceCount, summarizeHay, type HayEntry } from '../lib/hay/queries'
-import { explainOnHand, hayNumber, howLongWithheld, seasonFeed } from '../lib/hay/explain'
+import { explainOnHand, hayNumber, howLongWithheld, seasonFeed, usualRateWords } from '../lib/hay/explain'
 import { LATE_DAYS, addDays, daysBetween, planToTurnout, worstStretch } from '../lib/hay/plan'
+import { NO_USUAL, USUAL_ASK_DAYS, USUAL_STOP_DAYS, readUsual, usualAsk, type UsualInput, type UsualLot, type UsualOk, type UsualRow } from '../lib/hay/usual'
 
 let failures = 0
 function check(name: string, pass: boolean, detail: string) {
@@ -429,6 +430,167 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
   check('65: inside the look-back the season is the ranch year — January and February count (10), December does not, a count is not a feeding',
     spring?.bales === 10 && spring.entries === 2 && spring.since === null, `${spring?.bales} bales · ${spring?.entries} feedings · since ${spring?.since}`)
   check('65: no feeding this season is no line at all', seasonFeed([today], NOW) === null && hayNumber(one.summary, [], NOW)!.fedThisSeason === null, 'null')
+}
+
+{
+  // ── Block 66: the usual. Set the feeding once; record only what changed. ──────
+  // PK's table. Count 700 on Dec 16 at 10:00. Usual 7 a day to Heavies, set Dec 16.
+  // Every read is at noon on the ranch (19:00Z in December).
+  const noon = (d: string) => new Date(`${d}T19:00:00Z`).getTime()
+  const H = 'lot-heavies', S = 'lot-second'
+  const LOTS: UsualLot[] = [{ id: H, label: 'Heavy cows', head: 300, goneOn: null }, { id: S, label: 'Yearlings', head: 80, goneOn: null }]
+  const C = count('c66', '2026-12-16', '2026-12-16T17:00:00Z', 700)
+  const U7: UsualRow = { id: 'u7', lotId: H, bales: 7, every: 1, from: '2026-12-16', setAt: '2026-12-16T17:05:00Z', headAt: 300 }
+  const ok = (d: string, heads: Record<string, number> = { [H]: 300 }): UsualOk => ({ id: `ok${d}`, ts: `${d}T18:00:00Z`, lotIds: [H], heads })
+  const rec = (d: string, n: number, lot: string | null = H) => fed(`r${d}${lot}`, `${d}T15:00:00Z`, n, { herd_lot_id: lot })
+  const read = (day: string, o: Partial<UsualInput> & { turnout?: string } = {}) => {
+    const now = noon(day)
+    const recorded = o.recorded ?? [C]
+    const usual = readUsual({ rows: o.rows ?? [U7], oks: o.oks ?? [], turnouts: o.turnouts ?? [], lots: o.lots ?? LOTS, recorded, skips: o.skips ?? [] }, now)
+    const entries = sinceCount(recorded), feeding = recentFeeding(recorded, now)
+    const summary = summarizeHay(entries, now, feeding, usual)
+    return { usual, summary, bales: summary.onHand!.bales, o: summary.onHand!, now, entries, feeding }
+  }
+  const table: string[] = []
+  const row = (name: string, want: number, got: number, extra = '') => { table.push(`  ${name.padEnd(78)} ${String(want).padStart(4)}  ${String(got).padStart(4)}${extra ? `  ${extra}` : ''}`); check(`66: ${name} → ${want}`, got === want, `on hand ${got}${extra ? ` · ${extra}` : ''}`) }
+
+  const a = read('2026-12-20')
+  row('read Dec 20, nothing recorded (17th, 18th, 19th)', 679, a.bales)
+  check('66: an assumed day is never a recorded one — nothing "fed", no entries, no rate window; the number says about',
+    a.o.fedSince.bales === 0 && a.o.fedSince.entries === 0 && a.summary.fed === null && a.summary.burnRate === null && a.o.byUsual.bales === 21 && a.o.byUsual.days === 3 && a.o.about === true,
+    `recorded ${a.o.fedSince.bales} in ${a.o.fedSince.entries} entries · by the usual ${a.o.byUsual.bales} on ${a.o.byUsual.days} days · about ${a.o.about}`)
+  check('66: first case run-out — 679 ÷ 7 = 97 days from Dec 20 = Mar 27, 2027, at the usual, no 5-of-14 gate',
+    !!a.summary.runOut.date && a.summary.runOut.daysLeft === 97 && a.summary.runOut.date === '2027-03-27' && a.summary.runOut.basis.byUsual === true && a.summary.runOut.basis.balesPerDay === 7,
+    a.summary.runOut.date ? `${a.summary.runOut.daysLeft} days → ${a.summary.runOut.date}` : `withheld ${a.summary.runOut.withheld}`)
+
+  // PK, Dec 19 — the run-out is whole days from the RANCH's own day, whatever the clock says elsewhere.
+  // 11:30 at night on Dec 20 at the ranch is Dec 21 in UTC, and 97 days on is past the spring time change.
+  {
+    const late = new Date('2026-12-21T06:30:00Z').getTime()
+    const u = readUsual({ rows: [U7], oks: [], turnouts: [], lots: LOTS, recorded: [C], skips: [] }, late)
+    const s = summarizeHay(sinceCount([C]), late, recentFeeding([C], late), u)
+    check('66: read at 11:30 at night on Dec 20 — still 679 ÷ 7 = 97 days from Dec 20 = Mar 27 (not the UTC day, not a day long past the time change)',
+      s.onHand!.bales === 679 && !!s.runOut.date && s.runOut.daysLeft === 97 && s.runOut.date === '2027-03-27',
+      s.runOut.date ? `${s.onHand!.bales} on hand · ${s.runOut.daysLeft} days → ${s.runOut.date}` : `withheld ${s.runOut.withheld}`)
+    // The same rule with no usual: 14 days at 7 recorded, read late at night.
+    const fourteen = Array.from({ length: 14 }, (_, i) => fed(`n${i}`, `${addDays('2026-12-07', i)}T15:00:00Z`, 7, { herd_lot_id: H }))
+    const rec14 = [count('cn', '2026-12-20', '2026-12-20T17:00:00Z', 679), ...fourteen]
+    const n = summarizeHay(sinceCount(rec14), late, recentFeeding(rec14, late))
+    check('66: the recorded rate follows the same rule — 679 ÷ 7 read at 11:30 at night on Dec 20 = Mar 27',
+      !!n.runOut.date && n.runOut.daysLeft === 97 && n.runOut.date === '2027-03-27', n.runOut.date ? `${n.runOut.daysLeft} days → ${n.runOut.date}` : `withheld ${n.runOut.withheld}`)
+  }
+  // PK, Dec 19 — a mixed ranch. Heavies on a usual of 7; Yearlings have no usual and are fed 2 a day by hand.
+  {
+    const other = (days: number, from: string) => Array.from({ length: days }, (_, i) => rec(addDays(from, i), 2, S))
+    const m14 = read('2026-12-20', { recorded: [C, ...other(14, '2026-12-07')] })
+    const r14 = m14.summary.runOut
+    check('66 (mixed ranch): a usual of 7 plus a bunch with no usual fed 2 a day for 14 days runs out at 9 a day, and the line says both parts',
+      !!r14.date && r14.basis.balesPerDay === 9 && r14.basis.added?.balesPerDay === 2 && r14.basis.added.usualPerDay === 7 && r14.basis.daysWithEntries === 14 && r14.daysLeft === Math.floor(m14.bales / 9) && r14.date === addDays('2026-12-20', r14.daysLeft)
+        && usualRateWords(r14.basis).words === 'the usual 7.0 plus 2.0 recorded for other feeding (fed on 14 of the last 14 days)',
+      r14.date ? `${m14.bales} ÷ ${r14.basis.balesPerDay} = ${r14.daysLeft} days → ${r14.date} · "${usualRateWords(r14.basis).words}"` : `withheld ${r14.withheld}`)
+    const m3 = read('2026-12-20', { recorded: [C, ...other(3, '2026-12-17')] })
+    const r3 = m3.summary.runOut
+    check('66 (mixed ranch): the same with only 3 feeding days runs out at 7 — the usual stands alone and the line says "the usual"',
+      !!r3.date && r3.basis.balesPerDay === 7 && !r3.basis.added && r3.daysLeft === Math.floor(m3.bales / 7) && usualRateWords(r3.basis).alone && usualRateWords(r3.basis).words === 'the usual',
+      r3.date ? `${m3.bales} ÷ ${r3.basis.balesPerDay} = ${r3.daysLeft} days → ${r3.date} · "${usualRateWords(r3.basis).words}"` : `withheld ${r3.withheld}`)
+    // A feeding recorded FOR the bunch on the usual stood in for its usual day: never added on top.
+    const twice = read('2026-12-20', { recorded: [C, ...Array.from({ length: 14 }, (_, i) => rec(addDays('2026-12-07', i), 9, H))] })
+    check('66 (mixed ranch): 14 days recorded for the bunch ON the usual add nothing — the rate is 7, never 7 + 9',
+      !!twice.summary.runOut.date && twice.summary.runOut.basis.balesPerDay === 7 && !twice.summary.runOut.basis.added, twice.summary.runOut.date ? `${twice.summary.runOut.basis.balesPerDay} a day` : 'withheld')
+    // No-bunch feeding is "other" unless there is a no-bunch usual.
+    const loose = Array.from({ length: 14 }, (_, i) => rec(addDays('2026-12-07', i), 2, null))
+    const UN: UsualRow = { id: 'un', lotId: null, bales: 3, every: 1, from: '2026-12-16', setAt: '2026-12-16T17:06:00Z', headAt: null }
+    const a1 = read('2026-12-20', { recorded: [C, ...loose] }).summary.runOut, a2 = read('2026-12-20', { recorded: [C, ...loose], rows: [U7, UN] }).summary.runOut
+    check('66 (mixed ranch): feeding with no bunch is added (9) unless a no-bunch usual speaks for it (7 + 3 = 10, nothing added)',
+      !!a1.date && a1.basis.balesPerDay === 9 && !!a2.date && a2.basis.balesPerDay === 10 && !a2.basis.added, `${a1.date ? a1.basis.balesPerDay : 'withheld'} · ${a2.date ? a2.basis.balesPerDay : 'withheld'}`)
+  }
+
+  const nine = read('2026-12-20', { recorded: [C, rec('2026-12-18', 9)] })
+  row('9 recorded on the 18th', 677, nine.bales)
+  check('66: the line says where the number came from', explainOnHand(nine.o).equation === '700 counted Dec 16 − 14 by the usual − 9 recorded = about 677' && explainOnHand(nine.o).balance === 'about 677 bales on hand', explainOnHand(nine.o).equation)
+  const nineSkip = read('2026-12-20', { recorded: [C, rec('2026-12-18', 9)], skips: [{ lotId: H, ts: '2026-12-19T15:00:00Z' }] })
+  row('and the 19th skipped', 684, nineSkip.bales)
+
+  const R = count('c66b', '2026-12-20', '2026-12-20T20:00:00Z', 680)
+  row('recount 680 on Dec 20 at 13:00, read Dec 21', 680, read('2026-12-21', { recorded: [C, R] }).bales)
+  row('same, read Dec 22', 673, read('2026-12-22', { recorded: [C, R] }).bales)
+  const U8: UsualRow = { id: 'u8', lotId: H, bales: 8, every: 1, from: '2026-12-22', setAt: '2026-12-22T15:00:00Z', headAt: 300 }
+  row('usual changes to 8 from Dec 22, read Dec 24', 657, read('2026-12-24', { recorded: [C, R], rows: [U7, U8] }).bales)
+  row('delete the 9 on the 18th (before the recount, 19th skipped)', 686, read('2026-12-20', { skips: [{ lotId: H, ts: '2026-12-19T15:00:00Z' }] }).bales)
+
+  const U2: UsualRow = { id: 'u2', lotId: S, bales: 2, every: 1, from: '2026-12-16', setAt: '2026-12-16T17:06:00Z', headAt: 80 }
+  const two = read('2026-12-20', { rows: [U7, U2], recorded: [C, rec('2026-12-18', 9)] })
+  const second18 = two.usual.days.filter(e => e.herd_lot_id === S && e.ts.startsWith('2026-12-18'))
+  row('a second bunch on 2 a day; the 18th changed for Heavies only', 671, two.bales, `the second bunch eats ${second18[0]?.bales ?? 0} on the 18th`)
+  check('66: the second bunch still eats 2 that day, and Heavies has no assumed day on the 18th', second18.length === 1 && second18[0].bales === 2 && !two.usual.days.some(e => e.herd_lot_id === H && e.ts.startsWith('2026-12-18')), `${second18.length} assumed for the second bunch on the 18th`)
+
+  const UEO: UsualRow = { id: 'ueo', lotId: H, bales: 7, every: 2, from: '2026-12-17', setAt: '2026-12-16T17:05:00Z', headAt: 300 }
+  row('every other day from Dec 17, read Dec 20, nothing recorded (17th and 19th)', 686, read('2026-12-20', { rows: [UEO] }).bales)
+
+  // No usual at all: the summary is the one this harness has locked above, key for key.
+  {
+    const now = noon('2026-12-20'), all = [C, rec('2026-12-17', 7), rec('2026-12-18', 9), rec('2026-12-19', 7)]
+    const none = readUsual({ rows: [], oks: [ok('2026-12-18')], turnouts: ['2026-12-19'], lots: LOTS, recorded: all, skips: [{ lotId: H, ts: '2026-12-19T15:00:00Z' }] }, now)
+    const entries = sinceCount(all), feeding = recentFeeding(all, now)
+    const withIt = summarizeHay(entries, now, feeding, none), without = summarizeHay(entries, now, feeding)
+    const same = (x: typeof withIt) => JSON.stringify({ ...x, onHand: x.onHand && { bales: x.onHand.bales, baseline: x.onHand.baseline, stackedSince: x.onHand.stackedSince, fedSince: x.onHand.fedSince } })
+    const p1 = planToTurnout({ turnout: '2027-05-15', onHand: withIt.onHand, feeding, usual: none }, now), p0 = planToTurnout({ turnout: '2027-05-15', onHand: without.onHand, feeding }, now)
+    check('66: no usual at all — the summary, the run-out verdict and the turnout plan are unchanged to the bale (and the equation is the old one)',
+      none === NO_USUAL && same(withIt) === same(without) && withIt.onHand!.bales === 677 && withIt.onHand!.about === false && withIt.onHand!.byUsual.bales === 0 && JSON.stringify(p1) === JSON.stringify(p0) && /\+ 0 added − 23 fed = 677 bales on hand$/.test(explainOnHand(withIt.onHand!).equation),
+      `on hand ${withIt.onHand!.bales} · about ${withIt.onHand!.about} · run-out ${withIt.runOut.date ?? withIt.runOut.withheld} · "${explainOnHand(withIt.onHand!).equation}"`)
+    row('no usual at all (7, 9 and 7 recorded)', 677, withIt.onHand!.bales, 'every other number in this harness ran with no usual')
+  }
+
+  const quiet = read('2026-01-10'.replace('2026', '2027'))
+  row('nobody touches it, read Jan 10', 602, quiet.bales, `as of ${quiet.o.stalledAsOf} · run-out ${quiet.summary.runOut.date ?? quiet.summary.runOut.withheld}`)
+  const ask = usualAsk(quiet.usual, quiet.bales)
+  check(`66: after ${USUAL_STOP_DAYS} quiet days the number stops and says so — "602 on Dec 30. Still feeding 7 to Heavy cows?" — and no run-out date shows`,
+    quiet.o.stalledAsOf === '2026-12-30' && !quiet.summary.runOut.date && quiet.summary.runOut.withheld === 'usual_unanswered' && howLongWithheld(quiet.summary.runOut) === null && ask?.kind === 'stalled' && ask.line === '602 on Dec 30. Still feeding 7 to Heavy cows?',
+    `stopped ${quiet.o.stalledAsOf} · ${quiet.summary.runOut.date ?? quiet.summary.runOut.withheld} · "${ask?.line}"`)
+  const d23 = usualAsk(read('2026-12-23').usual, 0), d24 = usualAsk(read('2026-12-24').usual, 0)
+  check(`66: after ${USUAL_ASK_DAYS} quiet days Today asks one line; on the seventh it does not`, d23 === null && d24?.kind === 'quiet' && d24.line === 'Still feeding 7 to Heavy cows?' && read('2026-12-24').bales === 651, `Dec 23: ${d23?.line ?? 'nothing'} · Dec 24: "${d24?.line}"`)
+  const several = usualAsk(read('2026-12-24', { rows: [U7, U2] }).usual, 0)
+  check('66: several quiet usuals are one line for the whole ranch', several?.line === 'Still feeding the usual to 2 bunches?' && several.usuals.length === 2, `"${several?.line}"`)
+
+  const answered = read('2027-01-10', { oks: [ok('2027-01-10')] })
+  row('then "Still right" on Jan 10 (Dec 17 through Jan 9)', 532, answered.bales, `run-out ${answered.summary.runOut.date ?? answered.summary.runOut.withheld}`)
+  check('66: "Still right" fills the gap, brings the run-out back, and is never a feeding', answered.o.stalledAsOf === null && !!answered.summary.runOut.date && answered.o.fedSince.entries === 0 && usualAsk(answered.usual, 532) === null, `stalled ${answered.o.stalledAsOf} · ${answered.summary.runOut.date}`)
+
+  const U5: UsualRow = { id: 'u5', lotId: H, bales: 5, every: 1, from: '2026-12-27', setAt: '2027-01-06T16:00:00Z', headAt: 300 }
+  const oks = [ok('2026-12-23'), ok('2026-12-30')]
+  row('"Still right" Dec 23 and Dec 30; on Jan 6 changed to 5 starting Dec 27', 580, read('2027-01-06', { rows: [U7, U5], oks }).bales)
+  row('same, but 7 was RECORDED on Dec 28', 578, read('2027-01-06', { rows: [U7, U5], oks, recorded: [C, rec('2026-12-28', 7)] }).bales)
+
+  const out = read('2026-12-23', { turnouts: ['2026-12-20'] })
+  row('turnout set for Dec 20, read Dec 23 (the 17th, 18th, 19th, then it ends)', 679, out.bales, `${out.usual.live.length} usual in force`)
+  check('66: after turnout no usual is in force — nothing is asked, and the run-out is the recorded-feeding verdict again', out.usual.live.length === 0 && usualAsk(out.usual, 679) === null && out.summary.runOut.withheld === 'not_enough_feeding' && out.o.about === true, `${out.summary.runOut.date ?? out.summary.runOut.withheld}`)
+
+  const fewer = read('2026-12-20', { lots: [{ ...LOTS[0], head: 220 }, LOTS[1]] })
+  const headAsk = usualAsk(fewer.usual, fewer.bales)
+  const once = usualAsk(read('2026-12-20', { lots: [{ ...LOTS[0], head: 220 }, LOTS[1]], oks: [ok('2026-12-20', { [H]: 220 })] }).usual, 679)
+  row('head set from 300 to 220 (the number does not move)', 679, fewer.bales, `Today asks "${headAsk?.line}"`)
+  check('66: a changed head moves nothing, Today asks once, and "Still right" is the end of it', headAsk?.kind === 'head' && headAsk.line === 'Heavy cows went from 300 to 220 head. Still 7 bales?' && fewer.usual.live[0].bales === 7 && once === null, `"${headAsk?.line}" · after Still right: ${once?.line ?? 'nothing'}`)
+
+  // The edges the table does not name.
+  const extra = read('2026-12-20', { recorded: [C, rec('2026-12-18', 9, null)] })
+  check('66: a feeding recorded with no bunch is extra beside a bunch\'s usual — "700 counted Dec 16 − 21 by the usual − 9 recorded = about 670"', extra.bales === 670 && explainOnHand(extra.o).equation === '700 counted Dec 16 − 21 by the usual − 9 recorded = about 670', explainOnHand(extra.o).equation)
+  const UN: UsualRow = { id: 'un', lotId: null, bales: 7, every: 1, from: '2026-12-16', setAt: '2026-12-16T17:05:00Z', headAt: null }
+  check('66: the same feeding replaces a no-bunch usual for its day', read('2026-12-20', { rows: [UN], recorded: [C, rec('2026-12-18', 9, null)] }).bales === 677, `on hand ${read('2026-12-20', { rows: [UN], recorded: [C, rec('2026-12-18', 9, null)] }).bales}`)
+  check('66: today is never filled — a read on the day it was set moves nothing', read('2026-12-16').bales === 700 && read('2026-12-17').bales === 700 && read('2026-12-18').bales === 693, `Dec 16 ${read('2026-12-16').bales} · Dec 17 ${read('2026-12-17').bales} · Dec 18 ${read('2026-12-18').bales}`)
+  const gone = read('2026-12-23', { lots: [{ ...LOTS[0], head: 0, goneOn: '2026-12-20' }, LOTS[1]] })
+  check('66: a bunch that is gone ends its own usual on that day', gone.bales === 679 && gone.usual.live.length === 0, `on hand ${gone.bales} · ${gone.usual.live.length} in force`)
+  const STOP: UsualRow = { id: 'ustop', lotId: H, bales: 0, every: 1, from: '2026-12-19', setAt: '2026-12-19T15:00:00Z', headAt: 300 }
+  check('66: stopping it ends it on a day', read('2026-12-23', { rows: [U7, STOP] }).bales === 686 && read('2026-12-23', { rows: [U7, STOP] }).usual.live.length === 0, `on hand ${read('2026-12-23', { rows: [U7, STOP] }).bales}`)
+  const fedSame = read('2026-12-20', { recorded: [C, rec('2026-12-17', 7), rec('2026-12-18', 7), fed('again', '2026-12-18T22:00:00Z', 2, { herd_lot_id: H })] })
+  check('66: Fed records the usual and Feed again adds to the day — recorded 16, by the usual 7', fedSame.bales === 677 && fedSame.o.fedSince.bales === 16 && fedSame.o.byUsual.bales === 7, `on hand ${fedSame.bales} · recorded ${fedSame.o.fedSince.bales} · by the usual ${fedSame.o.byUsual.bales}`)
+  const plan = planToTurnout({ turnout: '2027-05-15', onHand: a.o, feeding: a.feeding, usual: a.usual }, a.now)
+  check('66: the turnout plan reads the same list; shorter than fourteen days it plans at the usual and says so', !plan.withheld && plan.atUsual === true && plan.rate.balesPerDay === 7 && plan.thin === false && plan.expected.needed === 7 * daysBetween('2026-12-20', '2027-05-15'), plan.withheld ? plan.withheld : `at the usual ${plan.atUsual} · ${plan.rate.balesPerDay}/day · ${plan.expected.needed} needed`)
+  const long = read('2027-01-06', { oks: [ok('2026-12-23'), ok('2026-12-30')], recorded: [C, rec('2026-12-28', 20)] })
+  const longPlan = planToTurnout({ turnout: '2027-05-15', onHand: long.o, feeding: long.feeding, usual: long.usual }, long.now)
+  check('66: with fourteen days in the list the plan is his heaviest fourteen — assumed days and the recorded 20 together', !longPlan.withheld && !longPlan.atUsual && longPlan.rate.full && longPlan.rate.bales === 13 * 7 + 20, longPlan.withheld ? longPlan.withheld : `${longPlan.rate.bales} bales in the heaviest 14 days`)
+
+  console.log('\nBlock 66 — the table as it came out (want · got):')
+  for (const t of table) console.log(t)
 }
 
 console.log(failures === 0 ? '\nhay-ledger-harness: all checks pass' : `\nhay-ledger-harness: ${failures} FAILED`)

@@ -46,7 +46,7 @@ export interface Since {
 }
 
 export const SHOW = 5
-const KIND: Record<string, ChangeKind> = { cattle_moved: 'move', hay_fed: 'feeding', rain: 'rain', cattle_worked: 'work', cattle_counted: 'count', bales_stacked: 'stack', hay_inventory: 'inventory', bunch_seen: 'sighting', note: 'note', water_check: 'water', alert: 'alert' }
+const KIND: Record<string, ChangeKind> = { cattle_moved: 'move', hay_fed: 'feeding', rain: 'rain', cattle_worked: 'work', cattle_counted: 'count', bales_stacked: 'stack', hay_inventory: 'inventory', bunch_seen: 'sighting', note: 'note', water_check: 'water', feed_skipped: 'feeding', alert: 'alert' }
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const isoHoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
@@ -67,6 +67,7 @@ function what(r: Row, placeName: (id: unknown) => string | null, lotName: (id: u
     case 'cattle_counted': { const c = num(p.counted); const l = lotName(p.herd_lot_id); return `counted ${c == null ? 'cattle' : `${c.toLocaleString()} head`}${l ? ` of ${l}` : ''}` }
     case 'bunch_seen': { const l = lotName(p.herd_lot_id); return `saw ${l ?? 'cattle'}${suffix}` }   // Block 30
     case 'note': { const t = str(p.note); return t ? `noted: ${t}` : 'wrote a note' }   // Block 60
+    case 'feed_skipped': { const to = lotName(p.herd_lot_id); return `skipped feeding${to ? ` ${to}` : ''}` }   // Block 66
     case 'water_check': return `checked water${suffix} — ${isWaterState(p.state) ? WATER_WORDS[p.state] : 'checked'}`   // Block 60
     case 'alert': { const county = str(p.county_name); return `LFP alert${county ? ` for ${county}` : ''}` }
     default: return r.type.replace(/_/g, ' ')

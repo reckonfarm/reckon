@@ -31,6 +31,10 @@ export interface UndoItem {
   expiresAt: number
   state: 'shown' | 'undoing' | 'undone' | 'failed' | 'said'
   error?: string
+  /** Block 66: the strip's first word when the thing undone was not a delete — "Skipped". Left out, it says "Deleted". */
+  verb?: string
+  /** …and the word once it is undone. Left out, "Put back". */
+  undoneVerb?: string
 }
 
 let current: UndoItem | null = null
@@ -40,9 +44,9 @@ let timer: ReturnType<typeof setTimeout> | null = null
 function emit() { for (const l of listeners) l() }
 
 /** Show the strip for one deleted thing. */
-export function offerUndo(label: string, undo: UndoItem['undo'], after?: string | null): string {
+export function offerUndo(label: string, undo: UndoItem['undo'], after?: string | null, words?: { verb: string; undoneVerb: string }): string {
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-  current = { id, label, undo, after: after ?? null, expiresAt: Date.now() + UNDO_MS, state: 'shown' }
+  current = { id, label, undo, after: after ?? null, expiresAt: Date.now() + UNDO_MS, state: 'shown', ...(words ?? {}) }
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => { if (current?.id === id) { current = null; emit() } }, UNDO_MS)
   emit()

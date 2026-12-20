@@ -22,6 +22,9 @@ export const MANUAL_EVENT_TYPES = [
   // Block 60: the water at one place — OK, low, dry or frozen. A tank sensor
   // writes this same type later: place, state, and its own source.
   'water_check',
+  // Block 66: a bunch's usual feeding did not happen that day. It carries the
+  // bunch; the hay ledger reads that day as zero for it (lib/hay/usual).
+  'feed_skipped',
 ] as const
 export type ManualEventType = (typeof MANUAL_EVENT_TYPES)[number]
 
@@ -40,6 +43,7 @@ export const MANUAL_EVENT_LABELS: Record<ManualEventType, string> = {
   bunch_seen: 'Seen',
   note: 'Note',
   water_check: 'Water',
+  feed_skipped: 'Skipped feeding',
 }
 
 export const MANUAL_SCHEMA_VERSION = 1
@@ -88,6 +92,8 @@ export type ManualPayload = {
   | { counted: number; expected: number | null; herd_lot_id: string }
   // Block 30: a sighting — which bunch was SEEN at place_id. Never a move.
   | { herd_lot_id: string }
+  // Block 66: a skipped feeding — the bunch whose usual did not happen (null: the usual with no bunch).
+  | { herd_lot_id: string | null }
   // Block 60: a note — the words, and a bunch only if one was picked.
   | { note: string; herd_lot_id: string | null }
   // Block 60: a water check — place_id is required; a short note is optional.
@@ -219,6 +225,9 @@ export function buildManualPayload(type: ManualEventType, body: Record<string, u
         ...(body.set_head === true ? { set_head: true } : {}),
       }
     }
+    // Block 66: the usual did not happen for this bunch on this day. No bales.
+    case 'feed_skipped':
+      return { ...base, herd_lot_id: optionalUuid(body.herd_lot_id, 'herd_lot_id') }
     // A counted baseline: "N bales on hand as of D". The hay ledger
     // (lib/hay/queries) takes the most recent count as the starting point
     // for hay on hand — the only way that number is ever computed.

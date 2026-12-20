@@ -1276,6 +1276,114 @@ async function turnoutChecks() {
   record('anonymous', '9: a signed-out reader is turned away from the turnout date', anon.status === 401, `${anon.status}`)
 }
 
+// ── Block 66 — /api/ranch/usual, the usual feeding ───────────────────────────
+// A usual is a plan stored as events rows of its own types (usual_feeding,
+// usual_ok) and a skipped feeding is a manual record (feed_skipped). No
+// migration: these prove the new types land on the writer's ranch under 043,
+// that the other ranch can neither read nor steer them, and that ranch A's
+// usual moves ranch A's hay and nobody else's.
+async function usualChecks() {
+  const a = fx.A!, b = fx.B!
+  const A = await userClient('A')
+  const B = await userClient('B')
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Denver' })
+  const made: string[] = []
+
+  // A count three days back, so the usual has days to fill (written as A, the way the sheet writes it).
+  const counted = await api(A, '/api/log', { type: 'hay_inventory', bales: 700, as_of: day(-3), ts: new Date(Date.now() - 3 * 86_400_000).toISOString() })
+  const countId = String(((counted.json.event ?? {}) as { id?: string }).id ?? '')
+  if (countId) made.push(countId)
+
+  const id = randomUUID()
+  const set = await api(A, '/api/ranch/usual', { id, action: 'set', herd_lot_id: a.lotId, bales: 7, every: 1, from: day(-3) })
+  const setId = String(((set.json.event ?? {}) as { id?: string }).id ?? '')
+  record('user A (owner)', '66: the isolation suite can reach /api/ranch/usual — a Bearer token is accepted and a usual is kept, with no migration',
+    set.status === 201 && setId === id, `${set.status} · ${setId ? 'kept' : `NO ROW — ${String(set.json.error ?? '').slice(0, 80)}`}`)
+  if (!setId) { for (const m of made) await admin.from('events').delete().eq('id', m); return }
+  made.push(setId)
+
+  const { data: row } = await admin.from('events').select('ranch_id, user_id, type, payload').eq('id', setId).maybeSingle()
+  const r = row as { ranch_id: string | null; user_id: string; type: string; payload: Record<string, unknown> } | null
+  record('user A (owner)', '66: the usual lands on the writer\'s own ranch, under its own type, carrying the bunch and its head — never on the record as work',
+    !!r && r.ranch_id === a.ranchId && r.user_id === a.userId && r.type === 'usual_feeding' && r.payload.herd_lot_id === a.lotId && r.payload.bales === 7 && typeof r.payload.head_at === 'number',
+    `ranch ${r?.ranch_id === a.ranchId ? 'A' : String(r?.ranch_id)} · type ${r?.type} · head_at ${String(r?.payload.head_at)}`)
+
+  const again = await api(A, '/api/ranch/usual', { id, action: 'set', herd_lot_id: a.lotId, bales: 7, every: 1, from: day(-3) })
+  const { count: copies } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', a.ranchId).eq('type', 'usual_feeding')
+  record('user A (owner)', '66: the same id sent twice is one usual — a phone that retries never makes a second',
+    again.status === 200 && again.json.duplicate === true && copies === 1, `${again.status} · duplicate ${String(again.json.duplicate)} · ${copies} row(s)`)
+
+  // The hay reads it: two filled days (the count's own day and today are never filled).
+  const aHay = await api(A, '/api/ranch/hay-on-hand', null, 'GET')
+  const aUsual = await api(A, '/api/ranch/usual', null, 'GET')
+  const aList = (aUsual.json.usuals ?? []) as { herd_lot_id?: string; bales?: number }[]
+  record('user A (owner)', '66: ranch A\'s hay reads its usual — 700 counted three days ago, 7 a day, reads about 686 today',
+    aHay.status === 200 && aHay.json.bales === 686 && aHay.json.about === true && aList.length === 1 && aList[0].herd_lot_id === a.lotId && aList[0].bales === 7,
+    `${aHay.status} · on hand ${String(aHay.json.bales)} · about ${String(aHay.json.about)} · ${aList.length} usual in force`)
+
+  // B cannot read it — through the API, the table, or its own hay number.
+  const bUsual = await api(B, '/api/ranch/usual', null, 'GET')
+  const bSees = await B.from('events').select('id').in('type', ['usual_feeding', 'usual_ok', 'feed_skipped']).eq('ranch_id', a.ranchId)
+  const bHayBefore = await api(B, '/api/ranch/hay-on-hand', null, 'GET')
+  record('user B (other ranch)', '66: ranch A\'s usual does not appear in ranch B\'s answer, nor through the table underneath it',
+    bUsual.status === 200 && ((bUsual.json.usuals ?? []) as unknown[]).length === 0 && (bSees.data ?? []).length === 0,
+    `${bUsual.status} · B sees ${((bUsual.json.usuals ?? []) as unknown[]).length} usual(s) · ${(bSees.data ?? []).length} row(s) through the table`)
+
+  // B cannot set a usual for A's bunch, answer "Still right" for it, or skip its feeding.
+  const bSet = await api(B, '/api/ranch/usual', { action: 'set', herd_lot_id: a.lotId, bales: 99, every: 1, from: day(0) })
+  const bOk = await api(B, '/api/ranch/usual', { action: 'ok', herd_lot_ids: [a.lotId] })
+  const bDirect = await B.from('events').insert({ user_id: b.userId, ranch_id: a.ranchId, device_id: null, type: 'usual_feeding', ts: new Date().toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, herd_lot_id: a.lotId, bales: 99, every: 1, from: day(-3) } }).select('id')
+  const { count: onA } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', a.ranchId).in('type', ['usual_feeding', 'usual_ok'])
+  const aHayAfterB = await api(A, '/api/ranch/hay-on-hand', null, 'GET')
+  record('user B (other ranch)', '66: B cannot set, answer or write a usual for ranch A\'s bunch — refused in words by the route and outright by the table, and A\'s hay does not move',
+    bSet.status === 400 && bOk.status === 400 && /not on your ranch/i.test(String(bSet.json.error ?? '')) && !!bDirect.error && onA === 1 && aHayAfterB.json.bales === 686,
+    `set ${bSet.status} · ok ${bOk.status} · direct insert ${bDirect.error ? 'refused' : 'LANDED'} · ${onA} usual row(s) on A · A reads ${String(aHayAfterB.json.bales)}`)
+
+  // B's own usual lands on B and moves nothing on A.
+  const bOwn = await api(B, '/api/ranch/usual', { action: 'set', herd_lot_id: b.lotId, bales: 3, every: 2, from: day(0) })
+  const bOwnId = String(((bOwn.json.event ?? {}) as { id?: string }).id ?? '')
+  if (bOwnId) made.push(bOwnId)
+  const { data: bRow } = bOwnId ? await admin.from('events').select('ranch_id').eq('id', bOwnId).maybeSingle() : { data: null }
+  const aHayAfterOwn = await api(A, '/api/ranch/hay-on-hand', null, 'GET')
+  const bHayAfter = await api(B, '/api/ranch/hay-on-hand', null, 'GET')
+  record('user B (other ranch)', '66: B setting its own usual lands on B, and neither ranch\'s hay number moves for the other\'s',
+    bOwn.status === 201 && (bRow as { ranch_id?: string } | null)?.ranch_id === b.ranchId && aHayAfterOwn.json.bales === 686 && bHayAfter.json.bales === bHayBefore.json.bales,
+    `${bOwn.status} · landed on ${(bRow as { ranch_id?: string } | null)?.ranch_id === b.ranchId ? 'B' : 'ELSEWHERE'} · A ${String(aHayAfterOwn.json.bales)} · B ${String(bHayAfter.json.bales)} (was ${String(bHayBefore.json.bales)})`)
+
+  // A skip is a record: yesterday reads zero for the bunch, and it carries the bunch.
+  const skip = await api(A, '/api/log', { type: 'feed_skipped', herd_lot_id: a.lotId, ts: new Date(Date.now() - 86_400_000).toISOString() })
+  const skipId = String(((skip.json.event ?? {}) as { id?: string }).id ?? '')
+  if (skipId) made.push(skipId)
+  const aHaySkip = await api(A, '/api/ranch/hay-on-hand', null, 'GET')
+  record('user A (owner)', '66: a skipped feeding is a record of its own type carrying the bunch, and that day reads zero — 686 becomes 693',
+    skip.status === 201 && aHaySkip.json.bales === 693, `${skip.status} · on hand ${String(aHaySkip.json.bales)}`)
+
+  // "Still right" is kept with who and when, and is never a feeding.
+  const ok = await api(A, '/api/ranch/usual', { action: 'ok', herd_lot_ids: [a.lotId] })
+  const okId = String(((ok.json.event ?? {}) as { id?: string }).id ?? '')
+  if (okId) made.push(okId)
+  const { data: okRow } = okId ? await admin.from('events').select('type, user_id, ranch_id').eq('id', okId).maybeSingle() : { data: null }
+  const { count: feedings } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', a.ranchId).eq('type', 'hay_fed').gte('ts', new Date(Date.now() - 4 * 86_400_000).toISOString())
+  const o = okRow as { type?: string; user_id?: string; ranch_id?: string } | null
+  record('user A (owner)', '66: "Still right" is kept with who and when on ranch A, and makes no feeding',
+    ok.status === 201 && o?.type === 'usual_ok' && o.user_id === a.userId && o.ranch_id === a.ranchId && (feedings ?? 0) === 0, `${ok.status} · type ${o?.type} · ${feedings ?? 0} feeding(s) made`)
+
+  // Refusals are sentences, never a 500 and never a row.
+  const early = await api(A, '/api/ranch/usual', { action: 'set', herd_lot_id: a.lotId, bales: 7, every: 1, from: day(-30) })
+  const later = await api(A, '/api/ranch/usual', { action: 'set', herd_lot_id: a.lotId, bales: 7, every: 1, from: day(5) })
+  const often = await api(A, '/api/ranch/usual', { action: 'set', herd_lot_id: a.lotId, bales: 7, every: 9, from: day(0) })
+  const none = await api(A, '/api/ranch/usual', { action: 'set', herd_lot_id: a.lotId, bales: 0, every: 1, from: day(0) })
+  record('user A (owner)', '66: a start before the last hay count, a start still ahead, a made-up "how often" and zero bales are each refused with a sentence',
+    [early, later, often, none].every(x => x.status === 400 && typeof x.json.error === 'string' && String(x.json.error).length > 10) && /counted/i.test(String(early.json.error)),
+    `before the count ${early.status} · ahead ${later.status} · every ${often.status} · zero ${none.status} · "${String(early.json.error ?? '').slice(0, 70)}"`)
+
+  const anon = await fetch(`${BASE}/api/ranch/usual`, { headers: process.env.VERCEL_BYPASS ? { 'x-vercel-protection-bypass': process.env.VERCEL_BYPASS } : {} })
+  record('anonymous', '66: a signed-out reader is turned away from the usual', anon.status === 401, `${anon.status}`)
+
+  // Leave both ranches as they were found: every row this made, and nothing else.
+  for (const m of made) await admin.from('events').delete().eq('id', m)
+}
+
 async function placesChecks() {
   const a = fx.A!, b = fx.B!
   const A = await userClient('A')
@@ -1823,6 +1931,7 @@ async function main() {
     await activityChecks()      // Block 5A — the record's routes, ranch-scoped in the route
     await correctionChecks()    // Block 5B — needs migration 054 (skips without it)
     await placesChecks()        // Places slice 1 — needs migration 056 (route checks skip without it)
+    await usualChecks()         // Block 66 — /api/ranch/usual; BEFORE the turnout checks, whose date would end a usual
     await turnoutChecks()       // Block 9 — /api/ranch/turnout, an events row inheriting 043
     await groupActionChecks()   // Block 10 — the group action; needs 063 (skips without it)
     await countChecks()          // Block 14 — counts and bunches; needs 069 (skips without it)

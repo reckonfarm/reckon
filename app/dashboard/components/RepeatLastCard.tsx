@@ -8,6 +8,7 @@ import { isSignInRequired } from '@/lib/sign-in-sheet'
 import { openLogIt } from './LogIt'
 import SaveStatus from './SaveStatus'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
+import { UsualAsk, UsualRow, type UsualView } from './UsualFeeding'
 
 // ─── Repeat a feeding (Block 2B · Block 33) — the ten-second path ─────────────
 // Most feedings are yesterday's feeding. The server component hands in the
@@ -41,7 +42,7 @@ export interface LastFeeding {
 // then the bales, the bunch, the place and (on the first row) what is on hand.
 // The lines are one link to the entry; the main button says Feed again. A
 // feeding from another day is the row exactly as it was.
-function RepeatRow({ last, onHand, eyebrow }: { last: LastFeeding; onHand: number | null; eyebrow: string | null }) {
+function RepeatRow({ last, onHand, about, eyebrow }: { last: LastFeeding; onHand: number | null; about: boolean; eyebrow: string | null }) {
   const [madeId, setMadeId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const items = useOutbox()
@@ -76,7 +77,7 @@ function RepeatRow({ last, onHand, eyebrow }: { last: LastFeeding; onHand: numbe
           </p>
           {(last.placeName || onHand != null) && (
             <p className="mt-1 font-dm-sans text-[16px] text-ink">
-              {last.placeName}{last.placeName && onHand != null ? ' · ' : ''}{onHand != null && <span data-audit="fed-today-on-hand"><span className="font-semibold tabular-nums">{onHand.toLocaleString('en-US')}</span> {onHand === 1 ? 'bale' : 'bales'} on hand</span>}
+              {last.placeName}{last.placeName && onHand != null ? ' · ' : ''}{onHand != null && <span data-audit="fed-today-on-hand">{about && 'about '}<span className="font-semibold tabular-nums">{onHand.toLocaleString('en-US')}</span> {onHand === 1 ? 'bale' : 'bales'} on hand</span>}
             </p>
           )}
         </Link>
@@ -119,17 +120,34 @@ function RepeatRow({ last, onHand, eyebrow }: { last: LastFeeding; onHand: numbe
   )
 }
 
-export default function RepeatLastCard({ feedings, onHand = null }: { feedings: LastFeeding[]; onHand?: number | null }) {
-  if (feedings.length === 0) return null
+/** Block 66: a usual's row, with the words the server worked out for it. */
+export interface UsualRowProps { usual: UsualView; title: string; words: string }
+export interface UsualAskProps { line: string; kind: 'head' | 'stalled' | 'quiet'; usuals: Pick<UsualView, 'lotId' | 'bales' | 'every' | 'label'>[] }
+
+export default function RepeatLastCard({ feedings, onHand = null, about = false, usuals = [], moreUsuals = 0, ask = null }: {
+  feedings: LastFeeding[]; onHand?: number | null; about?: boolean
+  /** Block 66 (ruling 3): the bunches on a usual that nobody has recorded today — at most three. */
+  usuals?: UsualRowProps[]
+  /** How many more are on a usual than the three shown. */
+  moreUsuals?: number
+  /** The one line Today asks, if any. */
+  ask?: UsualAskProps | null
+}) {
+  if (feedings.length === 0 && usuals.length === 0 && !ask) return null
   return (
-    <Card shadow="soft" className="p-4 sm:p-5">
+    <Card shadow="soft" className="p-4 sm:p-5" data-audit="feeding-card">
       {/* Block 60 (PK): the small label is each row's own — "Fed today" over a feeding from today,
           "Repeat last feeding" over one from an earlier day. Said once per run of rows, not on every row. */}
       <div className="divide-y divide-forest-green/10">
+        {ask && <UsualAsk key={`ask-${ask.line}`} line={ask.line} kind={ask.kind} usuals={ask.usuals} />}
+        {usuals.map(u => <UsualRow key={`usual-${u.usual.lotId ?? 'none'}`} usual={u.usual} title={u.title} words={u.words} />)}
+        {moreUsuals > 0 && (
+          <p className="py-1"><Link href="/ranch/hay#usual" className="inline-flex min-h-[48px] items-center font-dm-sans text-[17px] font-semibold text-brand underline underline-offset-2" data-audit="usual-all">All feeding</Link></p>
+        )}
         {feedings.map((f, i) => {
           const word = f.fedToday ? 'Fed today' : 'Repeat last feeding'
           const before = i > 0 ? (feedings[i - 1].fedToday ? 'Fed today' : 'Repeat last feeding') : null
-          return <RepeatRow key={f.id} last={f} onHand={i === 0 && f.fedToday ? onHand : null} eyebrow={word !== before ? word : null} />
+          return <RepeatRow key={f.id} last={f} onHand={i === 0 && f.fedToday ? onHand : null} about={about} eyebrow={word !== before ? word : null} />
         })}
       </div>
     </Card>

@@ -33,10 +33,10 @@ export default function UndoStrip() {
       <div className="pointer-events-auto mx-auto max-w-2xl overflow-hidden rounded-lg bg-ink text-cream shadow-lg" role="status" aria-live="polite" data-audit="undo-strip" data-state={item.state} onClick={item.state !== 'shown' && item.state !== 'undoing' ? dismissUndo : undefined}>
         <div className="flex items-center gap-3 px-4 py-2">
           <p className="min-w-0 flex-1 font-dm-sans text-[17px] leading-snug">
-            {item.state === 'undone' ? <><span className="font-semibold">Put back</span> · {item.label}</>
+            {item.state === 'undone' ? <><span className="font-semibold">{item.undoneVerb ?? 'Put back'}</span> · {item.label}</>
               : item.state === 'failed' ? <span className="font-semibold">{item.error ?? 'It could not be put back.'}</span>
               : item.state === 'said' ? <span className="font-semibold" data-audit="strip-said">{item.error}</span>
-              : <><span className="font-semibold">Deleted</span> · {item.label}</>}
+              : <><span className="font-semibold" data-audit="undo-verb">{item.verb ?? 'Deleted'}</span> · {item.label}</>}
           </p>
           {item.state === 'shown' && (
             <button type="button" onClick={() => void runUndo()} className="min-h-[56px] shrink-0 rounded-lg bg-cream px-5 font-dm-sans text-[17px] font-semibold text-ink" data-audit="undo-button">

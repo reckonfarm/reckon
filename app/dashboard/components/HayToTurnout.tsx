@@ -49,10 +49,12 @@ function Frame({ children }: { children: React.ReactNode }) {
 // Block 58: this run-out day is a WORST CASE and reads as one — the rate and
 // the dates it was measured over sit in the same line as the date, so it is
 // never mistaken for the recent-rate answer the hay card gives.
-function line(s: Scenario, lead: string, onHand: number, rate: Stretch): string {
-  const head = `${lead} · ${plural(s.days, 'day')} · ${s.needed.toLocaleString()} needed · ${onHand.toLocaleString()} on hand`
+function line(s: Scenario, lead: string, onHand: number, rate: Stretch, about = false, atUsual = false): string {
+  const head = `${lead} · ${plural(s.days, 'day')} · ${s.needed.toLocaleString()} needed · ${about ? 'about ' : ''}${onHand.toLocaleString()} on hand`
   if (s.reaches) return `${head} — reaches it with ${plural(s.spare, 'bale')} to spare.`
-  const basis = `${fmtRate(rate.balesPerDay)} bales/day, ${rate.full ? `your heaviest ${WORST_WINDOW_DAYS} days` : 'everything fed so far'}, ${shortDay(rate.from)}–${shortDay(rate.to)}`
+  const basis = atUsual
+    ? `${fmtRate(rate.balesPerDay)} bales/day, the usual`
+    : `${fmtRate(rate.balesPerDay)} bales/day, ${rate.full ? `your heaviest ${WORST_WINDOW_DAYS} days` : 'everything fed so far'}, ${shortDay(rate.from)}–${shortDay(rate.to)}`
   return `${head} — ${plural(s.short, 'bale')} short. At ${basis}, you would run out around ${ranchDay(s.runShort!)}.`
 }
 
@@ -91,20 +93,24 @@ export default function HayToTurnout({ plan, turnout }: {
   }
 
   const { rate, expected, late, onHand, feedDays, thin } = plan
-  const rateLine = rate.full
+  const about = plan.about === true, atUsual = plan.atUsual === true
+  // Block 66: shorter than fourteen days of feeding (recorded or by the usual) → planned at the usual, and it says so.
+  const rateLine = atUsual
+    ? `Planned at ${fmtRate(rate.balesPerDay)} bales/day — the usual. There are not yet ${WORST_WINDOW_DAYS} days of feeding to find your heaviest.`
+    : rate.full
     ? `Planned at ${fmtRate(rate.balesPerDay)} bales/day — your heaviest ${WORST_WINDOW_DAYS} days so far, ${shortDay(rate.from)}–${shortDay(rate.to)}.`
     : `Planned at ${fmtRate(rate.balesPerDay)} bales/day — everything you have fed, over ${plural(rate.days, 'day')}. That is not yet a full ${WORST_WINDOW_DAYS} days, so it is not a worst case.`
 
   return (
     <Frame>
-      <p className="mt-1 font-dm-sans text-[16px] text-ink" data-audit="turnout-rate" data-full={rate.full ? 'true' : 'false'}>
+      <p className="mt-1 font-dm-sans text-[16px] text-ink" data-audit="turnout-rate" data-full={rate.full ? 'true' : 'false'} data-at-usual={atUsual ? 'true' : 'false'}>
         {rateLine}
       </p>
       <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="turnout-expected" data-reaches={expected.reaches ? 'true' : 'false'}>
-        {line(expected, `Turnout ${ranchDay(expected.date)}`, onHand, rate)}
+        {line(expected, `Turnout ${ranchDay(expected.date)}`, onHand, rate, about, atUsual)}
       </p>
       <p className="mt-1.5 font-dm-sans text-[16px] text-ink" data-audit="turnout-late" data-reaches={late.reaches ? 'true' : 'false'}>
-        {line(late, `Three weeks late (${ranchDay(late.date)})`, onHand, rate)}
+        {line(late, `Three weeks late (${ranchDay(late.date)})`, onHand, rate, about, atUsual)}
       </p>
       {thin && (
         <p className="mt-2 font-dm-sans text-[14px] text-ink" data-audit="turnout-thin">

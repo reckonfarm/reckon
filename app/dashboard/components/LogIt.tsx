@@ -85,6 +85,8 @@ export interface Draft {
   // Block 60: a note's words (and a water check's short note), and the water's answer.
   note?: string
   water?: string
+  // Block 66 (ruling 3): opened by "Changed" on a usual's row — the box is the day's total, and the receipt offers the usual.
+  usualChange?: boolean
   // Block 15 (ruling 2): a refused record being FIXED — the sheet re-saves
   // under this same outbox id, replacing the refused item in place.
   outboxId?: string
@@ -173,6 +175,7 @@ const TILE_VERB: Record<SheetType, string> = {
   bunch_seen: 'Seen here',   // Block 30: one tap on the place sheet; never in the picker
   note: 'Note',
   water_check: 'Water',
+  feed_skipped: 'Skipped feeding',   // Block 66: one tap on Today's row; never in the picker
 }
 const SAVE_LABEL: Record<SheetType, string> = {
   preg_check: 'Record preg check',
@@ -187,6 +190,7 @@ const SAVE_LABEL: Record<SheetType, string> = {
   bunch_seen: 'Record sighting',
   note: 'Save note',
   water_check: 'Save water check',
+  feed_skipped: 'Record skipped feeding',
 }
 // 6G: the entries that can name a bunch. Feed always could; a move and cattle work now can, optionally.
 const LOT_TYPES: readonly SheetType[] = ['hay_fed', 'cattle_moved', 'cattle_worked', 'cattle_counted', 'preg_check', 'split']
@@ -377,6 +381,7 @@ function describe(
     case 'split': return `Split · ${n} head${lot ? ` from ${lot}` : ''}`
     case 'note': return `Note: ${what}`                 // Block 60: `what` carries the words
     case 'water_check': return `${waterLine(what)}${at}`   // … and here the state
+    case 'feed_skipped': return `Skipped feeding${lot ? ` ${lot}` : ''}`   // Block 66 (never opened from the sheet)
   }
 }
 
@@ -419,6 +424,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   // before it does it. null = not fetched or no counted baseline; the sentence
   // shortens rather than inventing a previous number.
   const [onHandNow, setOnHandNow] = useState<number | null>(null)
+  const [onHandAbout, setOnHandAbout] = useState(false)   // Block 66: the number has days the usual filled in it
   const [what, setWhat] = useState('')
   const [place, setPlace] = useState<PlaceSlot>(EMPTY_SLOT)
   // Session 2: the pasture under the phone's fix when an action was picked — the
@@ -434,6 +440,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   const [when, setWhen] = useState('')      // '' = now
   const [editWhen, setEditWhen] = useState(false)
   const [asOf, setAsOf] = useState('')      // hay_inventory: 'YYYY-MM-DD', '' = today
+  const [usualChange, setUsualChange] = useState(false)   // Block 66: "Changed" on a usual's row
   const [note, setNote] = useState('')      // hay_fed, behind More · Block 60: a note's words, a water check's short note
   const [water, setWater] = useState<WaterState | ''>('')   // Block 60
   // The chosen type, readable from a load that started before it was chosen.
@@ -455,7 +462,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     eventId.current = null
     setOpen(false); setType(null); setError(null)
     setN1(''); setWhat(''); setPlace(EMPTY_SLOT); setFromPlace(EMPTY_SLOT); setToPlace(EMPTY_SLOT); setWhen(''); setEditWhen(false); setAsOf(''); setHereId(null)
-    setLots(null); setLot(''); setLotsError(false); setNote(''); setWater(''); setStock(EMPTY_SLOT)
+    setLots(null); setLot(''); setLotsError(false); setNote(''); setWater(''); setStock(EMPTY_SLOT); setUsualChange(false)
     setPcChecked(''); setPcOpen(''); setSplit(true); setSplitName(''); setSplitClass(''); setFixingId(null); setNewBunch(false)
     placeChosen.current = false
     if (!keepDraft) writeDraft(null)
@@ -466,7 +473,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   // from Repeat last / a place page).
   const applyDraft = useCallback((d: Draft, andOpen: boolean) => {
     setType(d.type)
-    setN1(d.n1 ?? ''); setWhat(d.what ?? '')
+    setN1(d.n1 ?? ''); setWhat(d.what ?? ''); setUsualChange(d.usualChange === true)
     setPlace(d.place ? { id: d.place, newName: null } : EMPTY_SLOT)
     placeChosen.current = !!d.place   // a draft that names a place (Record here, Adjust first) chose it
     setFromPlace(d.fromPlace ? { id: d.fromPlace, newName: null } : EMPTY_SLOT)
@@ -519,8 +526,9 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       lot, when: editWhen ? when : undefined, asOf,
       checked: pcChecked, open: pcOpen, split, splitName, splitClass: splitClass || undefined, leaving, outboxId: fixingId ?? undefined,
       ...(PLAIN_TYPES.includes(type) ? { note, water: water || undefined } : {}),
+      ...(usualChange ? { usualChange: true } : {}),
     })
-  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId, note, water])
+  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId, note, water, usualChange])
 
   const openSheet = () => {
     if (!sheet) { openLogIt({ type: null }); return }   // a launcher alone asks the mounted sheet
@@ -643,7 +651,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     let alive = true
     fetch('/api/ranch/hay-on-hand')
       .then(r => (r.ok ? r.json() : null))
-      .then(j => { if (alive && j && typeof j.bales === 'number') setOnHandNow(j.bales) })
+      .then(j => { if (alive && j && typeof j.bales === 'number') { setOnHandNow(j.bales); setOnHandAbout(j.about === true) } })
       .catch(() => { /* a courtesy sentence, never a gate */ })
     return () => { alive = false }
   }, [type])
@@ -771,7 +779,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       if (when) body.ts = new Date(when).toISOString()
       switch (type) {
         case 'rain':          body.inches = num; body.place_id = placeId; break
-        case 'hay_fed':       body.bales = num; body.herd_lot_id = lot || null; body.place_id = placeId; if (note.trim()) body.note = note.trim(); { const sid = await resolveSlot(stock, setStock); if (sid) body.stock_place_id = sid } break
+        case 'hay_fed':       body.bales = num; body.herd_lot_id = lot || null; body.place_id = placeId; if (usualChange) body.usual_changed = true; if (note.trim()) body.note = note.trim(); { const sid = await resolveSlot(stock, setStock); if (sid) body.stock_place_id = sid } break
         case 'bales_stacked': body.count = num; body.place_id = placeId; break
         case 'cattle_moved':
           // Block 25: a move names its bunch. The route refuses without one in
@@ -825,7 +833,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {placeField()}
   </>)
   if (type === 'hay_fed') fields = (<>
-    <NumberField label="Hay fed" unit="bales" value={n1} onChange={setN1} max={10000} />
+    <NumberField label={usualChange ? 'Total fed today' : 'Hay fed'} unit="bales" value={n1} onChange={setN1} max={10000} />
     {/* Which bunch (Block 6A): the field's space is reserved while lots load, Save waits
         for them, a failed load is said out loud, and "no lot" reads as what it is. A lot
         is never created from here. */}
@@ -898,7 +906,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {n1.trim() !== '' && Number.isFinite(Number(n1)) && (
       <p className="font-dm-sans text-[16px] leading-snug text-ink" data-audit="count-effect">
         This sets ranch hay on hand to <span className="font-semibold">{Number(n1).toLocaleString()} {Number(n1) === 1 ? 'bale' : 'bales'}</span>
-        {onHandNow != null && <> (was {onHandNow.toLocaleString()})</>}.
+        {onHandNow != null && <> (was {onHandAbout ? 'about ' : ''}{onHandNow.toLocaleString()})</>}.
       </p>
     )}
   </>)

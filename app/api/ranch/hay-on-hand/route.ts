@@ -25,7 +25,8 @@ export async function GET(req: NextRequest) {
   try {
     const ledger = await getHayLedger(session.supabase, { sinceWithoutBaseline: ranchYearStart() })
     const onHand = ledger?.summary?.onHand ?? null
-    return NextResponse.json({ bales: onHand ? onHand.bales : null, asOf: ledger?.summary?.baseline?.asOf ?? null })
+    // Block 66: `about` when any day the usual filled is in the number.
+    return NextResponse.json({ bales: onHand ? onHand.bales : null, about: onHand?.about ?? false, asOf: ledger?.summary?.baseline?.asOf ?? null })
   } catch {
     // Never block the form on this — it is a courtesy sentence, not a gate.
     return NextResponse.json({ bales: null, asOf: null })

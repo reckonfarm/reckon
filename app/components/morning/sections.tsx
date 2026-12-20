@@ -259,8 +259,9 @@ async function MorningPlace({ supabase }: { supabase: SupabaseClient }) {
           {n.onHand && (
             <li className="py-1" data-audit="place-on-hand">
               <a href="/ranch/hay" className="-my-2 inline-flex min-h-[48px] flex-wrap items-center gap-x-2" data-audit="place-on-hand-link">
-                <span><span className="font-semibold tabular-nums">{bales(n.onHand.bales)}</span> on hand</span>
-                <span className="text-[14px] text-secondary-ink">counted {dayWord(n.onHand.countedOn)}</span>
+                {/* Block 66: "about" when the usual is in the number; the day it stopped, when a usual has gone unanswered. */}
+                <span>{n.onHand.about && 'about '}<span className="font-semibold tabular-nums">{bales(n.onHand.bales)}</span> on hand</span>
+                <span className="text-[14px] text-secondary-ink">{n.onHand.stalledAsOf ? `as of ${dayWord(n.onHand.stalledAsOf)}` : `counted ${dayWord(n.onHand.countedOn)}`}</span>
               </a>
             </li>
           )}

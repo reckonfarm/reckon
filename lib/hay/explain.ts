@@ -41,12 +41,40 @@ export function howLongWithheld(r: RunOutVerdict): string | null {
   return r.withheld === 'not_enough_feeding' ? NOT_ENOUGH_FEEDING : r.withheld === 'nothing_left' ? 'The stack is at zero.' : null
 }
 
+const rate1 = (r: number) => (r >= 10 ? r.toFixed(0) : r.toFixed(1))
+/**
+ * Block 66 (PK, Dec 19): what a run-out at the usual used, in plain words, for every screen that says it.
+ * `alone` — the usual's rate stood alone ("at the usual"); otherwise `words` names both parts.
+ */
+export function usualRateWords(b: { balesPerDay: number; windowDays: number; daysWithEntries: number; added?: { balesPerDay: number; usualPerDay: number } }): { alone: boolean; words: string } {
+  if (!b.added) return { alone: true, words: 'the usual' }
+  return { alone: false, words: `the usual ${rate1(b.added.usualPerDay)} plus ${rate1(b.added.balesPerDay)} recorded for other feeding (fed on ${b.daysWithEntries} of the last ${b.windowDays} days)` }
+}
+
+/** Block 66 (ruling 2c): "about 670" when any assumed day is in the number; "670" with none. THE way a hay-on-hand number is written, on every screen. */
+export const aboutBales = (o: Pick<OnHand, 'bales' | 'about'>) => `${o.about ? 'about ' : ''}${o.bales.toLocaleString('en-US')}`
+
+const monthDay = (key: string) => new Date(`${key}T12:00:00-06:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
+/**
+ * Block 66 (ruling 2): where the number came from, in one line, when the usual
+ * is in it — "700 counted Dec 16 − 21 by the usual − 9 recorded = about 670".
+ * Bales added since the count are named only when there are some.
+ */
+export function usualEquation(o: OnHand): string {
+  const n = (v: number) => v.toLocaleString('en-US')
+  return `${n(o.baseline.bales)} counted ${monthDay(o.baseline.asOf)}${o.stackedSince.bales > 0 ? ` + ${n(o.stackedSince.bales)} added` : ''} − ${n(o.byUsual.bales)} by the usual − ${n(o.fedSince.bales)} recorded = ${aboutBales(o)}`
+}
+
 export function explainOnHand(o: OnHand): OnHandExplanation {
   const b = o.baseline
-  const equation = `${b.bales.toLocaleString()} counted ${countedWhen(b)} + ${o.stackedSince.bales.toLocaleString()} added − ${o.fedSince.bales.toLocaleString()} fed = ${plural(o.bales, 'bale')} on hand`
+  // Block 66: with assumed days in the number the equation is the usual's line, and the balance says "about".
+  const equation = o.about
+    ? usualEquation(o)
+    : `${b.bales.toLocaleString()} counted ${countedWhen(b)} + ${o.stackedSince.bales.toLocaleString()} added − ${o.fedSince.bales.toLocaleString()} fed = ${plural(o.bales, 'bale')} on hand`
   return {
     equation,
-    balance: `${plural(o.bales, 'bale')} on hand`,
+    balance: o.about ? `${aboutBales(o)} ${o.bales === 1 ? 'bale' : 'bales'} on hand` : `${plural(o.bales, 'bale')} on hand`,
     scope: 'across the ranch since that count — not any one stack’s balance',
     shortfall: o.bales < 0 ? `more fed than your ${ranchDay(b.asOf)} count allows; recount when you can` : null,
   }
@@ -85,9 +113,15 @@ export function hayNumber(s: HaySummary, feeding: HayEntry[] = [], nowMs: number
     countedBales: s.onHand.baseline.bales,
     stackedSince: s.onHand.stackedSince.bales,
     fedSince: s.onHand.fedSince.bales,
+    byUsual: s.onHand.byUsual.bales,
+    about: s.onHand.about,
+    stalledAsOf: s.onHand.stalledAsOf,
+    usualPerDay: r.date && r.basis.byUsual ? r.basis.balesPerDay : null,
+    usualRate: r.date && r.basis.byUsual ? usualRateWords(r.basis).words : null,
     daysLeft: r.date ? r.daysLeft : null,
-    withheld: howLongWithheld(r),
-    rate: r.date ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
+    // Block 66: a usual nobody has answered — the number stopped on a day, and the line says which and what catches it up.
+    withheld: s.onHand.stalledAsOf ? `As of ${monthDay(s.onHand.stalledAsOf)}. Tap Still right on Today and this catches up.` : howLongWithheld(r),
+    rate: r.date && !r.basis.byUsual ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
     fedThisSeason: seasonFeed(feeding, nowMs),
   }
 }

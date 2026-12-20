@@ -5,11 +5,13 @@ import { getHayLedger } from '@/lib/hay/queries'
 import { planToTurnout } from '@/lib/hay/plan'
 import { getTurnout, suggestedTurnout } from '@/lib/hay/turnout'
 import HayToTurnout from './HayToTurnout'
-import { explainOnHand, howLongWithheld } from '@/lib/hay/explain'
+import { explainOnHand, howLongWithheld, usualRateWords } from '@/lib/hay/explain'
 import { fmtDay, plural, todayKey, ranchYearStart } from '@/lib/jobs/format'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import { LedgerPanel } from './LedgerTabs'
 import HayOnHandTap from './HayOnHandTap'
+import { NewUsualButton, UsualAsk, UsualLine } from './UsualFeeding'
+import { usualAsk, usualTitle, usualWords } from '@/lib/hay/usual'
 import ActivityRowItem from '@/app/components/ActivityRowItem'
 import { fmtTime } from '@/lib/jobs/format'
 
@@ -58,11 +60,23 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
   // Block 9: the read runs back to the last counted baseline, not to January 1
   // — a winter's feeding does not reset at midnight on New Year's Eve. The
   // ranch year is only the fallback for a ranch that has never counted.
-  const [{ entries, feeding, summary }, turnoutState] = await Promise.all([
+  const [{ entries, feeding, summary, usual }, turnoutState] = await Promise.all([
     getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart() }),
     getTurnout(supabase),
   ])
-  if (entries.length === 0) return <LedgerPanel tab="hay" empty />
+  // Block 66: a ranch with nothing on the hay record can still set its usual feeding here.
+  const usualSection = (
+    <div className="mt-4 border-t border-forest-green/10 pt-4" id="usual" data-audit="usual-section">
+      <p className="font-dm-sans text-[17px] font-semibold text-ink">Usual feeding</p>
+      {usual.live.length > 0 && (
+        <ul className="mt-1 divide-y divide-forest-green/10">
+          {usual.live.map(u => <UsualLine key={u.key} usual={{ lotId: u.lotId, label: u.label, bales: u.bales, every: u.every }} title={usualTitle(u)} words={usualWords(u)} />)}
+        </ul>
+      )}
+      <div className="mt-2"><NewUsualButton label={usual.live.length > 0 ? 'New usual feeding' : 'Set a usual feeding'} /></div>
+    </div>
+  )
+  if (entries.length === 0) return <LedgerPanel tab="hay" empty={false}><Card shadow="none" className="px-5 py-4" data-audit="hay-usual-only">{usualSection}</Card></LedgerPanel>
 
   const { stacked, fed, burnRate, onHand, runOut, range } = summary
 
@@ -70,16 +84,24 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
   // 6C: on hand is explained by ONE complete equation — counted + added − fed —
   // the same words the receipt after a feeding uses (lib/hay/explain), ranch-scoped.
   let equation: { line: string; note: string | null } | null = null
+  // Block 66 (ruling 2c): with the usual in the number, three lines in the open — the count and its day, recorded since, by the usual since.
+  let three: string[] | null = null
+  const ask = onHand ? usualAsk(usual, onHand.bales) : null
   if (onHand) {
     const b = onHand.baseline
     const age = daysBetween(b.asOf, todayKey())
     const x = explainOnHand(onHand)
     const stale = age > STALE_BASELINE_DAYS ? `counted ${age} days ago` : null
-    equation = { line: `${x.equation}, ${x.scope}.`, note: x.shortfall ? `${x.shortfall[0].toUpperCase()}${x.shortfall.slice(1)}.` : stale }
+    equation = { line: onHand.about ? x.equation : `${x.equation}, ${x.scope}.`, note: x.shortfall ? `${x.shortfall[0].toUpperCase()}${x.shortfall.slice(1)}.` : stale }
+    if (onHand.about || usual.live.length > 0) three = [
+      `${b.bales.toLocaleString()} counted ${ranchDay(b.asOf)}`,
+      `${onHand.fedSince.bales.toLocaleString()} recorded since`,
+      `${onHand.byUsual.bales.toLocaleString()} by the usual since`,
+    ]
     stats.push({
       value: onHand.bales.toLocaleString(),
       label: onHand.bales === 1 ? 'bale on hand' : 'bales on hand',
-      sub: `across the ranch · since your ${ranchDay(b.asOf)} count`,
+      sub: three ? undefined : `across the ranch · since your ${ranchDay(b.asOf)} count`,
     })
   }
   // Block 11 (11.11): ON HAND LEADS ALONE. Stacked and fed are season totals —
@@ -95,7 +117,10 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
   let rateLine: string | null = null
   if (runOut.date) {
     const b = runOut.basis
-    rateLine = `Runs out around ${ranchDay(runOut.date)} at ${fmtRate(b.balesPerDay)} bales/day over the last ${b.windowDays} days (fed on ${b.daysWithEntries} of ${b.windowDays}).`
+    const u = b.byUsual ? usualRateWords(b) : null
+    rateLine = u
+      ? u.alone ? `Runs out around ${ranchDay(runOut.date)} at the usual, ${fmtRate(b.balesPerDay)} bales/day.` : `Runs out around ${ranchDay(runOut.date)} at ${fmtRate(b.balesPerDay)} bales/day: ${u.words}.`
+      : `Runs out around ${ranchDay(runOut.date)} at ${fmtRate(b.balesPerDay)} bales/day over the last ${b.windowDays} days (fed on ${b.daysWithEntries} of ${b.windowDays}).`
   } else {
     // Block 58: no date to give → the one line, never a bare rate to divide by.
     rateLine = howLongWithheld(runOut)
@@ -115,7 +140,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
             <div key={s.label}>
               {/* Block 37: on hand IS the control — tap the number, type the count, Done. */}
               {onHand && s.label.endsWith('on hand')
-                ? <p className="type-main-number text-ink"><HayOnHandTap bales={onHand.bales} className="type-main-number text-ink" /></p>
+                ? <p className="type-main-number text-ink" data-audit="hay-on-hand-number" data-about={onHand.about ? 'true' : 'false'}>{onHand.about && <span className="font-dm-sans text-[20px] font-medium">about </span>}<HayOnHandTap bales={onHand.bales} className="type-main-number text-ink" /></p>
                 : <p className="type-main-number text-ink">{s.value}</p>}
               <p className="mt-1.5 font-dm-sans text-[16px] text-ink">{s.label}</p>
               {s.sub && <p className="font-dm-sans text-[14px] text-ink">{s.sub}</p>}
@@ -123,13 +148,21 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
           ))}
         </div>
       )}
+      {three && (
+        <ul className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-three">
+          {three.map(l => <li key={l} className="py-0.5">{l}</li>)}
+        </ul>
+      )}
+      {/* Block 66 (ruling 2b): a usual nobody has answered — the number says the day it stopped, and asks. */}
+      {ask && <div className="mt-3" data-audit="hay-usual-ask"><UsualAsk line={ask.line} kind={ask.kind} usuals={ask.usuals.map(u => ({ lotId: u.lotId, label: u.label, bales: u.bales, every: u.every }))} /></div>}
       {/* Block 9 — the runway gets an end. Above Details deliberately: this is
           the answer a man opens the app for in November, and the arithmetic
           behind the balance is what moves one tap away, not the decision. */}
       <HayToTurnout
-        plan={planToTurnout({ turnout: turnoutState.upcoming?.date ?? null, onHand, feeding })}
+        plan={planToTurnout({ turnout: turnoutState.upcoming?.date ?? null, onHand, feeding, usual })}
         turnout={{ ...turnoutState, suggested: suggestedTurnout(turnoutState.last) }}
       />
+      {usualSection}
       {/* Block 7.7 — one dominant number and the date it was counted stay in
           the open; the arithmetic behind it moves one tap away. The equation is
           the honest provenance of the number and is never removed — but a
@@ -143,7 +176,7 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
           summary={undefined}
         >
           {equation && (
-            <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-equation">{equation.line}{equation.note ? ` ${equation.note}` : ''}</p>
+            <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-equation"><span data-audit="hay-equation-line">{equation.line}</span>{equation.note ? ` ${equation.note}` : ''}</p>
           )}
           {season.length > 0 && (
             <p className="mt-3 font-dm-sans text-[16px] text-ink" data-audit="hay-season">{season.join(' · ')}</p>
