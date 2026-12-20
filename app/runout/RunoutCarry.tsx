@@ -6,7 +6,7 @@ import { isSignInRequired } from '@/lib/sign-in-sheet'
 import { todayKey } from '@/lib/jobs/format'
 import { EVERY_WORDS } from '@/lib/hay/usual'
 import { FULL, balesWord } from '@/app/dashboard/components/UsualSheet'
-import { clearKept, dropSave, getKept, keptNumber, saveWaiting } from '@/lib/runout-kept'
+import { clearKept, dropSave, getKept, keptNumber, saveWaiting, setCarryRows } from '@/lib/runout-kept'
 
 // ─── The numbers arrive on a ranch (Block 67) ─────────────────────────────────
 // Mounted on /runout for a signed-in person on a ranch. It does something in
@@ -36,7 +36,7 @@ type Carry =
 let carry: Carry | null = null
 let started = false
 const listeners = new Set<() => void>()
-const set = (c: Carry) => { carry = c; for (const l of listeners) l() }
+const set = (c: Carry) => { carry = c; setCarryRows(c.kind !== 'refused'); for (const l of listeners) l() }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 
 async function start(ranchId: string): Promise<void> {

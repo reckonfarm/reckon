@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { usePathname, useRouter } from 'next/navigation'
 import { useUndoStripShowing } from '@/lib/undo'
+import { useCarryRows } from '@/lib/runout-kept'
 import LogIt, { useLauncherMounted } from '@/app/dashboard/components/LogIt'
 import SaveStatus from '@/app/dashboard/components/SaveStatus'
 import { useOutbox } from '@/lib/outbox'
@@ -141,7 +142,10 @@ function GlobalSaveStatus() {
   // person simply never saw it say so.
   // It yields to the STRIP's Undo only: the receipt's own Undo ("Undo this"
   // after a split) is an Undo too, and hiding the receipt would hide it.
-  const undoShowing = useUndoStripShowing()
+  // Block 67 (PK): while /runout's three rows say the save words for its three writes, the receipt stands
+  // down the same way — hidden, never unmounted, and only there. Display only.
+  const carryRows = useCarryRows()
+  const undoShowing = useUndoStripShowing() || (carryRows && pathname === '/runout')
   if (launcher) return null
   // Block 11 (P0): keyed by pathname, so leaving a page ends its receipt. The
   // strip is fixed above the bottom nav, and on the audit it landed ON TOP of

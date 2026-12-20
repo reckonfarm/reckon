@@ -90,4 +90,13 @@ function subscribe(l: () => void): () => void {
   return () => { listeners.delete(l); window.removeEventListener('storage', onStorage) }
 }
 
+// The carry's three rows are on screen (app/runout/RunoutCarry). Display only: the ordinary receipt strip
+// stands down while they are, so three writes are not said twice. Nothing about sending reads this.
+let carryRows = false
+const carryListeners = new Set<() => void>()
+export function setCarryRows(on: boolean): void { if (carryRows !== on) { carryRows = on; for (const l of carryListeners) l() } }
+export function useCarryRows(): boolean {
+  return useSyncExternalStore(l => { carryListeners.add(l); return () => { carryListeners.delete(l) } }, () => carryRows, () => false)
+}
+
 export function useKept(): Kept { return useSyncExternalStore(subscribe, read, () => EMPTY) }
