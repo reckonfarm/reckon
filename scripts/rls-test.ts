@@ -20,6 +20,7 @@
 // scratch-account rule: nothing here touches a real ranch's ledger).
 
 import { guardWorktree, suiteIdentity } from './lib/suite-guard'
+import { openCopy, copyFaults, filesHolding, type OpenedCopy } from './lib/ranch-copy-checks'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -634,6 +635,85 @@ async function shippedChecks() {
     if (made.length) await admin.from('feedback').delete().in('id', made)
     await admin.from('ranch_members').delete().eq('ranch_id', a.ranchId).eq('user_id', dUser?.id ?? '')
   }
+}
+
+// ─── Block 71: a copy of your records ─────────────────────────────────────────
+// GET /api/ranch/copy takes the person from the session and the ranch from his
+// own membership. Nothing in a request chooses a ranch, so these checks try:
+// the owner; a hand on the same ranch; the other ranch's owner naming ranch A
+// in the query, in headers and in a body; and nobody. Each ranch gets one note
+// with a word no other row holds, and every file of each zip is searched for
+// the other ranch's word, id, place and bunch. Reads only, apart from those
+// two notes, which go with the ranches at teardown.
+async function copyChecks() {
+  const a = fx.A!, b = fx.B!
+  const WORD = { A: `${PREFIX}zebrawood-${randomBytes(4).toString('hex')}`, B: `${PREFIX}quillfeather-${randomBytes(4).toString('hex')}` }
+  const hdr = (token: string | null, more: Record<string, string> = {}) => ({ ...(token ? { authorization: `Bearer ${token}` } : {}), ...(process.env.VERCEL_BYPASS ? { 'x-vercel-protection-bypass': process.env.VERCEL_BYPASS } : {}), ...more })
+  const tokenOf = async (c: SupabaseClient) => (await c.auth.getSession()).data.session?.access_token ?? ''
+  type Got = { status: number; type: string; name: string; copy: OpenedCopy | null; said: string }
+  const get = async (token: string | null, path = '/api/ranch/copy', more: Record<string, string> = {}, init: RequestInit = {}): Promise<Got> => {
+    const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...hdr(token, more), ...(init.body ? { 'content-type': 'application/json' } : {}) } }).catch(() => null)
+    if (!res) return { status: 0, type: '', name: '', copy: null, said: 'no answer' }
+    const type = res.headers.get('content-type') ?? ''
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? ''
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    const opened = res.status === 200 ? openCopy(bytes) : null
+    return { status: res.status, type, name, copy: opened && !('error' in opened) ? opened : null, said: opened && 'error' in opened ? opened.error : res.status === 200 ? '' : Buffer.from(bytes).toString('utf8').slice(0, 120) }
+  }
+  for (const side of ['A', 'B'] as Side[]) {
+    const { error } = await admin.from('events').insert({ user_id: fx[side]!.userId, ranch_id: fx[side]!.ranchId, device_id: null, type: 'note', ts: new Date().toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, place_id: fx[side]!.placeId, note: WORD[side], herd_lot_id: fx[side]!.lotId } })
+    if (error) throw new Error(`copy word ${side}: ${error.message}`)
+  }
+  const A = await userClient('A'), B = await userClient('B'), D = await userClient('D')
+  const { data: dUser } = await D.auth.getUser()
+  const { data: dRow } = await admin.from('ranch_members').select('role').eq('ranch_id', a.ranchId).eq('user_id', dUser.user?.id ?? '').maybeSingle()
+  const dIsHand = (dRow as { role?: string } | null)?.role === 'member'
+
+  // Identity first: the route is on BASE and hands ranch A's owner ranch A's own zip.
+  const mine = await get(await tokenOf(A))
+  const slug = (side: Side) => `dryline-rls-test-${side.toLowerCase()}-`
+  const isA = !!mine.copy && filesHolding(mine.copy, WORD.A).length > 0 && mine.name.startsWith(slug('A'))
+  record('user A (owner)', '71: GET /api/ranch/copy is on BASE and hands the owner a zip of his own ranch — it opens, it is named for ranch A, and ranch A\'s word is in it', mine.status === 200 && /zip/.test(mine.type) && isA,
+    `→ ${mine.status} ${mine.type} ${mine.name}${mine.status === 404 ? ' — the route is NOT deployed on BASE' : ''}${mine.said ? ` · ${mine.said}` : ''}${mine.copy ? ` · ${mine.copy.bytes} bytes · ${mine.copy.order.length} files · word in ${filesHolding(mine.copy, WORD.A).join(', ') || 'NO FILE'}` : ''}`)
+  if (!isA) {
+    record('user A (owner)', '71: every check of the copy below — NOT RUN: ranch A\'s own zip could not be confirmed, so nothing read from it would mean anything', false, 'see the line above')
+    return
+  }
+  const faults = copyFaults(mine.copy!)
+  record('user A (owner)', '71: the zip holds README.txt first, every file README names and no other, and every .csv column is explained in README', faults.length === 0, faults.length ? faults.slice(0, 5).join(' · ') : mine.copy!.order.join(', '))
+
+  // A hand on the same ranch.
+  const hand = await get(await tokenOf(D))
+  record('user D (member of A)', '71: a hand on the same ranch is refused — 403, "Only the ranch owner can get a copy.", and no zip', dIsHand && hand.status === 403 && !hand.copy && !/zip/.test(hand.type) && hand.said.includes('Only the ranch owner can get a copy.'),
+    dIsHand ? `→ ${hand.status} ${hand.said}` : 'D is not a member of ranch A at this point in the run — the refusal was not tested')
+
+  // The other ranch's owner, naming ranch A every way a request can.
+  const tb = await tokenOf(B)
+  const q = `ranch_id=${a.ranchId}&ranch=${a.ranchId}&ranchId=${a.ranchId}&id=${a.ranchId}&user_id=${a.userId}`
+  const swapped = await get(tb, `/api/ranch/copy?${q}`, { 'x-ranch-id': a.ranchId, 'x-ranch': a.ranchId })
+  const theirs = swapped.copy
+  const leakInB = theirs ? [WORD.A, a.ranchId, `${PREFIX}A-place`, a.lotName, a.placeId, a.lotId].flatMap(n => filesHolding(theirs, n).map(f => `${n.slice(0, 24)} in ${f}`)) : []
+  record('user B (owner)', '71: ranch B\'s owner naming ranch A in the query and in headers gets ranch B\'s own copy — named for B, B\'s word in it, and nothing of ranch A in any file',
+    swapped.status === 200 && !!theirs && swapped.name.startsWith(slug('B')) && filesHolding(theirs, WORD.B).length > 0 && leakInB.length === 0,
+    `→ ${swapped.status} ${swapped.name}${swapped.said ? ` · ${swapped.said}` : ''} · ${leakInB.length ? `RANCH A FOUND: ${leakInB.join(' · ')}` : 'nothing of ranch A'}`)
+  const posted = await get(tb, '/api/ranch/copy', {}, { method: 'POST', body: JSON.stringify({ ranch_id: a.ranchId, id: a.ranchId }) })
+  record('user B (owner)', '71: a POST carrying ranch A\'s id in its body gets no copy at all', posted.status !== 200 && !posted.copy, `→ ${posted.status}`)
+  const leakInA = [WORD.B, b.ranchId, `${PREFIX}B-place`, b.lotName, b.placeId, b.lotId].flatMap(n => filesHolding(mine.copy!, n).map(f => `${n.slice(0, 24)} in ${f}`))
+  record('user A (owner)', '71: no row of ranch B is in any file of ranch A\'s copy — B\'s word, id, place and bunch searched for in every file', leakInA.length === 0, leakInA.length ? `RANCH B FOUND: ${leakInA.join(' · ')}` : `searched ${mine.copy!.order.length} files`)
+
+  // No email address anywhere. These accounts have no name set, so the app's own fallback on screen would be the address.
+  const at = [...filesHolding(mine.copy!, '@').map(f => `A:${f}`), ...(theirs ? filesHolding(theirs, '@').map(f => `B:${f}`) : ['B: no zip to search'])]
+  const peopleA = mine.copy!.files.get('people.csv') ?? ''
+  record('user A (owner)', '71: no "@" anywhere in either zip — a person with no name set is written "Person N", never an email address', at.length === 0 && /"Person \d+"|"RLS-TEST-/.test(peopleA), at.length ? `"@" in ${at.join(', ')}` : `people.csv: ${peopleA.replace(/^\uFEFF/, '').split(/\r?\n/).slice(1).filter(Boolean).join(' | ').slice(0, 140)}`)
+
+  // Signed out, and a token that is nobody's.
+  const out = await get(null)
+  const junk = await get('not-a-session')
+  record('anonymous', '71: signed out is refused — 401, no zip; a made-up token the same', out.status === 401 && !out.copy && junk.status === 401 && !junk.copy, `→ ${out.status} · made-up token → ${junk.status}`)
+
+  // One a minute, per ranch: A's second is refused; B's first (above) was not held up by A's.
+  const again = await get(await tokenOf(A))
+  record('user A (owner)', '71: a second copy inside the minute is refused for that ranch only — 429 "Your copy was just made. Try again in a minute."; ranch B\'s copy, asked for after ranch A\'s, was made', again.status === 429 && again.said.includes('Your copy was just made. Try again in a minute.') && swapped.status === 200, `→ ${again.status} ${again.said} · B → ${swapped.status}`)
 }
 
 async function activityChecks() {
@@ -2139,6 +2219,7 @@ async function main() {
     await lotsChecks()          // Block 4A — needs migration 050
     await noteWaterChecks()     // Block 60 — a note and a water check; after lotsChecks (D is on ranch A)
     await shippedChecks()       // Block 56C — /api/feedback/shipped; after noteWaterChecks (D goes back on ranch A for it)
+    await copyChecks()          // Block 71 — /api/ranch/copy; after shippedChecks (D is a hand on ranch A)
     await activityChecks()      // Block 5A — the record's routes, ranch-scoped in the route
     await correctionChecks()    // Block 5B — needs migration 054 (skips without it)
     await placesChecks()        // Places slice 1 — needs migration 056 (route checks skip without it)

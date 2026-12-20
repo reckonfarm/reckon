@@ -1,7 +1,7 @@
 # Dryline — Terms of Service
 
 **Effective date:** June 2, 2026
-**Last updated:** September 5, 2026
+**Last updated:** December 20, 2026
 
 These Terms of Service ("Terms") govern your use of dryline.farm and related services (the "Service"). {{OPERATOR}} In these Terms, "Dryline," "we," and "us" mean that company. By creating an account or using the Service, you agree to these Terms. If you don't agree, don't use the Service.
 
@@ -22,7 +22,7 @@ Drought, program, weather, and market information in the Service is general info
 Actual eligibility, deadlines, and payment amounts for the Livestock Forage Disaster Program (LFP), Pasture, Rangeland, Forage insurance (PRF), and any other program are determined **solely by FSA and RMA**. You are responsible for confirming current rules, filing the required forms (such as CCC-853) with your local FSA office or your crop insurance agent, and meeting all deadlines. Dryline is not responsible for any application, decision, missed deadline, denied benefit, or payment outcome.
 
 ## 5. Your ranch records
-Your ranch records belong to you. We use them only to provide and improve the Service to you. We do not sell them, and we do not share them with third parties except the processors needed to run the Service (listed in our Privacy Policy). You can export your records at any time by asking us (see Section 14); we will provide them in a common machine-readable format.
+Your ranch records belong to you. We use them only to provide and improve the Service to you. We do not sell them, and we do not share them with third parties except the processors needed to run the Service (listed in our Privacy Policy). The ranch owner can get a copy of what the ranch has entered at any time, from the Account page: plain files (CSV) that any spreadsheet opens, with a page that says what each column means.
 
 You are responsible for the records you and the people on your ranch enter, and for who you add to your ranch. You agree not to: enter records you have no right to keep; misuse, scrape, or overload the Service; attempt to access another ranch's records or circumvent security; or use the Service for anything unlawful. We may suspend accounts that violate these Terms.
 
@@ -39,7 +39,7 @@ TO THE FULLEST EXTENT PERMITTED BY LAW, DRYLINE AND ITS OWNERS WILL NOT BE LIABL
 You agree to indemnify and hold harmless Dryline and its owners from claims, losses, and expenses (including reasonable legal fees) arising from your use of the Service, the records you enter, or your violation of these Terms or any law.
 
 ## 10. Termination
-You may stop using the Service and request account deletion at any time; you may export your records first. We may suspend or terminate access if you violate these Terms or for any lawful reason.
+You may stop using the Service and request account deletion at any time; the ranch owner may get a copy of the ranch's records first. We may suspend or terminate access if you violate these Terms or for any lawful reason.
 
 ## 11. Governing law
 These Terms are governed by the laws of the State of Montana, without regard to conflict-of-laws rules.

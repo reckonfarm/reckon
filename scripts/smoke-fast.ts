@@ -103,6 +103,11 @@
 //      first feeding row stay on the first screen at 320; Got it takes it away
 //      for good, with signal or without; a thumb has no "You wrote" line; signed
 //      out, nothing. (scripts/lib/shipped-checks.ts; ONLY=56C.)
+//  29. A copy of your records (Block 71): on its own SMOKE-FAST ranch the owner's
+//      row at 320, the zip it downloads read file by file against README, the
+//      corrected and deleted records marked, rain unsummed, no "@"; the wait
+//      line, the no-signal line, and the hand's row with no button.
+//      (scripts/lib/ranch-copy-checks.ts; ONLY=71.)
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -118,6 +123,7 @@ import { lfpYears, askFsaWords } from '../lib/lfp-year'
 import { fmtDeadlineLong } from '../lib/programDates'
 import { FIRST_EMAIL, firstMinuteChecks } from './lib/first-minute-checks'
 import { SHIPPED_EMAIL, SHIPPED_MARK, shippedChecks } from './lib/shipped-checks'
+import { COPY_EMAIL, COPY_HAND_EMAIL, copyChecks } from './lib/ranch-copy-checks'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -161,7 +167,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL || u.email === COPY_EMAIL || u.email === COPY_HAND_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -232,6 +238,7 @@ async function main() {
     // ONLY=67: sign-in and the first-minute section alone (a section that was fixed is rerun by itself, never the whole tier).
     if (process.env.ONLY === '67') { await firstMinuteChecks({ browser, BASE, BYPASS, admin, record, PREFIX, FOUR, ownerCtx: ctx }); throw new OnlyDone() }
     if (process.env.ONLY === '56C') { await shippedChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
+    if (process.env.ONLY === '71') { await copyChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
 
     // 2 — every screen paints its own landmark, not just a 200
     const screens: [string, string][] = [
@@ -2824,6 +2831,9 @@ async function main() {
 
     // 28 — "You asked for this. It's in." (Block 56C)
     await shippedChecks({ browser, BASE, BYPASS, admin, record, PREFIX })
+
+    // 29 — a copy of your records (Block 71)
+    await copyChecks({ browser, BASE, BYPASS, admin, record, PREFIX })
   } catch (e) {
     if (e instanceof OnlyDone) console.log(`\nONLY=${process.env.ONLY} — sign-in and that one section; every other section was NOT run. A partial, not the fast tier.`)
     else record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
