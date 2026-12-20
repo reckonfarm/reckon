@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dayKey } from '@/lib/jobs/format'
 import { lotLabel, type LotClass } from '@/lib/herd'
 import { effective } from '@/lib/ledger-effective'
-import { NO_USUAL, SKIP_TYPE, USUAL_OK_TYPE, USUAL_TYPE, isEvery, readUsual, type UsualLot, type UsualOk, type UsualRead, type UsualRow } from './usual'
+import { NO_USUAL, SKIP_TYPE, USUAL_OK_TYPE, USUAL_TYPE, dayAdd, isEvery, readUsual, usualKey, type UsualLot, type UsualOk, type UsualRead, type UsualRow } from './usual'
 
 // ─── Hay ledger — the operator's own hay lines, added up honestly ─────────────
 //
@@ -96,6 +96,10 @@ export interface RunOut {
     baselineAsOf: string
     /** Block 66: the rate is the usual's own bales a day — he told us; no window, no gate. */
     byUsual?: true
+    /** Block 66 (PK, Dec 19): with a usual, the recorded 14-day rate of feeding that did NOT stand in for a usual day
+     *  (bunches with no usual; no-bunch feeding with no no-bunch usual), when it passes the 5-of-14 gate. It is inside
+     *  `balesPerDay`; `daysWithEntries` and `windowDays` are then its own. Absent → the usual's rate stands alone. */
+    added?: { balesPerDay: number; usualPerDay: number }
   }
   withheld?: undefined
 }
@@ -439,12 +443,22 @@ export function summarizeHay(input: HayEntry[], nowMs: number = Date.now(), feed
   // "3 bales/day (fed on 2 of 14 days)" reads as what it is. Block 58b: worked
   // from `feeding`, so a count inside the window does not empty it.
   let burnRate: BurnRate | null = null
+  let otherRate: { balesPerDay: number; daysWithEntries: number } | null = null
   {
     const to = dayKey(nowMs)
     const from = dayKey(nowMs - (BURN_WINDOW_DAYS - 1) * 86_400_000)
     const inWindow = (feeding ?? fedRows).filter(e => e.type === 'hay_fed').filter(e => { const k = dayKey(e.ts); return k >= from && k <= to })
     if (inWindow.length > 0) {
       const bales = inWindow.reduce((s, e) => s + e.bales, 0)
+      // Block 66 (PK, Dec 19): the part of that window nobody's usual speaks for.
+      if (usual.live.length > 0) {
+        const on = new Set(usual.live.map(u => u.key))
+        const other = inWindow.filter(e => !on.has(usualKey(e.herd_lot_id)))
+        if (other.length > 0) {
+          const b = other.reduce((s, e) => s + e.bales, 0)
+          otherRate = { balesPerDay: b / BURN_WINDOW_DAYS, daysWithEntries: new Set(other.map(e => dayKey(e.ts))).size }
+        }
+      }
       burnRate = {
         balesPerDay: bales / BURN_WINDOW_DAYS,
         windowDays: BURN_WINDOW_DAYS,
@@ -490,7 +504,7 @@ export function summarizeHay(input: HayEntry[], nowMs: number = Date.now(), feed
     range: { from: entries[0].ts, to: entries[entries.length - 1].ts },
     baseline,
     onHand,
-    runOut: projectRunOut({ onHand, burnRate, feedDaysLogged: fed?.days ?? 0, usual }, nowMs),
+    runOut: projectRunOut({ onHand, burnRate, feedDaysLogged: fed?.days ?? 0, usual, otherRate }, nowMs),
   }
 }
 
@@ -500,7 +514,7 @@ export function summarizeHay(input: HayEntry[], nowMs: number = Date.now(), feed
 // bales actually left → feeding on at least MIN_WINDOW_FEED_DAYS of the
 // trailing window's days → an answer no more than MAX_RUNOUT_DAYS out.
 export function projectRunOut(
-  input: { onHand: OnHand | null; burnRate: BurnRate | null; feedDaysLogged: number; usual?: UsualRead },
+  input: { onHand: OnHand | null; burnRate: BurnRate | null; feedDaysLogged: number; usual?: UsualRead; otherRate?: { balesPerDay: number; daysWithEntries: number } | null },
   nowMs: number = Date.now(),
 ): RunOutVerdict {
   const { onHand, burnRate, feedDaysLogged } = input
@@ -512,19 +526,30 @@ export function projectRunOut(
   const usual = input.usual
   if (usual && usual.live.length > 0) {
     if (usual.stalledAsOf) return { withheld: 'usual_unanswered' }
-    const daysLeft = Math.floor(onHand.bales / usual.perDay)
+    // PK, Dec 19 — a mixed ranch: feeding recorded for what no usual covers is added at its own 14-day rate, and
+    // the 5-of-14 gate is on that part only. Failing it, the usual's rate stands alone. A recorded feeding that
+    // stood in for a usual day is not in `otherRate`, so nothing is counted twice.
+    const o = input.otherRate
+    const added = o && o.balesPerDay > 0 && o.daysWithEntries >= MIN_WINDOW_FEED_DAYS ? o : null
+    const rate = usual.perDay + (added?.balesPerDay ?? 0)
+    const daysLeft = Math.floor(onHand.bales / rate)
     if (daysLeft > MAX_RUNOUT_DAYS) return { withheld: 'not_enough_feeding' }
     return {
-      date: dayKey(nowMs + daysLeft * 86_400_000),
+      date: dayAdd(dayKey(nowMs), daysLeft),
       daysLeft,
-      basis: { balesPerDay: usual.perDay, windowDays: 0, daysWithEntries: 0, feedDaysLogged, onHandBales: onHand.bales, baselineAsOf: onHand.baseline.asOf, byUsual: true },
+      basis: {
+        balesPerDay: rate, windowDays: added ? BURN_WINDOW_DAYS : 0, daysWithEntries: added?.daysWithEntries ?? 0, feedDaysLogged, onHandBales: onHand.bales, baselineAsOf: onHand.baseline.asOf, byUsual: true,
+        ...(added ? { added: { balesPerDay: added.balesPerDay, usualPerDay: usual.perDay } } : {}),
+      },
     }
   }
   if (!burnRate || burnRate.balesPerDay <= 0 || burnRate.daysWithEntries < MIN_WINDOW_FEED_DAYS) return { withheld: 'not_enough_feeding' }
   const daysLeft = Math.floor(onHand.bales / burnRate.balesPerDay)
   if (daysLeft > MAX_RUNOUT_DAYS) return { withheld: 'not_enough_feeding' }
   return {
-    date: dayKey(nowMs + daysLeft * 86_400_000),
+    // Whole days from the RANCH's own day. Adding 24-hour days to the clock ran a day long for a read late at
+    // night whose answer fell past the spring time change.
+    date: dayAdd(dayKey(nowMs), daysLeft),
     daysLeft,
     basis: {
       balesPerDay: burnRate.balesPerDay,

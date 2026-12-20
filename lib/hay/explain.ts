@@ -41,6 +41,16 @@ export function howLongWithheld(r: RunOutVerdict): string | null {
   return r.withheld === 'not_enough_feeding' ? NOT_ENOUGH_FEEDING : r.withheld === 'nothing_left' ? 'The stack is at zero.' : null
 }
 
+const rate1 = (r: number) => (r >= 10 ? r.toFixed(0) : r.toFixed(1))
+/**
+ * Block 66 (PK, Dec 19): what a run-out at the usual used, in plain words, for every screen that says it.
+ * `alone` — the usual's rate stood alone ("at the usual"); otherwise `words` names both parts.
+ */
+export function usualRateWords(b: { balesPerDay: number; windowDays: number; daysWithEntries: number; added?: { balesPerDay: number; usualPerDay: number } }): { alone: boolean; words: string } {
+  if (!b.added) return { alone: true, words: 'the usual' }
+  return { alone: false, words: `the usual ${rate1(b.added.usualPerDay)} plus ${rate1(b.added.balesPerDay)} recorded for other feeding (fed on ${b.daysWithEntries} of the last ${b.windowDays} days)` }
+}
+
 /** Block 66 (ruling 2c): "about 670" when any assumed day is in the number; "670" with none. THE way a hay-on-hand number is written, on every screen. */
 export const aboutBales = (o: Pick<OnHand, 'bales' | 'about'>) => `${o.about ? 'about ' : ''}${o.bales.toLocaleString('en-US')}`
 
@@ -107,6 +117,7 @@ export function hayNumber(s: HaySummary, feeding: HayEntry[] = [], nowMs: number
     about: s.onHand.about,
     stalledAsOf: s.onHand.stalledAsOf,
     usualPerDay: r.date && r.basis.byUsual ? r.basis.balesPerDay : null,
+    usualRate: r.date && r.basis.byUsual ? usualRateWords(r.basis).words : null,
     daysLeft: r.date ? r.daysLeft : null,
     // Block 66: a usual nobody has answered — the number stopped on a day, and the line says which and what catches it up.
     withheld: s.onHand.stalledAsOf ? `As of ${monthDay(s.onHand.stalledAsOf)}. Tap Still right on Today and this catches up.` : howLongWithheld(r),

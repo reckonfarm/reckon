@@ -5,7 +5,7 @@ import { getHayLedger } from '@/lib/hay/queries'
 import { planToTurnout } from '@/lib/hay/plan'
 import { getTurnout, suggestedTurnout } from '@/lib/hay/turnout'
 import HayToTurnout from './HayToTurnout'
-import { explainOnHand, howLongWithheld } from '@/lib/hay/explain'
+import { explainOnHand, howLongWithheld, usualRateWords } from '@/lib/hay/explain'
 import { fmtDay, plural, todayKey, ranchYearStart } from '@/lib/jobs/format'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import { LedgerPanel } from './LedgerTabs'
@@ -117,8 +117,9 @@ export default async function HayInventoryCard({ heading = true }: { heading?: b
   let rateLine: string | null = null
   if (runOut.date) {
     const b = runOut.basis
-    rateLine = b.byUsual
-      ? `Runs out around ${ranchDay(runOut.date)} at the usual, ${fmtRate(b.balesPerDay)} bales/day.`
+    const u = b.byUsual ? usualRateWords(b) : null
+    rateLine = u
+      ? u.alone ? `Runs out around ${ranchDay(runOut.date)} at the usual, ${fmtRate(b.balesPerDay)} bales/day.` : `Runs out around ${ranchDay(runOut.date)} at ${fmtRate(b.balesPerDay)} bales/day: ${u.words}.`
       : `Runs out around ${ranchDay(runOut.date)} at ${fmtRate(b.balesPerDay)} bales/day over the last ${b.windowDays} days (fed on ${b.daysWithEntries} of ${b.windowDays}).`
   } else {
     // Block 58: no date to give → the one line, never a bare rate to divide by.

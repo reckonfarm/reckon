@@ -2461,6 +2461,14 @@ async function main() {
       const denver = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Denver' }).format(new Date(ms))
       const monthDay = (key: string) => new Date(`${key}T12:00:00-06:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
       const DAY = 86_400_000
+      // PK, Dec 19: a run-out is whole days from the RANCH's own day. The date this section expects is worked here from
+      // the ranch's day and the painted on-hand number, and the painted line must be exactly it — a UTC day or a day
+      // gained at the time change is one day off and reads red.
+      const runsOut = (onHand: number, perDay: number) => {
+        const [y, m, d] = denver(Date.now()).split('-').map(Number)
+        const on = new Date(Date.UTC(y, m - 1, d + Math.floor(onHand / perDay), 12))
+        return `Runs out around ${on.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })} at the usual, 7.0 bales/day.`
+      }
       const then = Date.now() - 20 * DAY
       const counted = denver(then), stopped = denver(then + 14 * DAY)
       const BUNCH = `${PREFIX} Heavy cows`
@@ -2532,8 +2540,8 @@ async function main() {
         await up.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 8_000 }).catch(() => {})
         const back = await txt(up, '[data-audit="hay-run-out"]')
         record('66 (ruling 2b): Still right fills the gap at the usual (about 567), is kept with who, makes no feeding, and the run-out day is back at the usual',
-          state === 'Sent' && oks.length === 1 && oks[0].user_id === uid && fed.length === 0 && /^about 567/.test(after) && /^Runs out around .+ at the usual, 7(\.0)? bales\/day\.$/.test(back) && (await up.locator('[data-audit="usual-ask"]').count()) === 0,
-          `Still right: ${state} · ${oks.length} kept · ${fed.length} feedings · hay page "${after}" · "${back}"`)
+          state === 'Sent' && oks.length === 1 && oks[0].user_id === uid && fed.length === 0 && /^about 567/.test(after) && back === runsOut(567, 7) && (await up.locator('[data-audit="usual-ask"]').count()) === 0,
+          `Still right: ${state} · ${oks.length} kept · ${fed.length} feedings · hay page "${after}" · "${back}" · 567 ÷ 7 = 81 whole days from the ranch's ${denver(Date.now())} wants "${runsOut(567, 7)}"`)
       }
 
       // 2 — the row, painted at 390 and 320, above weather, cattle and news; no repeat row beside it.
@@ -2633,7 +2641,7 @@ async function main() {
           if (!/^about 558$/.test(number)) seen.push(`${w}: the number reads "${number}"`)
           if (!(three.length === 3 && /^700 counted /.test(three[0]) && three[1] === '9 recorded since' && three[2] === '133 by the usual since')) seen.push(`${w}: the three lines read "${three.join(' | ')}"`)
           if (line !== eq) seen.push(`${w}: the equation reads "${line}"`)
-          if (!/^Runs out around .+ at the usual, 7(\.0)? bales\/day\.$/.test(runOut)) seen.push(`${w}: run-out reads "${runOut}"`)
+          if (runOut !== runsOut(558, 7)) seen.push(`${w}: run-out reads "${runOut}" — 558 ÷ 7 = 79 whole days from the ranch's ${denver(Date.now())} wants "${runsOut(558, 7)}"`)
           if (!usual.startsWith(`7 bales · ${BUNCH}`) || !/The usual/.test(usual) || !/Change$/.test(usual)) seen.push(`${w}: the usual's own line reads "${usual}"`)
           if (over > 1) seen.push(`${w}: ${over} px of sideways scroll`)
         }
@@ -2641,7 +2649,7 @@ async function main() {
         await up.goto('/ranch', { waitUntil: 'domcontentloaded' })
         const ranchNumber = await up.locator('main').first().innerText({ timeout: 25_000 }).catch(() => '')
         if (!/about 558/.test(ranchNumber.replace(/\s+/g, ' '))) seen.push('the Ranch view does not say "about 558"')
-        record(`66 (rulings 2, 2c): the hay page says "about 558", its three lines, and "${eq}" at 390 and 320; the run-out is at the usual; the Ranch view says about too`,
+        record(`66 (rulings 2, 2c): the hay page says "about 558", its three lines, and "${eq}" at 390 and 320; the run-out is 79 whole days from the ranch's own day, at the usual; the Ranch view says about too`,
           mine(r) && seen.length === 0, !mine(r) ? notMine(r) : seen.length ? seen.join(' · ') : 'both widths, every line as written')
       }
 
