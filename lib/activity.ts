@@ -140,6 +140,7 @@ function describeBody(r: ActivityRow, names: Names): string {
     // Block 60: a note is its own words; a water check is the place and what the water was.
     case 'note': { const text = str(p.note); return text ? `Note: ${text}` : `Note${suffix}` }
     case 'water_check': return `${waterLine(p.state)}${suffix}`
+    case 'feed_skipped': { const lot = names.lot(p.herd_lot_id); return `Skipped feeding${lot ? ` ${lot}` : ''}` }   // Block 66
     case 'cattle_moved': return moveLine(num(p.head), names.bunch(p.herd_lot_id), names.place(p.from_place_id), names.place(p.to_place_id), isPlacement(p))   // Block 25: the one move wording
     case 'cattle_worked': { const head = num(p.head); const what = str(p.what); const lot = names.lot(p.herd_lot_id); const who = (head == null ? 'cattle' : `${head.toLocaleString()} head`) + (lot ? ` of ${lot}` : ''); return `${what ? what[0].toUpperCase() + what.slice(1) : 'Worked'} ${who}${suffix}` }
     case 'cattle_counted': { const c = num(p.counted); const e = num(p.expected); const lot = names.lot(p.herd_lot_id); return `Counted ${c == null ? 'cattle' : `${c.toLocaleString()} head`}${lot ? ` of ${lot}` : ''}${e != null && c != null ? ` · ${e.toLocaleString()} expected · ${c - e === 0 ? 'same' : c - e > 0 ? `+${c - e}` : `−${e - c}`}` : ''}${suffix}` }

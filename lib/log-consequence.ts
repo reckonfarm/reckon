@@ -27,6 +27,8 @@ const fmtRate = (r: number) => (r >= 10 ? r.toFixed(0) : r.toFixed(1))
 function runOutLine(runOut: RunOutVerdict): string | null {
   if (!runOut.date) return runOut.withheld === 'not_enough_feeding' ? howLongWithheld(runOut) : null
   const b = runOut.basis
+  // Block 66: at the usual — he told us the rate, so there is no window to cite.
+  if (b.byUsual) return `About ${plural(runOut.daysLeft, 'feeding day')} left at the usual — ${fmtRate(b.balesPerDay)} bales/day`
   return `About ${plural(runOut.daysLeft, 'feeding day')} left at your recent rate — ${fmtRate(b.balesPerDay)} bales/day over the last ${b.windowDays} days (fed on ${b.daysWithEntries} of them)`
 }
 
@@ -44,8 +46,9 @@ export async function consequenceFor(
     switch (type) {
       case 'hay_fed':
       case 'bales_stacked':
+      case 'feed_skipped':   // Block 66: a skip moves the balance too — the day reads zero, not the usual
       case 'hay_inventory': {
-        const n = num(type === 'bales_stacked' ? 'count' : 'bales')
+        const n = type === 'feed_skipped' ? 0 : num(type === 'bales_stacked' ? 'count' : 'bales')
         if (n == null) return { lines }
         // Block 11 (11.12): the receipt was six lines, and the first restated
         // what its own label already said. THE BALANCE LEADS now — the number
