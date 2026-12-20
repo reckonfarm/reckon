@@ -193,6 +193,9 @@ async function main() {
     extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {},
   })
   const page = await ctx.newPage()
+  // Block 55: every answer /api/opened gives this signed-in phone, from its first page on.
+  const openedAnswers: number[] = []
+  page.on('response', r => { try { if (new URL(r.url()).pathname === '/api/opened' && r.request().method() === 'POST') openedAnswers.push(r.status()) } catch { /* not a url */ } })
   try {
     // 1 — sign-in sticks
     const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: EMAIL })
@@ -244,6 +247,35 @@ async function main() {
         if (!account || signin) wrong.push(`${path}: ${account ? 'Account' : 'no Account'}${signin ? ' + Sign in' : ''}${/^status/.test(html) ? ` (${html})` : ''}`)
       }
       record('the header says Account from the first byte on every private screen — never Sign in for a beat', wrong.length === 0, wrong.length ? wrong.join(' · ') : '/ranch?tab=ground /today /account')
+    }
+
+    // 2d — Block 55: the signed-in shell notes the open ONCE for the ranch's day,
+    // however many screens are loaded after it, and a signed-out phone sends
+    // nothing. Identity: this is the SMOKE-FAST owner (check 1) on the SMOKE-FAST
+    // ranch, and the row is read back by ranch and person. By now this page has
+    // loaded Today and six more screens — nine document loads, one phone.
+    {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' })
+      await page.goto('/today', { waitUntil: 'domcontentloaded' })
+      for (let i = 0; i < 16 && openedAnswers.length === 0; i++) await page.waitForTimeout(500)
+      await page.waitForTimeout(1_500)
+      const read = await admin.from('app_opens').select('day, opens, installed, first_at').eq('ranch_id', ranchId).eq('user_id', userId)
+      const rows = (read.data ?? []) as { day: string; opens: number; installed: boolean; first_at: string | null }[]
+      const kept = await page.evaluate(`(function(){ try { var k = JSON.parse(localStorage.getItem('dryline_app_opens_v1') || 'null'); return k ? { waiting: (k.waiting || []).length, sent: Object.keys(k.sent || {}).length } : null } catch (e) { return null } })()`) as { waiting: number; sent: number } | null
+      record('55 (ruling 3): a signed-in phone notes the open once for the ranch\'s day — one send, one row with opens 1, nothing waiting — across every screen it loaded',
+        !read.error && openedAnswers.length === 1 && openedAnswers[0] === 200 && rows.length === 1 && rows[0].day === today && rows[0].opens === 1 && rows[0].installed === false && !!rows[0].first_at && kept?.waiting === 0 && kept?.sent === 1,
+        `answers from /api/opened: ${openedAnswers.length ? openedAnswers.join(', ') : 'none sent'} · ${read.error ? `app_opens could not be read (${read.error.message})` : `rows ${rows.length}${rows[0] ? ` (day ${rows[0].day}, opens ${rows[0].opens}, installed ${rows[0].installed})` : ''}`} · the ranch's day ${today} · on the phone: ${kept ? `${kept.sent} sent, ${kept.waiting} waiting` : 'nothing kept'}`)
+
+      const oc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+      const op = await oc.newPage()
+      const outAsked: string[] = []
+      op.on('request', r => { try { if (new URL(r.url()).pathname === '/api/opened') outAsked.push(r.method()) } catch { /* not a url */ } })
+      await op.goto('/today', { waitUntil: 'domcontentloaded' }).catch(() => {})
+      const outPainted = await op.locator('header a[href="/signin"], header [data-audit="sign-in"]').first().waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+      await op.waitForTimeout(7_000)
+      record('55 (ruling 3): signed out, nothing is sent', outPainted && outAsked.length === 0, `${outPainted ? 'the header says Sign in' : 'could not confirm the page was signed out'} · requests to /api/opened: ${outAsked.length}`)
+      await oc.close()
+      await admin.from('app_opens').delete().eq('ranch_id', ranchId)
     }
 
     // 2c — Block 53 (ruling 1), as Block 56A left it: Tell PK — one tap, any
@@ -355,6 +387,14 @@ async function main() {
         record('53 (ruling 1): Tell PK, sent by a Test Ranch hand, saves the words and mails PK with the ranch in the subject — a suite\'s mail starts "[TEST] "',
           kept && (off || (mail.state === 'sent' && !!mail.id && subjectOk)),
           `"Sent. PK will read it." on screen ${sent} · route ${res?.status() ?? 'no answer'} · row ${row ? `page ${row.page_path}` : 'none'} · mail ${mail.state ?? 'not reported'}${mail.id ? ` · provider id ${mail.id}` : ''}${mail.subject ? ` · subject "${mail.subject}"` : ''} · role on the ranch: ${mem?.role ?? '?'}${off ? ' · GAP: mail is switched off on this BASE (EMAILS_DISABLED) — the row is proven, the send is NOT proven end to end' : ''}`)
+        // Block 56B: the same row carries the ranch it was sent from (076's column).
+        {
+          const { data: m2 } = await admin.from('ranch_members').select('ranch_id').eq('user_id', handId).order('created_at', { ascending: true }).limit(1).maybeSingle()
+          const stamped = row ? await admin.from('feedback').select('ranch_id').eq('id', row.id).maybeSingle() : null
+          const got = (stamped?.data as { ranch_id?: string | null } | null)?.ranch_id ?? null
+          record('56B (ruling 4): the Tell PK row carries the ranch it was sent from', !!row && !!m2?.ranch_id && got === m2.ranch_id,
+            !row ? 'no row to read' : stamped?.error ? `ranch_id could not be read (${stamped.error.message})` : `row's ranch ${got ? (got === m2?.ranch_id ? `is ${ranchName}` : 'is a DIFFERENT ranch') : 'is empty'}`)
+        }
         if (row) await admin.from('feedback').delete().eq('id', row.id)
       }
       await fc.close()

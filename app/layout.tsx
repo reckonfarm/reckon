@@ -3,6 +3,7 @@ import { Fraunces, DM_Sans } from "next/font/google";
 import "./globals.css";
 import BottomTabBar from '@/app/components/BottomTabBar'
 import TabOpen from '@/app/components/TabOpen'
+import AppOpened from '@/app/components/AppOpened'
 import InAppBrowserBanner from '@/app/components/InAppBrowserBanner'
 import InstallNudge from '@/app/components/InstallNudge'
 import SignInSheet from '@/app/components/SignInSheet'
@@ -102,6 +103,8 @@ export default function RootLayout({
         <BottomTabBar />
         {/* Block 52: one tab_open event per page view under a tab. */}
         <TabOpen />
+        {/* Block 55: signed in, one quiet note per ranch day that the app was opened. */}
+        <AppOpened />
         <Analytics />
         <SpeedInsights />
       </body>
