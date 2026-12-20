@@ -85,6 +85,11 @@
 //      today" and the receipt offers Just today and Make this the usual; the hay
 //      page's three lines and its one-line equation; a changed head asks once
 //      and moves nothing; the form sets a new amount starting today.
+//  26. EVERY MAP SOURCE IS ONE WE MAY CHARGE ON (Block 63): the county map on
+//      Weather and the ranch map on Ranch › Ground each PAINT a tile from
+//      Esri's keyed hosts (the ranch map both ways, satellite then street), and
+//      across those walks the browser asks nothing of tile.openstreetmap.org,
+//      rainviewer.com or icons.duckduckgo.com — read off the requests made.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -2704,6 +2709,45 @@ async function main() {
           !mine(r) ? notMine(r) : `sheet ${open ? `"${title}"` : 'NOT open'} · starting "${from}" (earliest ${min}) · had ${had} · save reads "${save}" · ${state} · kept ${set ? `8 from ${String(set.payload.from)}` : 'NOTHING'} · line "${line}" · number "${number}"`)
       }
       await uc.close()
+    }
+
+    // ── Block 63 — every map and radar source is one we are allowed to charge on ──
+    // Read off the requests the browser actually MADE, never the source. Identity
+    // first: a map must have PAINTED a tile from Esri's keyed host before its
+    // silence about the other hosts means anything. Hosts only are printed — a
+    // tile's address carries the key.
+    {
+      const BANNED = /tile\.openstreetmap\.org|rainviewer\.com|icons\.duckduckgo\.com/
+      const STREET = 'static-map-tiles-api.arcgis.com', SATELLITE = 'ibasemaps-api.arcgis.com'
+      const ring = [[-108.32, 47.11], [-108.30, 47.11], [-108.30, 47.10], [-108.32, 47.10], [-108.32, 47.11]]
+      const { error: seedErr } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} 63 pasture`, kind: 'pasture', geometry: { type: 'Polygon', coordinates: [ring] }, acres: 420 })
+      const hostOf = (u: string) => { try { return new URL(u).host } catch { return '' } }
+      const walk = async (path: string, mapSel: string, want: string[], between?: (pg: Page) => Promise<void>) => {
+        const pg = await ctx.newPage()
+        const asked: string[] = []
+        pg.on('request', r => asked.push(r.url()))
+        const tiles = `${mapSel} img.leaflet-tile-loaded`
+        const paintedHosts = async () => (await pg.evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(tiles)})).map(function (i) { return i.src })`).catch(() => []) as string[]).map(hostOf)
+        await pg.goto(path, { waitUntil: 'domcontentloaded' }).catch(() => {})
+        const map = pg.locator(`${mapSel} .leaflet-container`).first()
+        const up = await map.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true).catch(() => false)
+        if (up) await map.scrollIntoViewIfNeeded().catch(() => {})
+        await pg.locator(tiles).first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {})
+        const painted = new Set(await paintedHosts())
+        if (up && between) { await between(pg); await pg.waitForTimeout(4_000); for (const h of await paintedHosts()) painted.add(h) }
+        await pg.waitForTimeout(1_500)
+        const banned = [...new Set(asked.filter(u => BANNED.test(u)).map(hostOf))]
+        const missing = want.filter(h => !painted.has(h))
+        await pg.close()
+        return { up, painted: [...painted].filter(Boolean), missing, banned, asked: asked.length }
+      }
+      const say = (w: Awaited<ReturnType<typeof walk>>) => `map ${w.up ? 'up' : 'NOT PAINTED'} · tiles painted from ${w.painted.join(', ') || 'NOWHERE'}${w.missing.length ? ` · none from ${w.missing.join(', ')}` : ''} · ${w.asked} requests · ${w.banned.length ? `ASKED ${w.banned.join(', ')}` : 'none to OpenStreetMap, RainViewer or DuckDuckGo'}`
+      const county = await walk('/weather', '[data-audit="weather-drought-map"]', [STREET])
+      record('63 (ruling 2): the county map on Weather paints Esri\'s keyed street map and asks nothing of tile.openstreetmap.org, rainviewer.com or icons.duckduckgo.com',
+        county.up && county.missing.length === 0 && county.banned.length === 0, say(county))
+      const ranch = await walk('/ranch?tab=ground', '[data-audit="ranch-map"]', [SATELLITE, STREET], async pg => { await pg.locator('[data-audit="ranch-map"] [data-audit="map-layers"]').first().click({ timeout: 8_000 }).catch(() => {}) })
+      record('63 (ruling 2): the ranch map paints Esri\'s keyed satellite picture, then Esri\'s keyed street map on Layers, and asks nothing of tile.openstreetmap.org, rainviewer.com or icons.duckduckgo.com',
+        !seedErr && ranch.up && ranch.missing.length === 0 && ranch.banned.length === 0, seedErr ? `the drawn pasture was not seeded: ${seedErr.message}` : say(ranch))
     }
   } catch (e) {
     record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))

@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { MapContainer, TileLayer, CircleMarker, Popup, GeoJSON, useMap } from 'react-leaflet'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { MapContainer, CircleMarker, Popup, GeoJSON, useMap } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
 import Link from 'next/link'
 import 'leaflet/dist/leaflet.css'
+import ImageryLayer, { KeyMissingLine } from '@/app/components/map/ImageryLayer'
 import type { Feature, FeatureCollection } from 'geojson'
 import { warning } from '@/lib/brand-colors'
 import { loadNpCounties } from '@/lib/np-counties'
@@ -242,6 +243,7 @@ export default function HayMapClient({
   const [releaseDate, setReleaseDate] = useState<number | null>(null)
   const [status, setStatus] = useState<DroughtStatus>('loading')
   const [tilesLoaded, setTilesLoaded] = useState(false)
+  const baseSettled = useCallback(() => setTilesLoaded(true), [])
   const [legendOpen, setLegendOpen] = useState(false)   // compact legend: collapsed by default
   const legendRef = useRef<HTMLDivElement>(null)
 
@@ -375,11 +377,7 @@ export default function HayMapClient({
         keyboard={interactive}
         zoomControl={interactive}
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          eventHandlers={{ load: () => setTilesLoaded(true) }}
-        />
+        <ImageryLayer basemap="street" onSettled={baseSettled} />
 
         {/* Hay score choropleth — painted first so it sits beneath the drought layer (when
             both are on) and the pins. Dashboard embed only; /hay/map never mounts it. */}
@@ -591,6 +589,7 @@ export default function HayMapClient({
         )}
       </div>
       )}
+      <KeyMissingLine className="absolute inset-x-3 bottom-3 z-[1000] rounded-lg bg-white/95 px-3 py-2" />
     </div>
   )
 }

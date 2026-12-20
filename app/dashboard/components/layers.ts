@@ -53,29 +53,29 @@ export interface ImageLayer extends BaseLayer {
   opacity?: number
 }
 
-// Animated raster RADAR layer (RainViewer). Structurally different from the vector
-// layers: it's a Leaflet TileLayer cycling timestamped frames, not GeoJSON. ALL the
-// provider knobs live here as explicit config — the swap point for a future custom
-// renderer (change this def, not the map component).
+// Animated raster RADAR layer (National Weather Service). Structurally different
+// from the vector layers: it cycles timestamped frames of a NOAA image service, not
+// GeoJSON. Each frame is one raster in the service's catalog, drawn by its id (see
+// /api/layers/radar for why the id and not a time). ALL the knobs live here as
+// explicit config — the swap point for a future renderer (change this def, not the
+// map component).
 export interface RadarLayer extends BaseLayer {
-  type:            'radar'                 // proxy returns { host, frames:[{time,path}] }
-  tileUrlTemplate: string                  // {host}{path}/{size}/{z}/{x}/{y}/{palette}/{smooth}_{snow}.png
-  palette:         number                  // RainViewer color scheme (6 = NEXRAD, NWS-style)
-  size:            256 | 512
-  smooth:          0 | 1
-  snow:            0 | 1
+  type:            'radar'                 // proxy returns { service, frames:[{id,time}] }
+  tileSize:        256 | 512               // px per export; 512 asks NOAA for a quarter as many pictures
   opacity:         number                  // drawn ABOVE the base map
   frameCount:      number                  // how many recent frames the loop uses (cab-tunable)
   loopSpeedMs:     number                  // ms per frame while playing (the cadence knob)
   fadeMs:          number                  // cross-fade duration between frames while playing
   defaultMode:     'latest' | 'loop'       // 'latest' = open on newest frame only (light for 3G)
+  refreshMs:       number                  // how often an open map asks for the frame list again
+  oldAfterMin:     number                  // past this the map says how old the newest frame is
 }
 
 // ─── AHPS observed-precipitation RASTER (NOAA RFC QPE export service) ───────────
 // A dynamic ArcGIS MapServer raster (export-only, NOT tile-cached) served in Web
-// Mercator (3857) — so it aligns NATIVELY with the OSM base, radar, and the county
+// Mercator (3857) — so it aligns NATIVELY with the base map, radar, and the county
 // grid (no reprojection). Rendered as <img> export tiles fetched per-tile-bbox
-// straight from NOAA (same direct-load path as the radar tiles), behind its own
+// straight from NOAA (the same direct-load path as the radar), behind its own
 // thin /api/layers/<id> proxy for honest availability + the "as of" ending date.
 // Multi-window: one toggle tab, with a 30-day / 90-day segmented control IN the view
 // (the same in-view-control pattern as radar's play/pause).
@@ -201,9 +201,33 @@ export const alerts: VectorLayer = {
   },
 }
 
-// ─── RainViewer radar — the default map layer ──────────────────────────────────
-// NEXRAD palette (NWS-style), 65% opacity over the base. Opens on the latest frame
-// (one tile-set, light for 3G); a play control loops the recent frames on demand.
+// ─── National Weather Service radar ────────────────────────────────────────────
+// Block 63. NOAA's `radar/radar_base_reflectivity_time` ImageServer: MRMS
+// quality-controlled base reflectivity, time-stepped. Its own description says a new
+// picture every five minutes and a four-hour window; read on Dec 19, 2026 the catalog
+// held 18 lower-48 frames, six to eight minutes apart (about two hours). A government
+// work, free to use in a product people pay for. RainViewer (personal and educational
+// use only) is gone from here, from the proxy and from the attribution.
+// 65% opacity over the base. Opens on the latest frame (one tile-set, light for 3G);
+// a play control loops the recent frames on demand.
+//
+// THE KEY IS NOT FINISHED. NOAA colours the picture itself, on a smooth ramp, so the
+// key must be the colours it paints. These three were read off the service's own
+// picture on Dec 19, 2026 — a winter night with nothing heavier than a yellow return
+// anywhere in the lower 48. The top of the ramp was not in it, so it is not in the
+// key. Read it off a storm-day picture before this layer is un-parked.
+export const RADAR_SERVICE = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer'
+
+/** One 3857 tile of one radar frame, straight from NOAA. z/x/y are on the grid of `size`-px tiles. */
+export function radarTileUrl(service: string, frameId: number, size: number, z: number, x: number, y: number): string {
+  const R = 20037508.342789244   // Web-Mercator world half-extent (meters)
+  const span = (2 * R) / 2 ** z
+  const xmin = -R + x * span, xmax = -R + (x + 1) * span
+  const ymax =  R - y * span, ymin =  R - (y + 1) * span
+  const lock = encodeURIComponent(JSON.stringify({ mosaicMethod: 'esriMosaicLockRaster', lockRasterIds: [frameId] }))
+  return `${service}/exportImage?bbox=${xmin},${ymin},${xmax},${ymax}` +
+    `&bboxSR=3857&imageSR=3857&size=${size},${size}&format=png32&transparent=true&mosaicRule=${lock}&f=image`
+}
 
 export const radar: RadarLayer = {
   id:              'radar',
@@ -211,26 +235,23 @@ export const radar: RadarLayer = {
   inToggle:    false,   // PARKED per North Star v3 §6 (moisture tabs → one page); def/proxy/renderer intact — un-park by deleting this line
   category:        'water',
   type:            'radar',
-  endpoint:        '/api/layers/radar',     // frame-list proxy (host + timestamped frames)
-  attribution:     'RainViewer Radar',
+  endpoint:        '/api/layers/radar',     // frame-list proxy (service + timestamped frames)
+  attribution:     'National Weather Service radar',
   loadingNote:     'Loading radar…',
   failure:         { note: 'Radar temporarily unavailable' },
   legend: [
-    { color: '#fd0000', label: 'Intense' },
-    { color: '#fdf802', label: 'Heavy' },
-    { color: '#02fd02', label: 'Moderate' },
-    { color: '#04e9e7', label: 'Light' },
+    { color: '#e4cf01', label: 'Heavy' },
+    { color: '#19d62c', label: 'Moderate' },
+    { color: '#4d66a2', label: 'Light' },
   ],
-  tileUrlTemplate: '{host}{path}/{size}/{z}/{x}/{y}/{palette}/{smooth}_{snow}.png',
-  palette:         6,      // NEXRAD Level III
-  size:            256,
-  smooth:          1,
-  snow:            1,
+  tileSize:        512,
   opacity:         0.65,
-  frameCount:      13,     // RainViewer's full past set (~2h of 10-min frames)
+  frameCount:      9,      // about the last hour, at six to eight minutes a frame
   loopSpeedMs:     450,    // cadence that feels smooth once the cross-fades overlap
   fadeMs:          200,    // cross-fade between outgoing/incoming frame (< loopSpeedMs)
   defaultMode:     'latest',
+  refreshMs:       300_000,
+  oldAfterMin:     30,
 }
 
 // ─── AHPS observed precip vs normal — the drought-relevant raster layer ─────────
