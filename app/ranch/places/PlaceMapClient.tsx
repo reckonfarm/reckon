@@ -637,7 +637,7 @@ export default function PlaceMapClient({
           Both stack in the top-RIGHT corner: Leaflet's own zoom control owns
           the top-left, and a button sitting on top of it was the first thing
           the rendered page showed. */}
-      {basemap === 'satellite' && IMAGERY_KEY_MISSING && !drawing && (
+      {IMAGERY_KEY_MISSING && !drawing && (
         <p className="pointer-events-none absolute inset-x-3 bottom-3 z-[1000] rounded-lg bg-white/95 px-3 py-2 font-dm-sans text-[15px] text-ink" data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
       )}
       {/* Block 26c (PK, Apple Maps as the reference): at most TWO controls on the

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 // GET /api/layers/ahps — availability probe + "as of" date for the AHPS observed-precip
 // raster (NOAA RFC QPE). Mirrors /api/layers/radar: AbortController timeout, honest
 // output, short cache. The raster TILES load DIRECTLY from NOAA's export endpoint as
-// <img> (same as the radar tiles from RainViewer); this proxy only reports whether the
+// <img> (same as the radar from the Weather Service); this proxy only reports whether the
 // service is reachable and the window's ending date, so the map can show an honest
 // "temporarily unavailable" instead of a blank-pretending-loaded layer.
 //

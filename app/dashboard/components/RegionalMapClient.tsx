@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { MapContainer, TileLayer, GeoJSON, useMap, CircleMarker, Popup } from 'react-leaflet'
+import { MapContainer, GeoJSON, useMap, CircleMarker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { FeatureCollection } from 'geojson'
-import { LAYERS, type VectorLayer, type RadarLayer, type RasterLayer, type LayerRuntime } from './layers'
+import { LAYERS, radarTileUrl, type VectorLayer, type RadarLayer, type RasterLayer, type LayerRuntime } from './layers'
+import ImageryLayer, { KeyMissingLine } from '@/app/components/map/ImageryLayer'
 import { timeoutSignal } from '@/lib/external-fetch'
 import { warning, forestGreen, cream, rust } from '@/lib/brand-colors'
 
@@ -421,10 +422,7 @@ function VectorLayerView({ layer, runtime, center, zoom, countyLabel, selectedFi
       <MapContainer center={center} zoom={zoom} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
         {/* County base grid FIRST → bottom of the overlay stack, under the data layer. */}
         <CountyLines selectedFips={selectedFips} />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <ImageryLayer basemap="street" />
         {status === 'ok' && geo && (
           // Keyed by asOfMs (USDM: release date) ?? layer.id — remounts the GeoJSON on new
           // data so Leaflet redraws, exactly as the inline GeoJSON key did before extraction.
@@ -437,23 +435,47 @@ function VectorLayerView({ layer, runtime, center, zoom, countyLabel, selectedFi
   )
 }
 
-// ─── Animated RADAR layer renderer (RainViewer) ────────────────────────────────
-// Structurally separate from VectorLayerView: Leaflet TileLayers cycling timestamped
-// frames over the base map (no GeoJSON). Opens on the LATEST frame only (ONE tile-set,
-// light for 3G); a play control loops the recent frames on demand. While playing it
-// renders TWO tile buffers and CROSS-FADES opacity between the outgoing/incoming frame
-// (masking the ~10-min positional jump that a hard swap shows as a pop), and PRELOADS
-// the loop's tiles so frames don't arrive in chunks — both opt-in on PLAY, so the cab
-// open cost is unchanged. All provider knobs (frameCount, loopSpeedMs cadence, fadeMs)
-// come from the RadarLayer def (the swap point). Honest-degraded: a failed frame-list
-// fetch shows "temporarily unavailable" with the base map still live — never a stale
-// frame labelled current.
-interface RadarFrame { time: number; path: string }
+// ─── Animated RADAR layer renderer (National Weather Service) ──────────────────
+// Structurally separate from VectorLayerView: frames of NOAA's radar image service
+// cycling over the base map (no GeoJSON). Opens on the LATEST frame only (ONE
+// tile-set, light for 3G); a play control loops the recent frames on demand. While
+// playing it renders TWO buffers and CROSS-FADES opacity between the outgoing and
+// incoming frame (masking the positional jump a hard swap shows as a pop), and
+// PRELOADS the loop's tiles so frames don't arrive in chunks — both opt-in on PLAY, so
+// the cab open cost is unchanged. All knobs (frameCount, loopSpeedMs cadence, fadeMs,
+// tile size) come from the RadarLayer def (the swap point). Honest: every frame is
+// drawn by its own id and its own time is printed; an open map asks for the list again
+// every few minutes; a newest frame past oldAfterMin says how old it is; a failed
+// read shows "temporarily unavailable" with the base map still live — never a stale
+// frame presented as current.
+interface RadarFrame { id: number; time: number }
+
+// One frame, as export tiles straight from NOAA. A new frame is a new Leaflet layer
+// (its URL is not a template Leaflet can re-fill), and its opacity is set after it is
+// made so a cross-fade only ever changes opacity.
+function RadarFrameTiles({ service, frameId, size, opacity, fade }: { service: string; frameId: number; size: number; opacity: number; fade: boolean }) {
+  const map = useMap()
+  const layerRef = useRef<L.TileLayer | null>(null)
+  useEffect(() => {
+    const down = Math.log2(size / 256)   // a 512-px tile at map zoom Z is the XYZ tile one zoom out
+    const Frame = L.TileLayer.extend({
+      getTileUrl(coords: L.Coords) { return radarTileUrl(service, frameId, size, coords.z - down, coords.x, coords.y) },
+    })
+    const Ctor = Frame as unknown as new (url: string, opts?: L.TileLayerOptions) => L.TileLayer
+    const layer = new Ctor('', { opacity: 0, zIndex: 500, tileSize: size, className: fade ? 'leaflet-radar-fade' : undefined })
+    layer.addTo(map)
+    layerRef.current = layer
+    return () => { map.removeLayer(layer); layerRef.current = null }
+  }, [map, service, frameId, size, fade])
+  useEffect(() => { layerRef.current?.setOpacity(opacity) }, [opacity, map, service, frameId, size, fade])
+  return null
+}
 
 function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: { layer: RadarLayer; center: [number, number]; zoom: number; selectedFips?: string; alertsEndpoint: string | null }) {
-  const [host, setHost]       = useState<string | null>(null)
+  const [service, setService] = useState<string | null>(null)
   const [frames, setFrames]   = useState<RadarFrame[]>([])
   const [status, setStatus]   = useState<'loading' | 'ok' | 'error'>('loading')
+  const [ageMin, setAgeMin]   = useState<number | null>(null)   // the newest frame's age when the list was last read
   const [idx, setIdx]         = useState(0)           // active (front) frame
   const [prevIdx, setPrevIdx] = useState(0)           // outgoing (fading-out) frame
   const [front, setFront]     = useState<'a' | 'b'>('a')   // which of the two buffers is on top
@@ -471,21 +493,29 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
     ALERTS_LAYER ? { ...ALERTS_LAYER.style(feature), fillOpacity: 0.18 } : {}
   const alertsCount = alertsGeo?.features.length ?? 0
 
-  // Fetch the frame list; open on the LATEST frame (no auto-loop unless defaultMode says).
+  // Read the frame list, and again every refreshMs while the map is open, so a map
+  // left up never keeps calling an old frame the latest. Each read lands on the LATEST
+  // frame (no auto-loop unless defaultMode says). A read that fails takes the radar
+  // down to "temporarily unavailable" until one succeeds.
   useEffect(() => {
     let cancelled = false
-    fetch(layer.endpoint)
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error('bad status'))))
-      .then((d: { host?: string; frames?: RadarFrame[]; error?: boolean }) => {
-        if (cancelled) return
-        if (d.error || !d.host || !Array.isArray(d.frames) || d.frames.length === 0) { setStatus('error'); return }
-        const recent = d.frames.slice(-layer.frameCount)           // most-recent N
-        const last = recent.length - 1
-        setHost(d.host); setFrames(recent); setIdx(last); setPrevIdx(last); setStatus('ok')   // latest
-      })
-      .catch(() => { if (!cancelled) setStatus('error') })
-    return () => { cancelled = true }
-  }, [layer.endpoint, layer.frameCount])
+    const read = () => {
+      fetch(layer.endpoint, { signal: timeoutSignal() })
+        .then(r => (r.ok ? r.json() : Promise.reject(new Error('bad status'))))
+        .then((d: { service?: string | null; frames?: RadarFrame[]; error?: boolean }) => {
+          if (cancelled) return
+          if (d.error || !d.service || !Array.isArray(d.frames) || d.frames.length === 0) { setStatus('error'); return }
+          const recent = d.frames.slice(-layer.frameCount)           // most-recent N
+          const last = recent.length - 1
+          setService(d.service); setFrames(recent); setIdx(last); setPrevIdx(last); setStatus('ok')   // latest
+          setAgeMin(Math.max(0, Math.round((Date.now() / 1000 - recent[last].time) / 60)))
+        })
+        .catch(() => { if (!cancelled) setStatus('error') })
+    }
+    read()
+    const t = setInterval(read, layer.refreshMs)
+    return () => { cancelled = true; clearInterval(t) }
+  }, [layer.endpoint, layer.frameCount, layer.refreshMs])
 
   // Loop only while playing — advance the frame AND flip the front buffer, so the new
   // frame fades IN (0 → opacity) while the outgoing one fades OUT. The two-buffer swap is
@@ -501,46 +531,38 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
 
   // PRELOAD — opt-in on PLAY only (cab open cost unchanged). Warm the browser cache for
   // the visible viewport across every loop frame, so frames don't arrive in chunks mid-
-  // loop (the load-flash). Best-effort and capped, so a zoomed-out view can't fire a
-  // tile storm; tiles the buffers then request come straight from cache.
+  // loop (the load-flash). Best-effort and capped — these are pictures NOAA draws on
+  // request, so a zoomed-out view must not fire a storm of them; the URLs are the very
+  // ones the buffers then ask for, so those come straight from cache.
   useEffect(() => {
-    if (!playing || !host || frames.length < 2) return
+    if (!playing || !service || frames.length < 2) return
     const map = mapRef.current
     if (!map) return
-    const z = Math.round(map.getZoom())
+    const mapZoom = Math.round(map.getZoom())
+    const z = mapZoom - Math.log2(layer.tileSize / 256)
     const b = map.getBounds()
-    const nw = map.project(b.getNorthWest(), z).divideBy(256).floor()
-    const se = map.project(b.getSouthEast(), z).divideBy(256).floor()
-    const cols = Math.max(0, Math.min(se.x - nw.x + 1, 6))
-    const rows = Math.max(0, Math.min(se.y - nw.y + 1, 6))
+    const nw = map.project(b.getNorthWest(), mapZoom).divideBy(layer.tileSize).floor()
+    const se = map.project(b.getSouthEast(), mapZoom).divideBy(layer.tileSize).floor()
+    const cols = Math.max(0, Math.min(se.x - nw.x + 1, 4))
+    const rows = Math.max(0, Math.min(se.y - nw.y + 1, 4))
     const imgs: HTMLImageElement[] = []
     for (const f of frames) {
       for (let dx = 0; dx < cols; dx++) {
         for (let dy = 0; dy < rows; dy++) {
           const img = new Image()
-          img.src = `${host}${f.path}/${layer.size}/${z}/${nw.x + dx}/${nw.y + dy}/${layer.palette}/${layer.smooth}_${layer.snow}.png`
+          img.src = radarTileUrl(service, f.id, layer.tileSize, z, nw.x + dx, nw.y + dy)
           imgs.push(img)
         }
       }
     }
     return () => { imgs.forEach(i => { i.src = '' }) }
-  }, [playing, host, frames, layer.size, layer.palette, layer.smooth, layer.snow])
+  }, [playing, service, frames, layer.tileSize])
 
-  // Build a frame's full tile-URL template ({z}/{x}/{y} left for Leaflet to fill).
-  const frameUrl = (f?: RadarFrame) =>
-    host && f
-      ? layer.tileUrlTemplate
-          .replace('{host}', host).replace('{path}', f.path)
-          .replace('{size}', String(layer.size))
-          .replace('{palette}', String(layer.palette))
-          .replace('{smooth}', String(layer.smooth)).replace('{snow}', String(layer.snow))
-      : null
-
-  const frame   = frames[idx]
-  const tileUrl = frameUrl(frame)                                  // single layer (latest / paused)
-  const aUrl    = frameUrl(frames[front === 'a' ? idx : prevIdx])  // buffer A
-  const bUrl    = frameUrl(frames[front === 'b' ? idx : prevIdx])  // buffer B
+  const frame  = frames[idx]
+  const aFrame = frames[front === 'a' ? idx : prevIdx]   // buffer A
+  const bFrame = frames[front === 'b' ? idx : prevIdx]   // buffer B
   const asOf = frame ? new Date(frame.time * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null
+  const old = ageMin != null && ageMin > layer.oldAfterMin
 
   return (
     <div className="relative h-[400px] overflow-hidden rounded-xl border border-forest-green/10">
@@ -550,20 +572,17 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
       <MapContainer ref={mapRef} center={center} zoom={zoom} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
         {/* County base grid on the RADAR default view too — sits under the radar tiles. */}
         <CountyLines selectedFips={selectedFips} />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <ImageryLayer basemap="street" />
         {/* Paused / latest: ONE tile-set (light for the cab). Playing: TWO buffers that
             cross-fade — the new frame fades in as the old fades out. */}
-        {status === 'ok' && !playing && tileUrl && (
-          <TileLayer url={tileUrl} opacity={layer.opacity} zIndex={500} />
+        {status === 'ok' && !playing && service && frame && (
+          <RadarFrameTiles service={service} frameId={frame.id} size={layer.tileSize} opacity={layer.opacity} fade={false} />
         )}
-        {status === 'ok' && playing && aUrl && (
-          <TileLayer className="leaflet-radar-fade" url={aUrl} opacity={front === 'a' ? layer.opacity : 0} zIndex={500} />
+        {status === 'ok' && playing && service && aFrame && (
+          <RadarFrameTiles service={service} frameId={aFrame.id} size={layer.tileSize} opacity={front === 'a' ? layer.opacity : 0} fade />
         )}
-        {status === 'ok' && playing && bUrl && (
-          <TileLayer className="leaflet-radar-fade" url={bUrl} opacity={front === 'b' ? layer.opacity : 0} zIndex={500} />
+        {status === 'ok' && playing && service && bFrame && (
+          <RadarFrameTiles service={service} frameId={bFrame.id} size={layer.tileSize} opacity={front === 'b' ? layer.opacity : 0} fade />
         )}
         {/* Alerts LAST → top of the stack (base → radar → county lines → alerts). Draws
             ONLY on 'ok'; keyed by endpoint so a county switch remounts it fresh (no bleed). */}
@@ -600,16 +619,17 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
         </div>
       )}
 
-      {/* Legend + staleness ("Radar as of HH:MM") / honest-degraded note. */}
-      <div className="absolute bottom-3 right-3 z-[1000] rounded-lg border border-black/10 bg-white/95 px-3 py-2 font-dm-sans">
-        <div className="text-[14px] font-semibold text-forest-green">{layer.attribution}</div>
+      {/* Legend + the frame's own time ("Radar as of HH:MM"), how old the newest one is
+          once that matters, or the honest-degraded note. */}
+      <div className="absolute bottom-3 right-3 z-[1000] max-w-[176px] rounded-lg border border-black/10 bg-white/95 px-3 py-2 font-dm-sans">
+        <div className="text-[14px] font-semibold leading-tight text-forest-green">{layer.attribution}</div>
         <div className="mb-1.5 text-[14px] text-secondary-ink">
           {status === 'loading'
             ? (layer.loadingNote ?? 'Loading…')
             : status === 'error'
               ? <span style={{ color: warning }}>{layer.failure.note}</span>
               : asOf
-                ? `Radar as of ${asOf}`
+                ? <>Radar as of {asOf}{old && <span style={{ color: warning }} data-audit="radar-old"> · newest is {ageMin} min old</span>}</>
                 : ''}
         </div>
         {layer.legend.map(({ color, label }) => (
@@ -629,7 +649,7 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
 // imageSR=3857, so even a service whose NATIVE SR isn't web-mercator (e.g. WPC QPF's
 // sphere CRS) is reprojected server-side and returns a 3857-aligned PNG — no client
 // reprojection. Used by AHPS observed precip AND WPC QPF forecast. Tiles load as <img>
-// straight from NOAA (same direct path as the radar tiles). zIndex sits above the base
+// straight from NOAA (the same direct path as the radar). zIndex sits above the base
 // map; the county grid lives in the overlayPane (always above the tilePane) so the
 // outline draws over it.
 function ArcgisExportTiles({ service, layerId, opacity }: { service: string; layerId: number; opacity: number }) {
@@ -717,10 +737,7 @@ function RasterLayerView({ layer, center, zoom, selectedFips }: {
         {/* County base grid FIRST → overlayPane sits above the tilePane, so the county
             outline draws OVER the precip raster (county outlined, precip colored inside). */}
         <CountyLines selectedFips={selectedFips} />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <ImageryLayer basemap="street" />
         {/* Export tiles only when the probe is healthy; keyed by window so a 30↔90 switch
             swaps the raster cleanly. */}
         {status === 'ok' && (
@@ -821,6 +838,8 @@ export default function RegionalMapClient({ center, countyLabel, fips, runtime =
         // AHPS observed-precip export-tile raster + in-view 30/90-day control.
         <RasterLayerView key={activeLayer.id} layer={activeLayer} center={mapCenter} zoom={mapZoom} selectedFips={fips} />
       ) : null}
+      {/* Block 63: a build with no map key says so in one line, and draws on plain ground. */}
+      <KeyMissingLine />
 
       {/* Layer toggle grid — only when there's an actual choice (2+ visible layers).
           With the §6 collapse leaving USDM alone, this renders nothing; un-parking
@@ -845,7 +864,7 @@ export default function RegionalMapClient({ center, countyLabel, fips, runtime =
 
       <p className="mt-2 font-dm-sans text-[14px] text-secondary-ink">
         {activeLayer
-          ? `Interactive ${activeLayer.attribution}, centered on your county. Base map © OpenStreetMap.`
+          ? `Interactive ${activeLayer.attribution}, centered on your county.`
           : ''}
       </p>
 

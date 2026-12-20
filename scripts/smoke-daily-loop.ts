@@ -3764,7 +3764,7 @@ async function main() {
       await page.keyboard.press('Escape').catch(() => {})
 
       // Kill the tiles (the network the map needs): Today still paints, the polygons still draw, the tap still works.
-      await page.route(/ibasemaps-api\.arcgis\.com|tile\.openstreetmap\.org/, r => r.abort())
+      await page.route(/ibasemaps-api\.arcgis\.com|static-map-tiles-api\.arcgis\.com/, r => r.abort())
       await page.goto(GROUND, { waitUntil: 'domcontentloaded' })
       const ledgersUp = await page.locator('[data-audit="ranch-tabs"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)   // Block 52: the page the map is on is Ranch
       await page.locator('[data-audit="ranch-map"] .leaflet-overlay-pane canvas').first().waitFor({ timeout: 25_000 }).catch(() => {})
@@ -3776,7 +3776,7 @@ async function main() {
       const tapOff = await sheet.waitFor({ timeout: 8_000 }).then(() => true).catch(() => false)
       record('26 (ruling 4): with every tile refused, Ranch still paints, the polygons still draw on plain ground, and a tap still opens the place',
         ledgersUp && tilesShown === 0 && paintOff.edges >= 4 && paintOff.hit / paintOff.edges >= 0.6 && tapOff, `Ranch ${ledgersUp} · tiles ${tilesShown} · edge ${paintOff.hit} of ${paintOff.edges} in the bunch's colour · tap ${tapOff}`)
-      await page.unroute(/ibasemaps-api\.arcgis\.com|tile\.openstreetmap\.org/)
+      await page.unroute(/ibasemaps-api\.arcgis\.com|static-map-tiles-api\.arcgis\.com/)
 
       // ── Block 29: "N changes" steps the map through what B recorded ───────────
       // A sees B's changes. B moves lot26 to the empty pasture (a move with two
