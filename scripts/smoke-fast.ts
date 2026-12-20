@@ -97,6 +97,12 @@
 //      usual of 7 and the same run-out date; signing in to the Test Ranch with
 //      numbers kept writes nothing and says so. (scripts/lib/first-minute-checks.ts;
 //      ONLY=67 runs sign-in and this section alone.)
+//  28. "YOU ASKED FOR THIS. IT'S IN." (Block 56C), on its own ranch: PK's note
+//      and the sender's own words, cut at 80, read exactly as written at 320 and
+//      390 above the feeding rows; only the older of two shows; water and the
+//      first feeding row stay on the first screen at 320; Got it takes it away
+//      for good, with signal or without; a thumb has no "You wrote" line; signed
+//      out, nothing. (scripts/lib/shipped-checks.ts; ONLY=56C.)
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -111,6 +117,7 @@ import exampleFixture from '../lib/example-ranch/fixture.json'
 import { lfpYears, askFsaWords } from '../lib/lfp-year'
 import { fmtDeadlineLong } from '../lib/programDates'
 import { FIRST_EMAIL, firstMinuteChecks } from './lib/first-minute-checks'
+import { SHIPPED_EMAIL, SHIPPED_MARK, shippedChecks } from './lib/shipped-checks'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -154,7 +161,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -163,6 +170,7 @@ async function sweep() {
   const junk = ((ranches ?? []) as { id: string; name: string }[]).filter(r => r.name.startsWith(PREFIX)).map(r => r.id)
   if (junk.length) await admin.from('ranches').delete().in('id', junk)
   for (const id of ids) await admin.auth.admin.deleteUser(id)
+  await admin.from('feedback').delete().eq('url', SHIPPED_MARK)   // Block 56C: a crashed run's shipped-message rows (made directly, never real mail)
 }
 
 async function seed() {
@@ -223,6 +231,7 @@ async function main() {
     if (signedIn !== 1) throw new Error('not signed in')
     // ONLY=67: sign-in and the first-minute section alone (a section that was fixed is rerun by itself, never the whole tier).
     if (process.env.ONLY === '67') { await firstMinuteChecks({ browser, BASE, BYPASS, admin, record, PREFIX, FOUR, ownerCtx: ctx }); throw new OnlyDone() }
+    if (process.env.ONLY === '56C') { await shippedChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
 
     // 2 — every screen paints its own landmark, not just a 200
     const screens: [string, string][] = [
@@ -2812,8 +2821,11 @@ async function main() {
 
     // ── Block 67 — the first minute ──
     await firstMinuteChecks({ browser, BASE, BYPASS, admin, record, PREFIX, FOUR, ownerCtx: ctx })
+
+    // 28 — "You asked for this. It's in." (Block 56C)
+    await shippedChecks({ browser, BASE, BYPASS, admin, record, PREFIX })
   } catch (e) {
-    if (e instanceof OnlyDone) console.log('\nONLY=67 — sign-in and the first-minute section; every other section was NOT run. A partial, not the fast tier.')
+    if (e instanceof OnlyDone) console.log(`\nONLY=${process.env.ONLY} — sign-in and that one section; every other section was NOT run. A partial, not the fast tier.`)
     else record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
   } finally {
     await browser.close().catch(() => {})

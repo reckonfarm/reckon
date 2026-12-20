@@ -55,6 +55,7 @@ import { createClient } from '@/lib/supabase-server'
 import MorningPage from '@/app/components/morning/MorningPage'
 import MorningCountyControl from '@/app/components/morning/MorningCountyControl'
 import MorningOpen from '@/app/components/morning/MorningOpen'
+import ShippedLine from '@/app/components/ShippedLine'
 import { MorningPublic, MorningPlaceSection } from '@/app/components/morning/sections'
 import { resolvePublicCounty, hasSessionCookie, type ResolvedCounty } from '@/lib/morning/county'
 import { getHomeCountyFips } from '@/lib/concierge-service'
@@ -541,6 +542,9 @@ export async function DashboardShell({
             {/* Block 66 (carried in): the order here is fixed — water that is not OK, your place, then the feeding
                 rows (the usual, or the repeat row) with the "Still right?" line at their top, and only then weather,
                 cattle and news. The fast tier reads this order as painted. */}
+            {/* Block 56C: "You asked for this. It's in." — to the person who sent the message only, in the page and
+                directly above the feeding rows. It holds no space; most mornings it is not there. */}
+            <ShippedLine />
             {/* The floor is measured (Block 7.7): a repeat card renders 232 px at 390 and 253 at 320. */}
             <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>
               <RepeatLastFeeding supabase={supabase} userId={user.id} />
