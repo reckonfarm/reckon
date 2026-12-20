@@ -11,6 +11,8 @@ import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import ProfileForm from './ProfileForm'
 import RanchNameCard from './RanchNameCard'
 import RanchPeopleCard from './RanchPeopleCard'
+import CopyRecordsRow from './CopyRecordsRow'
+import { membershipRole } from '@/lib/invitations'
 import SignOutButton from './SignOutButton'
 import ShareButton from '@/app/components/ShareButton'
 import SignInGate from '@/app/components/SignInGate'
@@ -40,6 +42,8 @@ export default async function AccountPage() {
     </>
   )
   const ranchId = await resolveRanchId(supabase, user.id).catch(() => null)
+  // Block 71: the copy is the owner's. The route decides again; this only picks which row to paint.
+  const isOwner = ranchId ? (await membershipRole(supabase, user.id, ranchId).catch(() => null)) === 'owner' : false
   return (
     <>
       <SiteHeader />
@@ -63,6 +67,7 @@ export default async function AccountPage() {
         <section className="mt-6" aria-labelledby="acct-ranch">
           <h2 id="acct-ranch" className={`${EYEBROW} !text-ink`}>Ranch settings</h2>
           <RanchNameCard />
+          <CopyRecordsRow owner={isOwner} />
         </section>
 
         <section className="mt-6" aria-labelledby="acct-crew">

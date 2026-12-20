@@ -1,7 +1,7 @@
 # Dryline — Privacy Policy
 
 **Effective date:** June 2, 2026
-**Last updated:** December 19, 2026
+**Last updated:** December 20, 2026
 
 This Privacy Policy explains how Dryline ("Dryline," "we," "us") collects, uses, and shares information when you use dryline.farm and related services (the "Service"). By using the Service, you agree to this policy.
 
@@ -35,7 +35,7 @@ We use information to:
 - comply with law and enforce our Terms of Service.
 
 ## 4. Your ranch records
-Your ranch records belong to you. We use them only to provide and improve the Service to you. We do not sell them, and we do not share them with third parties except the processors needed to run the Service (Section 5). Everyone you add to your ranch can see that ranch's records; other ranches cannot. You can export your records at any time by contacting us.
+Your ranch records belong to you. We use them only to provide and improve the Service to you. We do not sell them, and we do not share them with third parties except the processors needed to run the Service (Section 5). Everyone you add to your ranch can see that ranch's records; other ranches cannot. The ranch owner can get a copy of what the ranch has entered at any time, from the Account page.
 
 ## 5. How we share information
 We do not sell your personal information. We share it only:
@@ -59,7 +59,7 @@ We use reasonable administrative, technical, and physical safeguards to protect 
 
 ## 10. Your choices and rights
 - **Access / update** — you can view and update your account information and ranch records in the Service.
-- **Export** — you can ask for a copy of your ranch records at any time.
+- **Export** — the ranch owner can get a copy of what the ranch has entered at any time, from the Account page. The copy holds names, not email addresses or phone numbers.
 - **Deletion** — you can request deletion of your account and personal data by contacting us (Section 13).
 - **Email** — you can stop email alerts in your profile settings or via the link in those emails; you may still receive transactional messages tied to your account.
 - **State privacy rights** — depending on where you live (e.g., California and other states), you may have additional rights to access, delete, correct, or opt out of certain processing. To exercise them, contact us (Section 13).

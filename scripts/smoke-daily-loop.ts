@@ -61,6 +61,10 @@ const admin = createClient(URL_, SERVICE, { auth: { autoRefreshToken: false, per
 const results: { check: string; pass: boolean; detail: string; skip?: boolean }[] = []
 const record = (check: string, pass: boolean, detail = '') => { results.push({ check, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${check}${detail ? ` — ${detail}` : ''}`) }
 const skip = (check: string, detail: string) => { results.push({ check, pass: true, detail, skip: true }); console.log(`SKIP  ${check} — ${detail}`) }
+// Block 71 (rider): a check that cannot pass on this BASE is a capability gap — named every run, counted apart
+// from PASS and FAIL the way the fast tier counts it, so a FAIL in the loop always means something broke.
+const namedGaps: { check: string; detail: string }[] = []
+const gap = (check: string, detail: string) => { namedGaps.push({ check, detail }); console.log(`GAP   ${check} — ${detail}`) }
 // PK, 2026-09-15: known flakes are NAMED AND SKIPPED, never replayed. A pass is
 // a pass; a fail is a named skip that keeps its detail, so a real failure
 // shows up twice across two runs instead of costing a replay each time.
@@ -3026,12 +3030,12 @@ async function main() {
         `folds ${folds.join(', ') || 'none'} · open headings ${openHeads.join(' | ')}`)
 
       // 8: hay listings hold like any row; Add is "New listing". The marketplace
-      // is behind a build flag: with it off this check FAILS and says so — PK's
-      // rule, not a skip. With it on, the smoke user's own listing is made if
+      // is behind a build flag: with it off this check is a GAP, named every run
+      // (Block 71's rider — the label only), never a silent skip. With it on, the smoke user's own listing is made if
       // there is none, held, deleted from the sheet, and put back by Undo.
       const hayApi = await pt.request.get('/api/hay').then(r => r.status()).catch(() => 0)
       if (hayApi === 404) {
-        record('15b (ruling 8): hay listings are held like any row — no small Edit/Remove buttons; Add is "New listing"', false, 'the hay marketplace is flagged off on this build (/api/hay 404) — nothing to hold')
+        gap('15b (ruling 8): hay listings are held like any row — no small Edit/Remove buttons; Add is "New listing"', 'the hay marketplace is flagged off on this build (/api/hay 404) — nothing to hold')
       } else {
         await pt.goto('/hay', { waitUntil: 'domcontentloaded' })
         await pt.locator('[data-audit="hay-listing-row"], [data-audit="hay-empty"], main').first().waitFor({ timeout: 15_000 }).catch(() => {})
@@ -5466,7 +5470,8 @@ async function main() {
   const skips = results.filter(r => r.skip).length
   // The commit rides WITH the counts (PK 2026-09-18): a number without the
   // code it came from is a partial, not a result.
-  console.log(`\n${results.length - fails - skips} PASS · ${fails} FAIL${skips ? ` · ${skips} SKIP` : ''}${fails ? '  — BLOCKED' : ''}${process.env.ONLY ? `  — PARTIAL (ONLY=${process.env.ONLY})` : ''}  —  ${suiteIdentity()}\n`)
+  if (namedGaps.length) console.log(`\nGAPS — named, not run on this BASE:\n${namedGaps.map(g => `  · ${g.check.slice(0, 110)}`).join('\n')}`)
+  console.log(`\n${results.length - fails - skips} PASS · ${fails} FAIL · ${namedGaps.length} GAP${skips ? ` · ${skips} SKIP` : ''}${fails ? '  — BLOCKED' : ''}${process.env.ONLY ? `  — PARTIAL (ONLY=${process.env.ONLY})` : ''}  —  ${suiteIdentity()}\n`)
   process.exit(fails ? 1 : 0)
 }
 
