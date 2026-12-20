@@ -538,6 +538,9 @@ export async function DashboardShell({
             {/* Block 60: water that is not OK, for the whole ranch, until someone records OK there. */}
             <Suspense fallback={null}><WaterWatch supabase={supabase} userId={user.id} /></Suspense>
             <MorningPlaceSection supabase={supabase} />
+            {/* Block 66 (carried in): the order here is fixed — water that is not OK, your place, then the feeding
+                rows (the usual, or the repeat row) with the "Still right?" line at their top, and only then weather,
+                cattle and news. The fast tier reads this order as painted. */}
             {/* The floor is measured (Block 7.7): a repeat card renders 232 px at 390 and 253 at 320. */}
             <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>
               <RepeatLastFeeding supabase={supabase} userId={user.id} />
