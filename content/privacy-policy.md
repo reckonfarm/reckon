@@ -1,7 +1,7 @@
 # Dryline — Privacy Policy
 
 **Effective date:** June 2, 2026
-**Last updated:** September 5, 2026
+**Last updated:** December 19, 2026
 
 This Privacy Policy explains how Dryline ("Dryline," "we," "us") collects, uses, and shares information when you use dryline.farm and related services (the "Service"). By using the Service, you agree to this policy.
 
@@ -18,6 +18,7 @@ This Privacy Policy explains how Dryline ("Dryline," "we," "us") collects, uses,
 **Information collected automatically:**
 - **Usage and device data** — pages viewed, features used, approximate location derived from IP, and browser/device type, collected through Vercel Web Analytics and Vercel Speed Insights to understand and improve the Service.
 - **Device readings** — hardware you register with Dryline (tank sensors, field trackers, and similar) reports readings, timestamps, and, where the device has a GPS fix, coordinates, into your ranch ledger.
+- **Days you open the app** — Dryline records the days each person opens the app, so PK can see whether it is being used. Nothing about where or what.
 - **Cookies** — we use a small number of cookies, mainly to keep you signed in. See Section 7.
 
 **Voice recordings** — if a voice entry feature is enabled for your account, a recording is processed to text so the text can be saved as a record. The audio is not retained beyond that processing.

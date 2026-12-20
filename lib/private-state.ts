@@ -44,6 +44,7 @@ export const PRIVATE_KEYS = [
   'dryline_hay_draft_v1',     // /hay listing draft
   'farmer_type',              // ProgramStatus
   'dryline_tell_pk_draft_v1', // TellPK — words typed and not yet sent
+  'dryline_app_opens_v1',     // lib/app-opens — the days this person opened the app, sent and waiting
 ] as const
 
 export function clearPrivateState(): void {

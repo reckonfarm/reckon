@@ -11,15 +11,15 @@ const MESSAGE_MAX = 2000
 // Optional auth: capture who it is if a session exists, but never reject anon.
 // The ranch and the person's role on it come from their OWN membership row,
 // read under RLS on their own client — the phone is never asked which ranch.
-interface Sender { id: string; email: string | null; ranchName: string | null; role: string | null }
+interface Sender { id: string; email: string | null; ranchId: string | null; ranchName: string | null; role: string | null }
 async function getOptionalSender(request: Request): Promise<Sender | null> {
   try {
     const s = await sessionUser(request)
     if (!s) return null
-    const who: Sender = { id: s.user.id, email: s.user.email ?? null, ranchName: null, role: null }
+    const who: Sender = { id: s.user.id, email: s.user.email ?? null, ranchId: null, ranchName: null, role: null }
     const { data } = await s.supabase
       .from('ranch_members')
-      .select('role, ranches(name)')
+      .select('ranch_id, role, ranches(name)')
       .eq('user_id', s.user.id)
       .order('created_at', { ascending: true })
       .limit(1)
@@ -29,6 +29,7 @@ async function getOptionalSender(request: Request): Promise<Sender | null> {
       const raw = Array.isArray(rel) ? rel[0]?.name : rel?.name
       who.ranchName = typeof raw === 'string' && raw.trim() ? raw.trim() : null
       who.role = typeof data.role === 'string' ? data.role : null
+      who.ranchId = typeof data.ranch_id === 'string' ? data.ranch_id : null
     }
     return who
   } catch {
@@ -74,15 +75,15 @@ export async function POST(request: NextRequest) {
   const user = await getOptionalSender(request)
   const user_id = user?.id ?? null
 
+  // Block 56B: the row carries the ranch when the sender is on one (076 adds
+  // the column). On a database that has no such column yet the words are still
+  // kept: the save is made again without it.
   const db = createServiceClient()
-  const { error } = await db.from('feedback').insert({
-    user_id,
-    sentiment,
-    message: message || null,
-    page_path,
-    url,
-    user_agent,
-  })
+  const row = { user_id, sentiment, message: message || null, page_path, url, user_agent }
+  let { error } = user?.ranchId
+    ? await db.from('feedback').insert({ ...row, ranch_id: user.ranchId })
+    : await db.from('feedback').insert(row)
+  if (error && user?.ranchId) ({ error } = await db.from('feedback').insert(row))
 
   if (error) {
     return Response.json({ error: 'Could not save feedback' }, { status: 500 })

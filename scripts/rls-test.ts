@@ -1282,6 +1282,103 @@ async function turnoutChecks() {
 // migration: these prove the new types land on the writer's ranch under 043,
 // that the other ranch can neither read nor steer them, and that ranch A's
 // usual moves ranch A's hay and nobody else's.
+// ─── Block 55 — who opened the app (076) ───────────────────────────────────────
+// app_opens has RLS on and no policy; record_app_open() is its only writer and
+// owns every rule. The route is the only door a session has. Every row made
+// here sits on the two RLS-TEST ranches and goes with them at teardown (the
+// foreign keys cascade); it is also removed by hand at the end.
+async function appOpenChecks() {
+  const a = fx.A!, b = fx.B!
+  const A = await userClient('A')
+  const B = await userClient('B')
+  const E = await userClient('E')   // on no ranch (made by logRouteChecks)
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Denver' })
+  const today = day(0)
+  type Row = { ranch_id: string; user_id: string; day: string; opens: number; installed: boolean; first_at: string | null }
+  const rowsOf = async (ranch: string) => {
+    const r = await admin.from('app_opens').select('ranch_id, user_id, day, opens, installed, first_at').eq('ranch_id', ranch).order('day', { ascending: true })
+    return { rows: (r.data ?? []) as Row[], error: r.error?.message ?? null }
+  }
+
+  // Identity first: the route is on BASE and the database has 076. Without both, nothing below means anything.
+  const first = await api(A, '/api/opened', { day: today, ranch_id: a.ranchId })
+  const ready = first.status === 200 && first.json.ok === true
+  record('user A (owner)', '55: /api/opened is on BASE and 076 is in — a member\'s open for their own ranch today is kept', ready,
+    `→ ${first.status} ${JSON.stringify(first.json)}${first.status === 404 ? ' — the route is NOT deployed on BASE' : first.status === 503 ? ' — the database has no 076 yet (or did not answer)' : ''}`)
+  if (!ready) {
+    record('user A (owner)', '55: the app-open checks could not run — capability gap, NOT a pass', false, 'named above; every check below was not made')
+    return
+  }
+
+  // Two opens the same day make one row with opens = 2.
+  const second = await api(A, '/api/opened', { day: today, ranch_id: a.ranchId, installed: true })
+  const after2 = await rowsOf(a.ranchId)
+  const mine = after2.rows.filter(r => r.user_id === a.userId && r.day === today)
+  record('user A (owner)', '55: two opens the same day make ONE row with opens = 2, and the home-screen icon is remembered',
+    second.status === 200 && mine.length === 1 && mine[0].opens === 2 && mine[0].installed === true && !!mine[0].first_at,
+    `second → ${second.status} · rows for today ${mine.length}${mine[0] ? ` · opens ${mine[0].opens} · installed ${mine[0].installed}` : ''}${after2.error ? ` · read error ${after2.error}` : ''}`)
+
+  // The person is the session's, never the body's.
+  const forged = await api(A, '/api/opened', { day: today, ranch_id: a.ranchId, user_id: b.userId })
+  const afterForged = await rowsOf(a.ranchId)
+  record('user A (owner)', '55: the person comes from the session — a user_id in the body is ignored',
+    forged.status === 200 && !afterForged.rows.some(r => r.user_id === b.userId) && afterForged.rows.filter(r => r.user_id === a.userId && r.day === today)[0]?.opens === 3,
+    `→ ${forged.status} · rows under B's name on ranch A: ${afterForged.rows.filter(r => r.user_id === b.userId).length} · A's opens today ${afterForged.rows.filter(r => r.user_id === a.userId && r.day === today)[0]?.opens ?? 'none'}`)
+
+  // Another ranch's member cannot write an open for a ranch they are not on.
+  const cross = await api(B, '/api/opened', { day: today, ranch_id: a.ranchId })
+  const afterCross = await rowsOf(a.ranchId)
+  record('user B (other ranch)', '55: cannot write an open for a ranch they are not on — refused, and no row is made',
+    cross.status === 403 && cross.json.reason === 'not_on_this_ranch' && !afterCross.rows.some(r => r.user_id === b.userId),
+    `→ ${cross.status} ${JSON.stringify(cross.json)} · rows under B's name on ranch A: ${afterCross.rows.filter(r => r.user_id === b.userId).length}`)
+
+  // With no ranch named, the open lands on the person's own ranch and nowhere else.
+  const own = await api(B, '/api/opened', { day: today })
+  const onB = await rowsOf(b.ranchId)
+  record('user B (other ranch)', '55: with no ranch named, the open lands on the person\'s OWN ranch',
+    own.status === 200 && own.json.ranch_id === b.ranchId && onB.rows.length === 1 && onB.rows[0].user_id === b.userId,
+    `→ ${own.status} · answered ranch ${own.json.ranch_id === b.ranchId ? 'B' : String(own.json.ranch_id)} · rows on ranch B ${onB.rows.length}`)
+
+  // A day sent late lands on its own day; a future day and a day past 40 back are refused.
+  const late = await api(A, '/api/opened', { day: day(-3), ranch_id: a.ranchId })
+  const future = await api(A, '/api/opened', { day: day(2), ranch_id: a.ranchId })
+  const old = await api(A, '/api/opened', { day: day(-45), ranch_id: a.ranchId })
+  const junk = await api(A, '/api/opened', { day: 'yesterday', ranch_id: a.ranchId })
+  const afterDays = await rowsOf(a.ranchId)
+  const lateRow = afterDays.rows.filter(r => r.user_id === a.userId && r.day === day(-3))
+  record('user A (owner)', '55: a day sent late lands on its own day, with no time claimed for it',
+    late.status === 200 && lateRow.length === 1 && lateRow[0].opens === 1 && lateRow[0].first_at === null,
+    `→ ${late.status} · rows on ${day(-3)}: ${lateRow.length}${lateRow[0] ? ` · first_at ${lateRow[0].first_at ?? 'empty'}` : ''}`)
+  record('user A (owner)', '55: a future day is refused, a day more than 40 back is refused, a word that is not a day is refused — none makes a row',
+    future.status === 422 && future.json.reason === 'future_day' && old.status === 422 && old.json.reason === 'too_old' && junk.status === 400
+      && afterDays.rows.filter(r => r.user_id === a.userId).length === 2,
+    `future → ${future.status} ${future.json.reason ?? ''} · 45 days back → ${old.status} ${old.json.reason ?? ''} · "yesterday" → ${junk.status} · A's rows ${afterDays.rows.filter(r => r.user_id === a.userId).length} (today and ${day(-3)})`)
+
+  // Nobody with a session can read it — not their own rows, not anyone's — and nobody can write it past the route.
+  for (const [who, c] of [['user A (owner)', A], ['user B (other ranch)', B], ['anonymous', anonClient()]] as const) {
+    const r = await c.from('app_opens').select('ranch_id, user_id, day')
+    record(who, '55: cannot read app_opens at all — not even their own rows', (r.data ?? []).length === 0, r.error ? `refused: ${r.error.message}` : `${(r.data ?? []).length} row(s) visible`)
+  }
+  {
+    const ins = await A.from('app_opens').insert({ ranch_id: a.ranchId, user_id: a.userId, day: day(-1) }).select('day')
+    const rpc = await A.rpc('record_app_open', { p_ranch: a.ranchId, p_user: a.userId, p_day: day(-1), p_installed: false })
+    const after = await rowsOf(a.ranchId)
+    record('user A (owner)', '55: cannot write app_opens past the route — no insert, and no call to record_app_open',
+      !!ins.error && !!rpc.error && !after.rows.some(r => r.day === day(-1)),
+      `insert ${ins.error ? 'refused' : 'ALLOWED'} · function ${rpc.error ? 'refused' : 'ALLOWED'} · rows on ${day(-1)}: ${after.rows.filter(r => r.day === day(-1)).length}`)
+  }
+
+  // Signed in and on no ranch: answered quietly, nothing kept. No session: 401.
+  const none = await api(E, '/api/opened', { day: today })
+  const noSession = await api(anonClient(), '/api/opened', { day: today, ranch_id: a.ranchId })
+  const total = await admin.from('app_opens').select('user_id', { count: 'exact', head: true }).in('ranch_id', [a.ranchId, b.ranchId])
+  record('user E (no ranch)', '55: on no ranch, the route answers quietly and keeps nothing; with no session it answers 401',
+    none.status === 200 && none.json.ok === false && none.json.reason === 'no_ranch' && noSession.status === 401 && total.count === 3,
+    `no ranch → ${none.status} ${JSON.stringify(none.json)} · no session → ${noSession.status} · rows on the two test ranches ${total.count} (A today, A late, B today)`)
+
+  await admin.from('app_opens').delete().in('ranch_id', [a.ranchId, b.ranchId])
+}
+
 async function usualChecks() {
   const a = fx.A!, b = fx.B!
   const A = await userClient('A')
@@ -1923,6 +2020,7 @@ async function main() {
     await isolationChecks('B', await userClient('B'))
     await anonymousChecks()
     await logRouteChecks()      // Block 7E — /api/log; BEFORE invitations, while C is still ranchless
+    await appOpenChecks()       // Block 55 — /api/opened; needs 076 (named RED without it); after logRouteChecks, which makes E
     await ingestChecks()
     await invitationChecks()    // Phase A2 — needs migration 049 and the routes on BASE
     await setupChecks()         // Block 31 — create_ranch, the one door; needs 075 (named RED without it)
