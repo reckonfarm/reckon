@@ -764,7 +764,10 @@ async function main() {
       if (tryIt.length !== 1 || tryIt[0].href !== '/signin?mode=signup' || tryIt[0].h < 48 || tryIt[0].bottom > 844) pf.push(`Try it: ${tryIt.map(l => `${l.href} ${l.h}px bottom ${l.bottom}`).join(', ') || 'not painted'}`)
       const county = links.filter(l => straight(l.text) === "Check your county's drought and programs")
       if (county.length !== 1 || !county[0].href.startsWith('/dashboard')) pf.push(`county link: ${county.map(l => l.href).join(', ') || 'not painted'}`)
-      if (links.length !== 2) pf.push(`${links.length} controls on the page, not two (${links.map(l => l.text).join(' | ')})`)
+      // Block 67 (PK's order): one more line under Try it, to the free hay tool. Three controls, and no fourth.
+      const hayTool = links.filter(l => l.text === 'see how long your hay will last')
+      if (hayTool.length !== 1 || hayTool[0].href !== '/runout') pf.push(`hay tool link: ${hayTool.map(l => l.href).join(', ') || 'not painted'}`)
+      if (links.length !== 3) pf.push(`${links.length} controls on the page, not three (${links.map(l => l.text).join(' | ')})`)
       if (imgs !== 1) pf.push(`${imgs} pictures`)
       await p.waitForTimeout(1_500)   // the pill waits for the session to be known
       const pill = await p.locator('[data-audit="record-fab"]').count()
