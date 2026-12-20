@@ -1,7 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getHayLedger } from '@/lib/hay/queries'
+import { getHayLedger, type HayLedger } from '@/lib/hay/queries'
 import { effective } from '@/lib/ledger-effective'
 import { ranchDayStartIso, ranchDayEndIso } from '@/lib/activity'
 import { dayKey, ranchYearStart, todayKey } from '@/lib/jobs/format'
@@ -15,8 +15,9 @@ import { dayKey, ranchYearStart, todayKey } from '@/lib/jobs/format'
 // neither is ever a zero.
 
 export interface PlaceNumbers {
-  /** Bales on hand, with the day of the count it rests on. Null with no count. */
-  onHand: { bales: number; countedOn: string } | null
+  /** Bales on hand, with the day of the count it rests on. Null with no count.
+   *  Block 66: `about` when a day the usual filled is in the number; `stalledAsOf` the day it stopped moving, when a usual went unanswered. */
+  onHand: { bales: number; countedOn: string; about: boolean; stalledAsOf: string | null } | null
   /** Bales fed on yesterday's ranch day, and how many entries said so. Null when none. */
   fedYesterday: { bales: number; entries: number } | null
   /** The newest rain reading anyone recorded. Null when none. */
@@ -34,10 +35,15 @@ const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
  * gets the first one's answer, never a second ledger read.
  */
 export const getOnHandOnce = cache(async (supabase: SupabaseClient): Promise<PlaceNumbers['onHand']> => {
-  const nowMs = Date.now()
-  const ledger = await getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart(nowMs), now: nowMs }).catch(() => null)
+  const ledger = await getLedgerOnce(supabase)
   const oh = ledger?.summary?.onHand ?? null
-  return oh ? { bales: oh.bales, countedOn: oh.baseline.asOf } : null
+  return oh ? { bales: oh.bales, countedOn: oh.baseline.asOf, about: oh.about, stalledAsOf: oh.stalledAsOf } : null
+})
+
+/** Block 66: the hay ledger itself, read ONCE per request for one client — Today's place card, its feeding rows and the usual's ask all read this one. */
+export const getLedgerOnce = cache(async (supabase: SupabaseClient): Promise<HayLedger | null> => {
+  const nowMs = Date.now()
+  return getHayLedger(supabase, { sinceWithoutBaseline: ranchYearStart(nowMs), now: nowMs }).catch(() => null)
 })
 
 export async function getPlaceNumbers(supabase: SupabaseClient, nowMs: number = Date.now()): Promise<PlaceNumbers> {

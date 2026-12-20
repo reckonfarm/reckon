@@ -46,11 +46,16 @@ export default function RanchView({ view, todayCount, cattle, ground, record, in
     // Block 58: days left is the ledger's one verdict (lib/hay/queries). With
     // none to give, the number stands alone and the one line sits under it.
     numbers.push({
-      key: 'hay', value: n(h.onHand), word: `bales on hand${h.daysLeft != null ? ` · ${n(h.daysLeft)} days left` : ''}`,
+      // Block 66 (ruling 2c): "about" when the usual is in the number, on this screen like every other.
+      key: 'hay', value: `${h.about ? 'about ' : ''}${n(h.onHand)}`, word: `bales on hand${h.daysLeft != null ? ` · ${n(h.daysLeft)} days left` : ''}`,
       under: (
         <>
-          <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-arithmetic">{n(h.countedBales)} counted {h.countedWhen} + {n(h.stackedSince)} added − {n(h.fedSince)} fed = {n(h.onHand)} on hand</p>
-          {h.daysLeft != null && h.rate
+          {h.about
+            ? <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-arithmetic">{n(h.countedBales)} counted {h.countedWhen}{h.stackedSince > 0 ? ` + ${n(h.stackedSince)} added` : ''} − {n(h.byUsual)} by the usual − {n(h.fedSince)} recorded = about {n(h.onHand)} on hand</p>
+            : <p className="font-dm-sans text-[16px] text-ink" data-audit="hay-arithmetic">{n(h.countedBales)} counted {h.countedWhen} + {n(h.stackedSince)} added − {n(h.fedSince)} fed = {n(h.onHand)} on hand</p>}
+          {h.daysLeft != null && h.usualPerDay != null
+            ? <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{h.about ? 'about ' : ''}{n(h.onHand)} ÷ {h.usualPerDay >= 10 ? Math.round(h.usualPerDay) : Number.isInteger(h.usualPerDay) ? h.usualPerDay : h.usualPerDay.toFixed(1)} bales/day = {n(h.daysLeft)} days · the rate is the usual</p>
+            : h.daysLeft != null && h.rate
             ? <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{n(h.onHand)} ÷ {h.rate.balesPerDay >= 10 ? Math.round(h.rate.balesPerDay) : h.rate.balesPerDay.toFixed(1)} bales/day = {n(h.daysLeft)} days · the rate is {n(h.rate.bales)} bales over the last {h.rate.windowDays} days (fed on {h.rate.daysWithEntries} of them)</p>
             : h.withheld && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-rate">{h.withheld}</p>}
           {h.fedThisSeason && <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="hay-season">{h.fedThisSeason.since ? `Feed used since ${new Date(`${h.fedThisSeason.since}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}` : 'Feed used this season'}: {n(h.fedThisSeason.bales)} bales · {h.fedThisSeason.entries} feedings over {h.fedThisSeason.days} days</p>}

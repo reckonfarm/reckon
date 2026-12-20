@@ -6,6 +6,7 @@ import SaveReceipt from '@/app/components/SaveReceipt'
 import FollowUpButton from '@/app/components/FollowUpButton'
 import TakeBackButton from '@/app/components/TakeBackButton'
 import { useUndoOnScreen } from '@/lib/undo'
+import { MakeUsual } from './UsualSheet'
 
 // ─── Save status — the honest answer to "did that save?" (Block 2A) ───────────
 // Sits directly under Log it. Shows the most recent entry's state in the four
@@ -130,6 +131,8 @@ export default function SaveStatus({ itemId, fadeAfterMs = 10 * 60 * 1000, compa
             <SaveReceipt headline={STATE_LABEL.synced} label={item.label} lines={item.consequence?.lines ?? []} eventId={item.serverId ?? item.id} href={item.link?.href} eventLabel={item.link?.label} tone="strip" compact={compact} />
             {/* Block 14: the one thing the server offered after the entry landed. */}
             {item.followUp && <div className="pointer-events-auto"><FollowUpButton itemId={item.id} followUp={item.followUp} /></div>}
+            {/* Block 66: after any feeding, the one thing that saves recording it again tomorrow. */}
+            {item.body.type === 'hay_fed' && <div className="pointer-events-auto"><MakeUsual item={item} /></div>}
             {/* Block 15 (ruling 3): a working — the check and its split — is one record with one Undo. */}
             {item.body.type === 'group_action' && <div className="pointer-events-auto"><TakeBackButton eventId={item.serverId ?? item.id} label={item.label} /></div>}
           </div>

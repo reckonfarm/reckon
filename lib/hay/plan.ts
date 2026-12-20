@@ -169,6 +169,8 @@ export type PlanWithheld =
 export interface HayPlan {
   turnout: string
   onHand: number
+  /** Block 66: a day the usual filled is in `onHand` — the surface says "about". */
+  about?: true
   rate: Stretch
   expected: Scenario
   late: Scenario
@@ -216,6 +218,7 @@ export function planToTurnout(
     late: scenario(addDays(turnout, LATE_DAYS), today, onHand.bales, rate.balesPerDay),
     feedDays,
     thin: !inForce && feedDays < MIN_FEED_DAYS,
+    ...(onHand.about ? { about: true as const } : {}),
     ...(atUsual ? { atUsual: true as const } : {}),
   }
 }

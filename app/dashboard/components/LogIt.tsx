@@ -424,6 +424,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   // before it does it. null = not fetched or no counted baseline; the sentence
   // shortens rather than inventing a previous number.
   const [onHandNow, setOnHandNow] = useState<number | null>(null)
+  const [onHandAbout, setOnHandAbout] = useState(false)   // Block 66: the number has days the usual filled in it
   const [what, setWhat] = useState('')
   const [place, setPlace] = useState<PlaceSlot>(EMPTY_SLOT)
   // Session 2: the pasture under the phone's fix when an action was picked — the
@@ -650,7 +651,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     let alive = true
     fetch('/api/ranch/hay-on-hand')
       .then(r => (r.ok ? r.json() : null))
-      .then(j => { if (alive && j && typeof j.bales === 'number') setOnHandNow(j.bales) })
+      .then(j => { if (alive && j && typeof j.bales === 'number') { setOnHandNow(j.bales); setOnHandAbout(j.about === true) } })
       .catch(() => { /* a courtesy sentence, never a gate */ })
     return () => { alive = false }
   }, [type])
@@ -905,7 +906,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {n1.trim() !== '' && Number.isFinite(Number(n1)) && (
       <p className="font-dm-sans text-[16px] leading-snug text-ink" data-audit="count-effect">
         This sets ranch hay on hand to <span className="font-semibold">{Number(n1).toLocaleString()} {Number(n1) === 1 ? 'bale' : 'bales'}</span>
-        {onHandNow != null && <> (was {onHandNow.toLocaleString()})</>}.
+        {onHandNow != null && <> (was {onHandAbout ? 'about ' : ''}{onHandNow.toLocaleString()})</>}.
       </p>
     )}
   </>)

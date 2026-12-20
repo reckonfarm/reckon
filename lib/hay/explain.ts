@@ -108,7 +108,8 @@ export function hayNumber(s: HaySummary, feeding: HayEntry[] = [], nowMs: number
     stalledAsOf: s.onHand.stalledAsOf,
     usualPerDay: r.date && r.basis.byUsual ? r.basis.balesPerDay : null,
     daysLeft: r.date ? r.daysLeft : null,
-    withheld: howLongWithheld(r),
+    // Block 66: a usual nobody has answered — the number stopped on a day, and the line says which and what catches it up.
+    withheld: s.onHand.stalledAsOf ? `As of ${monthDay(s.onHand.stalledAsOf)}. Tap Still right on Today and this catches up.` : howLongWithheld(r),
     rate: r.date && !r.basis.byUsual ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
     fedThisSeason: seasonFeed(feeding, nowMs),
   }

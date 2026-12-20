@@ -76,6 +76,15 @@
 //      wait" and carries the due date lfpYears() holds; setup starts on the
 //      county picked on the front page; a bunch says what $1 per cwt is worth
 //      on it and the row it was priced from; no sideways scroll at 320 or 390.
+//  25. THE USUAL (Block 66), on its own ranch: 700 counted twenty days ago and 7
+//      a day set that day, nothing since. The hay number has stopped fourteen
+//      days on and says so, with no run-out date; Still right fills the gap.
+//      Then the row — bales · bunch / The usual / Fed · Changed · Skipped — above
+//      weather, cattle and news at 320 and 390 with no repeat row beside it;
+//      Skipped and its ten-second Undo on the strip; Changed opens "Total fed
+//      today" and the receipt offers Just today and Make this the usual; the hay
+//      page's three lines and its one-line equation; a changed head asks once
+//      and moves nothing; the form sets a new amount starting today.
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -107,6 +116,7 @@ const EMAIL = 'smoke-fast@dryline.farm'
 const HAND_EMAIL = 'smoke-fast-hand@dryline.farm'   // Block 59: the second person, whose feeding the owner reads on Today
 const INVITE_EMAIL = 'smoke-fast-invite@dryline.farm'   // Block 62: the invited hand, who signs up through the form
 const SETUP_EMAIL = 'smoke-fast-setup@dryline.farm'   // Block 74: signed in with no ranch, to read the setup screen
+const USUAL_EMAIL = 'smoke-fast-usual@dryline.farm'   // Block 66: its own ranch, with a count and a usual twenty days old
 const PREFIX = 'SMOKE-FAST'
 const FOUR = ['Saved', 'Waiting for signal', 'Sent', "Couldn't send"]
 
@@ -131,7 +141,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -2439,6 +2449,251 @@ async function main() {
         record('74: no sideways scroll at 320 or 390 on any surface this block touched — Ranch, Weather, Today, Programs, the county page, setup, Markets, an opened bunch, Cattle, /pilot',
           side.length === 0, side.length ? side.join(' · ') : 'eleven surfaces, both widths')
       }
+    }
+
+    // ── Block 66 — the usual: set the feeding once, record only what changed ──
+    // Its own person and ranch, so no other section's feeding is in its arithmetic. Read as painted;
+    // identity first on every page (whose ranch). 700 counted twenty days ago, 7 a day set that day.
+    {
+      const HDR: Record<string, string> = BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {}
+      const txt = async (pg: Page, sel: string) => ((await pg.locator(sel).first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
+      const SIDE = `(function(){ return document.documentElement.scrollWidth - window.innerWidth })()`
+      const denver = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Denver' }).format(new Date(ms))
+      const monthDay = (key: string) => new Date(`${key}T12:00:00-06:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      const DAY = 86_400_000
+      const then = Date.now() - 20 * DAY
+      const counted = denver(then), stopped = denver(then + 14 * DAY)
+      const BUNCH = `${PREFIX} Heavy cows`
+      const uLot = randomUUID()
+      let uid = '', uRanch = '', seedErr = ''
+      {
+        const { data: u, error } = await admin.auth.admin.createUser({ email: USUAL_EMAIL, email_confirm: true, user_metadata: { smoke: true } })
+        uid = u?.user?.id ?? ''
+        seedErr = error?.message ?? ''
+        if (uid) {
+          await admin.from('profiles').upsert({ id: uid, email: USUAL_EMAIL, home_county_fips: '30069' })
+          const { data: r, error: rErr } = await admin.from('ranches').insert({ name: `${PREFIX} usual ranch` }).select('id').single()
+          uRanch = (r as { id: string } | null)?.id ?? ''
+          const at = new Date(then).toISOString()
+          const steps = uRanch ? [
+            await admin.from('ranch_members').insert({ ranch_id: uRanch, user_id: uid, role: 'owner' }),
+            await admin.from('herd_lots').insert({ id: uLot, ranch_id: uRanch, class: 'cows', name: BUNCH, head_count: 300, avg_weight: 1300, weight_unit: 'lb', created_by: uid, updated_by: uid }),
+            await admin.from('events').insert({ id: randomUUID(), user_id: uid, ranch_id: uRanch, type: 'head_count_set', ts: at, schema_version: 1, payload: { lot_id: uLot, reason: 'created', source: 'manual', head_after: 300 } }),
+            await admin.from('events').insert({ id: randomUUID(), user_id: uid, ranch_id: uRanch, device_id: null, type: 'hay_inventory', ts: at, schema_version: 1, payload: { source: 'manual', schema_version: 1, place_id: null, bales: 700, as_of: counted } }),
+            await admin.from('events').insert({ id: randomUUID(), user_id: uid, ranch_id: uRanch, device_id: null, type: 'usual_feeding', ts: new Date(then + 60_000).toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, herd_lot_id: uLot, bales: 7, every: 1, from: counted, head_at: 300 } }),
+          ] : []
+          seedErr = [seedErr, rErr?.message, ...steps.map(x => x.error?.message)].filter(Boolean).join(' · ')
+        }
+      }
+      const uc = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'America/Denver', extraHTTPHeaders: HDR })
+      const up = await uc.newPage()
+      const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: USUAL_EMAIL })
+      await up.goto(`/auth/callback?token_hash=${link.data?.properties?.hashed_token}&type=magiclink&next=/today`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await up.waitForURL(u => !u.pathname.startsWith('/auth/callback'), { timeout: 20_000 }).catch(() => {})
+      const whose = async () => ((await up.locator('[data-audit="header-ranch"]').first().waitFor({ timeout: 25_000 }).then(() => up.locator('[data-audit="header-ranch"]').first().innerText()).catch(() => '')) ?? '').trim()
+      const mine = (r: string) => r.includes(`${PREFIX} usual ranch`)
+      const notMine = (r: string) => `could not confirm the ranch (header says "${r}"${seedErr ? `; fixture: ${seedErr.slice(0, 100)}` : ''}) — nothing read`
+      const sent = async (label: RegExp, ms = 30_000) => {
+        const t0 = Date.now()
+        while (Date.now() - t0 < ms) {
+          const state = await up.evaluate(`(function(){ try { var a = JSON.parse(localStorage.getItem('dryline_outbox_v1') || '[]'); return a.map(function(i){ return i.label + '|' + i.state + '|' + (i.lastError || '') }) } catch (e) { return [] } })()`).catch(() => []) as string[]
+          const hit = state.find(x => label.test(x.split('|')[0]))
+          if (hit && hit.split('|')[1] === 'synced') return 'Sent'
+          if (hit && hit.split('|')[1] === 'failed') return `Couldn't send — ${hit.split('|')[2]}`
+          await up.waitForTimeout(400)
+        }
+        return 'never sent'
+      }
+      const standing = async (type: string) => ((await admin.from('events').select('id, user_id, payload').eq('ranch_id', uRanch).eq('type', type).is('deleted_at', null).is('superseded_by', null).is('voided_at', null)).data ?? []) as { id: string; user_id: string; payload: Record<string, unknown> }[]
+      const today = async () => { await up.goto('/today', { waitUntil: 'domcontentloaded' }); const r = await whose(); await up.locator('[data-audit="feeding-card"]').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {}); return r }
+      const hay = async () => { await up.goto('/ranch/hay', { waitUntil: 'domcontentloaded' }); const r = await whose(); await up.locator('[data-audit="usual-section"]').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {}); return r }
+
+      // 1 — nobody has touched it for twenty days: the number stopped on day fourteen and says so; no run-out date.
+      {
+        const r = await today()
+        const ask = await txt(up, '[data-audit="usual-ask-line"]'), kind = await up.locator('[data-audit="usual-ask"]').first().getAttribute('data-kind').catch(() => null)
+        const place = await txt(up, '[data-audit="place-on-hand"]')
+        const r2 = await hay()
+        const number = await txt(up, '[data-audit="hay-on-hand-number"]')
+        await up.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 8_000 }).catch(() => {})
+        const runOut = await txt(up, '[data-audit="hay-run-out"]'), hayAsk = await txt(up, '[data-audit="hay-usual-ask"] [data-audit="usual-ask-line"]')
+        const want = `602 on ${monthDay(stopped)}. Still feeding 7 to ${BUNCH}?`
+        record('66 (ruling 2b): twenty quiet days — the hay number stopped fourteen days on and says so on Today and the hay page, with no run-out date',
+          mine(r) && mine(r2) && ask === want && kind === 'stalled' && hayAsk === want && /^about 602/.test(number) && /^about 602 bales on hand as of /.test(place) && !/Runs out/.test(runOut),
+          !mine(r) || !mine(r2) ? notMine(r || r2) : `Today "${ask}" (${kind}) · place "${place}" · hay page "${number}" · "${hayAsk}" · run-out line "${runOut || 'none'}"`)
+
+        // Still right fills the gap at the usual: nineteen days, 700 − 133 = 567, and the run-out is back.
+        await today()
+        await up.locator('[data-audit="usual-still-right"]').first().click({ timeout: 10_000 }).catch(() => {})
+        const state = await sent(/^Still right$/)
+        const oks = await standing('usual_ok'), fed = await standing('hay_fed')
+        await hay()
+        const after = await txt(up, '[data-audit="hay-on-hand-number"]')
+        await up.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 8_000 }).catch(() => {})
+        const back = await txt(up, '[data-audit="hay-run-out"]')
+        record('66 (ruling 2b): Still right fills the gap at the usual (about 567), is kept with who, makes no feeding, and the run-out day is back at the usual',
+          state === 'Sent' && oks.length === 1 && oks[0].user_id === uid && fed.length === 0 && /^about 567/.test(after) && /^Runs out around .+ at the usual, 7(\.0)? bales\/day\.$/.test(back) && (await up.locator('[data-audit="usual-ask"]').count()) === 0,
+          `Still right: ${state} · ${oks.length} kept · ${fed.length} feedings · hay page "${after}" · "${back}"`)
+      }
+
+      // 2 — the row, painted at 390 and 320, above weather, cattle and news; no repeat row beside it.
+      {
+        const seen: string[] = []
+        let r = ''
+        for (const w of [390, 320]) {
+          await up.setViewportSize({ width: w, height: 844 })
+          r = await today()
+          await up.locator('[data-audit="morning-news"], [data-audit="morning-cattle"], [data-audit="morning-weather"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
+          const row = up.locator(`[data-audit="usual-row"][data-lot="${uLot}"]`)
+          const title = await txt(up, `[data-audit="usual-row"][data-lot="${uLot}"] [data-audit="usual-title"]`), words = await txt(up, `[data-audit="usual-row"][data-lot="${uLot}"] [data-audit="usual-words"]`)
+          const buttons = (await row.locator('[data-audit="usual-buttons"] button').allInnerTexts().catch(() => [] as string[])).map(b => b.trim())
+          const boxes = await row.locator('[data-audit="usual-buttons"] button').evaluateAll(els => els.map(e => { const b = e.getBoundingClientRect(); return { h: Math.round(b.height), right: Math.round(b.right), clipped: e.scrollWidth > e.clientWidth + 1 } })).catch(() => [] as { h: number; right: number; clipped: boolean }[])
+          const over = await up.evaluate(SIDE).catch(() => 999) as number
+          const y = await up.evaluate(`(function(){ var y = function(s){ var e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().top + window.scrollY) : null }; return { water: y('[data-audit="water-watch"]'), feeding: y('[data-audit="feeding-card"]'), weather: y('[data-audit="morning-weather"]'), cattle: y('[data-audit="morning-cattle"]'), news: y('[data-audit="morning-news"]') } })()`).catch(() => null) as { water: number | null; feeding: number | null; weather: number | null; cattle: number | null; news: number | null } | null
+          const below = y ? [y.weather, y.cattle, y.news].filter((v): v is number => v != null) : []
+          const repeats = await up.locator(`[data-audit="repeat-row"][data-lot="${uLot}"]`).count()
+          if (title !== `7 bales · ${BUNCH}`) seen.push(`${w}: the row's first line reads "${title}"`)
+          if (words !== 'The usual') seen.push(`${w}: its second line reads "${words}"`)
+          if (buttons.join(' · ') !== 'Fed · Changed · Skipped') seen.push(`${w}: the buttons read "${buttons.join(' · ')}"`)
+          if (boxes.some(b => b.h < 48 || b.right > w || b.clipped)) seen.push(`${w}: a button is short, cut off or past the edge (${boxes.map(b => `${b.h}px to ${b.right}${b.clipped ? ' clipped' : ''}`).join(', ')})`)
+          if (over > 1) seen.push(`${w}: ${over} px of sideways scroll`)
+          if (!y || y.feeding == null || below.length === 0 || below.some(v => v < y.feeding!)) seen.push(`${w}: the feeding rows are not above weather, cattle and news (${JSON.stringify(y)})`)
+          if (y && y.water != null && y.feeding != null && y.water > y.feeding) seen.push(`${w}: water sits below the feeding rows`)
+          if (repeats > 0) seen.push(`${w}: a repeat row shows beside the usual's row`)
+          if (/late|missed|waiting|not confirmed/i.test(await txt(up, '[data-audit="feeding-card"]'))) seen.push(`${w}: the row says late, missed, waiting or not confirmed`)
+        }
+        await up.setViewportSize({ width: 390, height: 844 })
+        const place = await txt(up, '[data-audit="place-on-hand"]')
+        if (!/^about 567 bales on hand/.test(place)) seen.push(`Your place reads "${place}"`)
+        record('66 (ruling 3 · Today\'s order): the usual\'s row reads "7 bales · bunch / The usual / Fed · Changed · Skipped" at 390 and 320, above weather, cattle and news, with no repeat row, and the place says about',
+          mine(r) && seen.length === 0, !mine(r) ? notMine(r) : seen.length ? seen.join(' · ') : `both widths · place "${place}"`)
+      }
+
+      // 3 — Skipped is one tap with the strip's ten-second Undo; Undo leaves no skip standing.
+      {
+        const r = await today()
+        const row = up.locator(`[data-audit="usual-row"][data-lot="${uLot}"]`)
+        await row.locator('[data-audit="usual-skipped"]').click({ timeout: 10_000 }).catch(() => {})
+        const strip = up.locator('[data-audit="undo-strip"]')
+        const up1 = await strip.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false)
+        const said = (await strip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim(), wordsNow = await txt(up, `[data-audit="usual-row"][data-lot="${uLot}"] [data-audit="usual-words"]`)
+        const hit = await up.evaluate(`(function(){ var b = document.querySelector('[data-audit="undo-button"]'); if (!b) return 'no Undo button'; var r = b.getBoundingClientRect(); var e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && (e === b || b.contains(e)) ? 'the Undo button' : (e ? (e.getAttribute('data-audit') || e.tagName) : 'nothing') })()`).catch(() => 'not read') as string
+        await up.waitForTimeout(1_500)   // long enough for the skip to have left the phone, so Undo is the record's, not only the phone's
+        await up.locator('[data-audit="undo-button"]').click({ timeout: 5_000 }).catch(() => {})
+        const undone = await strip.getAttribute('data-state', { timeout: 8_000 }).catch(() => null)
+        await up.waitForFunction(`(function(){ var s = document.querySelector('[data-audit="undo-strip"]'); return !s || s.getAttribute('data-state') === 'undone' || s.getAttribute('data-state') === 'failed' })()`, undefined, { timeout: 10_000 }).catch(() => {})
+        const end = (await strip.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+        const skips = await standing('feed_skipped')
+        const wordsAfter = await txt(up, `[data-audit="usual-row"][data-lot="${uLot}"] [data-audit="usual-words"]`)
+        record('66 (ruling 3): Skipped is one tap — the strip says "Skipped" with Undo and nothing covers it, the row says "Skipped today"; Undo leaves no skip standing and the row is the usual again',
+          mine(r) && up1 && /^Skipped · /.test(said) && /Undo/.test(said) && hit === 'the Undo button' && wordsNow === 'Skipped today' && skips.length === 0 && wordsAfter === 'The usual',
+          !mine(r) ? notMine(r) : `strip "${said}" · a tap on Undo lands on ${hit} · row "${wordsNow}" → "${wordsAfter}" · after Undo: "${end || undone || 'gone'}" · ${skips.length} skip(s) standing`)
+      }
+
+      // 4 — Changed opens the feed sheet with the bales in "Total fed today"; the receipt offers both; the row becomes who · time · bales.
+      {
+        const r = await today()
+        await up.locator(`[data-audit="usual-row"][data-lot="${uLot}"] [data-audit="usual-changed"]`).click({ timeout: 10_000 }).catch(() => {})
+        const sheet = up.locator('[data-audit="record-sheet"]')
+        const open = await sheet.locator('form').waitFor({ timeout: 10_000 }).then(() => true).catch(() => false)
+        const box = sheet.getByLabel('Total fed today')
+        const labelled = await box.count() > 0, filled = await box.first().inputValue().catch(() => '')
+        await box.first().fill('9').catch(() => {})
+        await sheet.locator('button[type="submit"]').first().click({ timeout: 8_000 }).catch(() => {})
+        const state = await sent(/^Fed 9 bales/)
+        const offer = up.locator('[data-audit="make-usual"]').first()
+        await offer.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {})
+        const offered = (await offer.locator('button').allInnerTexts().catch(() => [] as string[])).map(b => b.trim()).join(' · ')
+        await offer.locator('[data-audit="usual-just-today"]').click({ timeout: 5_000 }).catch(() => {})
+        const fed = await standing('hay_fed')
+        await today()
+        const lead = up.locator(`[data-audit="repeat-row"][data-lot="${uLot}"] [data-audit="fed-today"]`)
+        const led = await lead.waitFor({ state: 'visible', timeout: 25_000 }).then(() => true).catch(() => false)
+        const again = await txt(up, `[data-audit="repeat-row"][data-lot="${uLot}"] [data-audit="repeat-now"]`), who = await txt(up, `[data-audit="repeat-row"][data-lot="${uLot}"] [data-audit="fed-today-who"]`)
+        const still = await up.locator(`[data-audit="usual-row"][data-lot="${uLot}"]`).count()
+        record('66 (ruling 3): Changed opens "Total fed today" with the usual in it; saving records that day, the receipt offers "Just today" and "Make this the usual", and the row becomes who · time · bales with Feed again',
+          mine(r) && open && labelled && filled === '7' && state === 'Sent' && offered === 'Just today · Make this the usual' && fed.length === 1 && fed[0].payload.bales === 9 && fed[0].payload.herd_lot_id === uLot && led && again === 'Feed again' && / · /.test(who) && still === 0,
+          !mine(r) ? notMine(r) : `sheet ${open ? 'open' : 'NOT open'} · box ${labelled ? `"Total fed today" = "${filled}"` : 'not labelled Total fed today'} · ${state} · receipt offers "${offered}" · ${fed.length} feeding(s) of ${String(fed[0]?.payload.bales)} · row "${who}" / "${again}" · usual rows left ${still}`)
+      }
+
+      // 5 — the hay page: three lines in the open, the one-line equation, the run-out at the usual; 320 and 390.
+      {
+        const eq = `700 counted ${monthDay(counted)} − 133 by the usual − 9 recorded = about 558`
+        const seen: string[] = []
+        let r = ''
+        for (const w of [390, 320]) {
+          await up.setViewportSize({ width: w, height: 844 })
+          r = await hay()
+          const number = await txt(up, '[data-audit="hay-on-hand-number"]')
+          const three = (await up.locator('[data-audit="hay-three"] li').allInnerTexts().catch(() => [] as string[])).map(l => l.replace(/\s+/g, ' ').trim())
+          await up.locator('[data-audit="hay-details"] summary, [data-audit="hay-details"] button').first().click({ timeout: 8_000 }).catch(() => {})
+          const line = await txt(up, '[data-audit="hay-equation-line"]'), runOut = await txt(up, '[data-audit="hay-run-out"]')
+          const usual = await txt(up, '[data-audit="usual-line"]')
+          const over = await up.evaluate(SIDE).catch(() => 999) as number
+          if (!/^about 558$/.test(number)) seen.push(`${w}: the number reads "${number}"`)
+          if (!(three.length === 3 && /^700 counted /.test(three[0]) && three[1] === '9 recorded since' && three[2] === '133 by the usual since')) seen.push(`${w}: the three lines read "${three.join(' | ')}"`)
+          if (line !== eq) seen.push(`${w}: the equation reads "${line}"`)
+          if (!/^Runs out around .+ at the usual, 7(\.0)? bales\/day\.$/.test(runOut)) seen.push(`${w}: run-out reads "${runOut}"`)
+          if (!usual.startsWith(`7 bales · ${BUNCH}`) || !/The usual/.test(usual) || !/Change$/.test(usual)) seen.push(`${w}: the usual's own line reads "${usual}"`)
+          if (over > 1) seen.push(`${w}: ${over} px of sideways scroll`)
+        }
+        await up.setViewportSize({ width: 390, height: 844 })
+        await up.goto('/ranch', { waitUntil: 'domcontentloaded' })
+        const ranchNumber = await up.locator('main').first().innerText({ timeout: 25_000 }).catch(() => '')
+        if (!/about 558/.test(ranchNumber.replace(/\s+/g, ' '))) seen.push('the Ranch view does not say "about 558"')
+        record(`66 (rulings 2, 2c): the hay page says "about 558", its three lines, and "${eq}" at 390 and 320; the run-out is at the usual; the Ranch view says about too`,
+          mine(r) && seen.length === 0, !mine(r) ? notMine(r) : seen.length ? seen.join(' · ') : 'both widths, every line as written')
+      }
+
+      // 6 — the bunch's head changes: the number does not move, Today asks once, Still right ends it.
+      {
+        const at = new Date().toISOString()
+        const h1 = await admin.from('events').insert({ id: randomUUID(), user_id: uid, ranch_id: uRanch, type: 'head_count_set', ts: at, schema_version: 1, payload: { lot_id: uLot, reason: 'edit', source: 'manual', head_before: 300, head_after: 220 } })
+        const h2 = await admin.from('herd_lots').update({ head_count: 220 }).eq('id', uLot)
+        const { data: lotNow } = await admin.from('herd_lots').select('head_count').eq('id', uLot).maybeSingle()
+        const head = (lotNow as { head_count?: number } | null)?.head_count
+        const r = await today()
+        const ask = await txt(up, '[data-audit="usual-ask-line"]'), kind = await up.locator('[data-audit="usual-ask"]').first().getAttribute('data-kind').catch(() => null)
+        const place = await txt(up, '[data-audit="place-on-hand"]')
+        await up.locator('[data-audit="usual-still-right"]').first().click({ timeout: 10_000 }).catch(() => {})
+        const gone = (await up.locator('[data-audit="usual-ask"]').count()) === 0
+        await up.waitForTimeout(2_500)   // the second "Still right" of this run shares its label with the first; give it its own time to leave
+        const oks = await standing('usual_ok')
+        const newest = oks.find(o => ((o.payload.heads ?? {}) as Record<string, number>)[uLot] === 220)
+        await today()
+        const askAfter = await up.locator('[data-audit="usual-ask"]').count(), placeAfter = await txt(up, '[data-audit="place-on-hand"]')
+        const name = '66 (ruling 1): the bunch goes from 300 to 220 head — the hay number does not move, Today asks once in the order\'s words, and Still right is the end of it'
+        if (head !== 220) record(name, false, `the fixture could not set the head to 220 (reads ${String(head)}; ${h1.error?.message ?? ''} ${h2.error?.message ?? ''}) — nothing read`)
+        else record(name,
+          mine(r) && ask === `${BUNCH} went from 300 to 220 head. Still 7 bales?` && kind === 'head' && /^about 558 bales on hand/.test(place) && gone && !!newest && askAfter === 0 && /^about 558 bales on hand/.test(placeAfter),
+          !mine(r) ? notMine(r) : `"${ask}" (${kind}) · place "${place}" → "${placeAfter}" · the line ${gone ? 'left on the tap' : 'STAYED'} · kept with the new head: ${newest ? 'yes' : 'NO'} · asked again after: ${askAfter}`)
+      }
+
+      // 7 — the one form: a usual's own line opens it, "Starting when?" is today, and saving sets the new amount from today.
+      {
+        const r = await hay()
+        await up.locator('[data-audit="usual-line"] button').first().click({ timeout: 10_000 }).catch(() => {})
+        const sheet = up.locator('[data-audit="usual-sheet"]')
+        const open = await sheet.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)
+        const title = await txt(up, '[data-audit="usual-sheet-title"]')
+        const asks = (await sheet.innerText().catch(() => '')).replace(/\s+/g, ' ')
+        const from = await sheet.locator('[data-audit="usual-from"]').inputValue().catch(() => '')
+        const min = await sheet.locator('[data-audit="usual-from"]').getAttribute('min').catch(() => null)
+        const had = await sheet.locator('[data-audit="usual-bales-input"]').inputValue().catch(() => '')
+        await sheet.locator('[data-audit="usual-bales-plus"]').click({ timeout: 5_000 }).catch(() => {})
+        const save = await txt(up, '[data-audit="usual-save"]')
+        const stop = await sheet.locator('[data-audit="usual-stop"]').count()
+        await sheet.locator('[data-audit="usual-save"]').click({ timeout: 5_000 }).catch(() => {})
+        const state = await sent(/^The usual: 8 bales/)
+        const rows = await standing('usual_feeding')
+        const set = rows.find(x => x.payload.bales === 8)
+        await hay()
+        const line = await txt(up, '[data-audit="usual-line"]'), number = await txt(up, '[data-audit="hay-on-hand-number"]')
+        record('66 (ruling 1): the usual\'s line opens the one form — bales, how often, "Starting when?" filled with today and reaching back to the last hay count — and "Make 8 bales the usual" sets it from today without moving a day already past',
+          mine(r) && open && title === `Usual feeding · ${BUNCH}` && /Starting when\?/.test(asks) && /Every day/.test(asks) && /Every other day/.test(asks) && /Every third day/.test(asks) && from === denver(Date.now()) && min === counted && had === '7' && save === 'Make 8 bales the usual' && stop === 1 && state === 'Sent' && !!set && set.payload.from === from && set.payload.head_at === 220 && line.startsWith(`8 bales · ${BUNCH}`) && /^about 558$/.test(number),
+          !mine(r) ? notMine(r) : `sheet ${open ? `"${title}"` : 'NOT open'} · starting "${from}" (earliest ${min}) · had ${had} · save reads "${save}" · ${state} · kept ${set ? `8 from ${String(set.payload.from)}` : 'NOTHING'} · line "${line}" · number "${number}"`)
+      }
+      await uc.close()
     }
   } catch (e) {
     record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))

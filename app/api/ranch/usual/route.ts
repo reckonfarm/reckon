@@ -7,6 +7,8 @@ import { explainOnHand } from '@/lib/hay/explain'
 import { EVERY_WORDS, USUAL_OK_TYPE, USUAL_TYPE, isEvery } from '@/lib/hay/usual'
 import { LIMITS, parseCreatedAt, ValidationError } from '@/lib/manual-log'
 import { dayKey, ranchYearStart, todayKey } from '@/lib/jobs/format'
+import { getRanchLots } from '@/lib/herd-lots'
+import { bunchLabel, lotLabel } from '@/lib/herd'
 
 // GET  /api/ranch/usual → { usuals, lastCount, today }
 // POST /api/ranch/usual
@@ -36,9 +38,14 @@ const shortDay = (key: string) => new Date(`${key}T12:00:00-06:00`).toLocaleDate
 export async function GET(req: NextRequest) {
   const session = await sessionUser(req)
   if (!session) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
-  const ledger = await getHayLedger(session.supabase, { sinceWithoutBaseline: ranchYearStart() })
+  const [ledger, lots] = await Promise.all([
+    getHayLedger(session.supabase, { sinceWithoutBaseline: ranchYearStart() }),
+    getRanchLots(session.supabase, session.user.id).catch(() => []),
+  ])
   return NextResponse.json({
     usuals: ledger.usual.live.map(u => ({ herd_lot_id: u.lotId, label: u.label, bales: u.bales, every: u.every, from: u.from })),
+    // The bunches a usual can be set for — name · class · head, never just a name.
+    lots: lots.map(l => ({ id: l.id, label: lotLabel(l), detail: bunchLabel(l) })),
     lastCount: ledger.summary.baseline?.asOf ?? null,
     today: todayKey(),
   })
