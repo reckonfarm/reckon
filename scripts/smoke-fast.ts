@@ -90,6 +90,13 @@
 //      Esri's keyed hosts (the ranch map both ways, satellite then street), and
 //      across those walks the browser asks nothing of tile.openstreetmap.org,
 //      rainviewer.com or icons.duckduckgo.com — read off the requests made.
+//  27. THE FIRST MINUTE (Block 67): /runout, signed out, at 320 and 390 — the
+//      answer is the exact day worked from the phone's own day, typing sends no
+//      request carrying the numbers, the share is the blank link; a new account
+//      from "Save this to my ranch" lands on the hay page with a count of 679, a
+//      usual of 7 and the same run-out date; signing in to the Test Ranch with
+//      numbers kept writes nothing and says so. (scripts/lib/first-minute-checks.ts;
+//      ONLY=67 runs sign-in and this section alone.)
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -103,6 +110,7 @@ import { guardWorktree, suiteIdentity } from './lib/suite-guard'
 import exampleFixture from '../lib/example-ranch/fixture.json'
 import { lfpYears, askFsaWords } from '../lib/lfp-year'
 import { fmtDeadlineLong } from '../lib/programDates'
+import { FIRST_EMAIL, firstMinuteChecks } from './lib/first-minute-checks'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -146,7 +154,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -171,6 +179,8 @@ async function seed() {
   await admin.from('herd_lots').insert({ id: lotId, ranch_id: ranchId, class: 'cows', name: `${PREFIX} bunch`, head_count: 40, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId })
   await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranchId, type: 'head_count_set', ts: new Date().toISOString(), schema_version: 1, payload: { lot_id: lotId, reason: 'created', source: 'manual', head_after: 40, head_before: null, schema_version: 1 } })
 }
+
+class OnlyDone extends Error {}
 
 async function hold(page: Page, sel: string): Promise<boolean> {
   const box = await page.locator(sel).first().boundingBox()
@@ -211,6 +221,8 @@ async function main() {
     const signedIn = await page.locator('header [data-audit="account-button"]').count()
     record('sign-in sticks and Today paints', signedIn === 1, signedIn === 1 ? 'account button present' : 'no account button — every check below is meaningless')
     if (signedIn !== 1) throw new Error('not signed in')
+    // ONLY=67: sign-in and the first-minute section alone (a section that was fixed is rerun by itself, never the whole tier).
+    if (process.env.ONLY === '67') { await firstMinuteChecks({ browser, BASE, BYPASS, admin, record, PREFIX, FOUR, ownerCtx: ctx }); throw new OnlyDone() }
 
     // 2 — every screen paints its own landmark, not just a 200
     const screens: [string, string][] = [
@@ -2794,8 +2806,12 @@ async function main() {
       record('63 (ruling 2): the ranch map paints Esri\'s keyed satellite picture, then Esri\'s keyed street map on Layers, and asks nothing of tile.openstreetmap.org, rainviewer.com or icons.duckduckgo.com',
         !seedErr && ranch.up && ranch.missing.length === 0 && ranch.banned.length === 0, seedErr ? `the drawn pasture was not seeded: ${seedErr.message}` : say(ranch))
     }
+
+    // ── Block 67 — the first minute ──
+    await firstMinuteChecks({ browser, BASE, BYPASS, admin, record, PREFIX, FOUR, ownerCtx: ctx })
   } catch (e) {
-    record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
+    if (e instanceof OnlyDone) console.log('\nONLY=67 — sign-in and the first-minute section; every other section was NOT run. A partial, not the fast tier.')
+    else record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
   } finally {
     await browser.close().catch(() => {})
     await sweep()

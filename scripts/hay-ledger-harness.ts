@@ -15,6 +15,7 @@ import { MAX_RUNOUT_DAYS, MIN_WINDOW_FEED_DAYS, NOT_ENOUGH_FEEDING, RATE_LOOKBAC
 import { explainOnHand, hayNumber, howLongWithheld, seasonFeed, usualRateWords } from '../lib/hay/explain'
 import { LATE_DAYS, addDays, daysBetween, planToTurnout, worstStretch } from '../lib/hay/plan'
 import { NO_USUAL, USUAL_ASK_DAYS, USUAL_STOP_DAYS, readUsual, usualAsk, type UsualInput, type UsualLot, type UsualOk, type UsualRow } from '../lib/hay/usual'
+import { MORE_THAN_A_YEAR, firstMinute, phoneDay } from '../lib/hay/first-minute'
 
 let failures = 0
 function check(name: string, pass: boolean, detail: string) {
@@ -591,6 +592,67 @@ const fedSince = (entries: HayEntry[]) => summarizeHay(entries, NOW).onHand!.fed
 
   console.log('\nBlock 66 — the table as it came out (want · got):')
   for (const t of table) console.log(t)
+}
+
+// ─── Block 67 — the first minute: two numbers, no account ─────────────────────
+// Today pushed to Dec 20, 2026 (the phone's own calendar day). firstMinute does no
+// arithmetic of its own — it hands a count and a no-bunch usual to the functions
+// above — so these lock the words, the day rule and the edges.
+{
+  const D = '2026-12-20'
+  const table: string[] = []
+  const row = (name: string, want: string, got: string | null) => {
+    table.push(`  ${got === want ? 'ok ' : 'RED'}  ${name.padEnd(46)} want "${want}" · got "${got ?? '(no answer line)'}"`)
+    check(`67: ${name}`, got === want, `"${got ?? '(no answer line)'}"`)
+  }
+  const a = firstMinute({ onHand: 679, perDay: 7, turnout: null }, D)
+  row('679 on hand, 7 a day', 'Runs out around Sat, Mar 27, 2027.', a?.line ?? null)
+  check('67: 679 ÷ 7 = 97 whole days from Dec 20 → 2027-03-27, and no turnout line without a turnout day', a?.date === '2027-03-27' && a.turnoutLine === null && daysBetween(D, a.date) === Math.floor(679 / 7), `${a?.date} · ${a?.date ? daysBetween(D, a.date) : '?'} days`)
+  check('67: the quiet line says the rate', a?.quiet === 'At 7 bales a day, every day. Change a number and it changes.', `"${a?.quiet}"`)
+
+  const t = firstMinute({ onHand: 679, perDay: 7, turnout: '2027-05-15' }, D)
+  row('679, 7 a day, turnout May 15, 2027', 'About 343 bales short of turnout on May 15.', t?.turnoutLine ?? null)
+  check('67: the turnout day rule is planToTurnout\'s own — Dec 20 to May 15 is 146 days (today is fed, the turnout day is not), 146 × 7 = 1,022 needed, 1,022 − 679 = 343 short', t?.turnout?.days === 146 && t.turnout.needed === 1022 && t.turnout.short === 343 && t.line === 'Runs out around Sat, Mar 27, 2027.', `${t?.turnout?.days} days · ${t?.turnout?.needed} needed · ${t?.turnout?.short} short`)
+
+  const s = firstMinute({ onHand: 1100, perDay: 7, turnout: '2027-05-15' }, D)
+  row('1,100 on hand, 7 a day, turnout May 15', 'About 78 bales to spare at turnout on May 15.', s?.turnoutLine ?? null)
+  check('67: 1,100 − 1,022 = 78 to spare, by the same rule', s?.turnout?.spare === 78 && s.turnout.needed === 1022, `${s?.turnout?.spare} to spare of ${s?.turnout?.needed} needed`)
+
+  const y = firstMinute({ onHand: 3000, perDay: 7, turnout: null }, D)
+  row('3,000 on hand, 7 a day', MORE_THAN_A_YEAR, y?.line ?? null)
+  check('67: past 400 days there is no date at all (58b\'s cap, MAX_RUNOUT_DAYS)', !!y && y.date === null && Math.floor(3000 / 7) > MAX_RUNOUT_DAYS, `date ${y?.date ?? 'none'} · ${Math.floor(3000 / 7)} days`)
+
+  const none = [firstMinute({ onHand: 679, perDay: 0, turnout: null }, D), firstMinute({ onHand: 679, perDay: null, turnout: null }, D), firstMinute({ onHand: 0, perDay: 7, turnout: null }, D), firstMinute({ onHand: null, perDay: 7, turnout: '2027-05-15' }, D)]
+  table.push(`  ${none.every(n => n === null) ? 'ok ' : 'RED'}  ${'679 on hand, 0 a day / blank'.padEnd(46)} want no answer line · got ${none.every(n => n === null) ? 'no answer line' : JSON.stringify(none)}`)
+  check('67: a blank or a zero in either box gives no answer line — never a zero, never "0 days"', none.every(n => n === null), none.map(n => (n === null ? 'none' : n.line)).join(' · '))
+
+  // 11:30 at night on Dec 20, on the phone's own clock: still Dec 20, still Mar 27.
+  const late = phoneDay(new Date(2026, 11, 20, 23, 30))
+  const l = firstMinute({ onHand: 679, perDay: 7, turnout: null }, late)
+  row('read at 11:30 at night on Dec 20', 'Runs out around Sat, Mar 27, 2027.', l?.line ?? null)
+  check('67: the phone\'s own calendar day at 11:30 PM is Dec 20, and a minute past midnight is Dec 21 (Mar 28)', late === D && phoneDay(new Date(2026, 11, 21, 0, 1)) === '2026-12-21' && firstMinute({ onHand: 679, perDay: 7, turnout: null }, '2026-12-21')?.date === '2027-03-28', `${late} → ${l?.date}`)
+
+  // The edges the order names without a number.
+  const even = [1022, 1029, 1015].map(n => firstMinute({ onHand: n, perDay: 7, turnout: '2027-05-15' }, D)?.turnoutLine)
+  check('67: within one day\'s feeding either way is "nothing to spare" (1,022, 1,029 and 1,015 against 1,022 needed)', even.every(e => e === 'That gets you to turnout on May 15, with nothing to spare.'), even.join(' · '))
+  const just = [firstMinute({ onHand: 1030, perDay: 7, turnout: '2027-05-15' }, D)?.turnoutLine, firstMinute({ onHand: 1014, perDay: 7, turnout: '2027-05-15' }, D)?.turnoutLine]
+  check('67: one bale past a day\'s feeding it says the number again — and one bale is "bale"', just[0] === 'About 8 bales to spare at turnout on May 15.' && just[1] === 'About 8 bales short of turnout on May 15.' && firstMinute({ onHand: 1, perDay: 1, turnout: null }, D)?.quiet === 'At 1 bale a day, every day. Change a number and it changes.', just.join(' · '))
+  const past = [firstMinute({ onHand: 679, perDay: 7, turnout: D }, D), firstMinute({ onHand: 679, perDay: 7, turnout: '2026-05-15' }, D)]
+  check('67: a turnout day that is today or already past is ignored — the run-out line stands and nothing is said about turnout', past.every(p => p?.turnoutLine === null && p.turnout === null && p.line === 'Runs out around Sat, Mar 27, 2027.'), past.map(p => p?.turnoutLine ?? 'no turnout line').join(' · '))
+  check('67: more than a year of hay still answers the turnout day he typed', firstMinute({ onHand: 3000, perDay: 7, turnout: '2027-05-15' }, D)?.turnoutLine === 'About 1,978 bales to spare at turnout on May 15.', `${firstMinute({ onHand: 3000, perDay: 7, turnout: '2027-05-15' }, D)?.turnoutLine}`)
+
+  // What "Save this to my ranch" puts on a new ranch, read the way the hay page reads it at 9:14 that morning:
+  // a count of 679 made then, a no-bunch usual of 7 from today, the turnout day. Same date, same plan.
+  const now = new Date('2026-12-20T16:14:00Z').getTime()
+  const C: HayEntry = count('c67', D, '2026-12-20T16:14:00Z', 679)
+  const U: UsualRow = { id: 'u67', lotId: null, bales: 7, every: 1, from: D, setAt: '2026-12-20T16:14:01Z', headAt: null }
+  const usual = readUsual({ rows: [U], oks: [], turnouts: ['2027-05-15'], lots: [], recorded: [C], skips: [] }, now)
+  const sum = summarizeHay([C], now, recentFeeding([C], now), usual)
+  const plan = planToTurnout({ turnout: '2027-05-15', onHand: sum.onHand, feeding: [], usual }, now)
+  check('67: the hay page on the new ranch says the date he saw signed out — 679 on hand, at the usual, 2027-03-27, 343 short', sum.onHand?.bales === 679 && sum.runOut.date === t?.date && !!sum.runOut.date && sum.runOut.basis.byUsual === true && !plan.withheld && plan.expected.short === t?.turnout?.short && plan.expected.days === 146, `hay page ${sum.runOut.date} · signed out ${t?.date} · ${plan.withheld ? plan.withheld : plan.expected.short} short`)
+
+  console.log('\nBlock 67 — the table as it came out (want · got):')
+  for (const r of table) console.log(r)
 }
 
 console.log(failures === 0 ? '\nhay-ledger-harness: all checks pass' : `\nhay-ledger-harness: ${failures} FAILED`)
