@@ -22,7 +22,8 @@
 //     h. the bunch's card: head 215, the Calves line, and Counts newest first.
 //   390, South pairs
 //     i. the trail on the sheet with signal, and again with none;
-//     j. a tally recorded with no signal says "Waiting for signal", then
+//     j. a tally recorded with no signal is kept: "Saved" in airplane mode,
+//        "Waiting for signal" once a send was tried and failed, then
 //        "Sent" with its lines once there is signal — cows left blank, so the
 //        answer stands on the bunch's 215 and no choices follow;
 //     k. the short receipt, word for word, at 390; "Leave it at 215" closes it
@@ -202,16 +203,20 @@ export async function countTrailChecks(d: Deps): Promise<void> {
     {
       if (mine) await strip(pg).locator('[data-audit="follow-up-again"]').first().click({ timeout: 10_000 }).catch(() => {})
       if (mine) await pg.locator('[data-audit="record-sheet"]').first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
-      // The preview is only painted against a chosen bunch: reading it IS the proof the sheet came back on the same one.
+      // The trail is only painted against a chosen bunch, once the bunches have loaded: reading it IS the proof the
+      // sheet came back on the same one — and it now leads with the count just made. (The first run typed before the
+      // bunches had loaded and read an empty preview: the check's own haste, not the sheet's.)
+      if (mine) await pg.locator('[data-audit="count-trail"]').first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {})
+      const reopened = mine ? await painted(pg, '[data-audit="count-trail"]') : ''
       const preview = mine ? await typeCount(pg, 215) : ''
       const word = mine ? await waitWord(pg, 'Counted 215 head', 'Sent') : ''
       const lines = mine ? await receiptLines(pg) : [], offered = mine ? await choices(pg) : []
       const counts = mine ? await standing(north, 'cattle_counted', t0) : []
       const head = mine ? await headOf(north) : null
       record('68 (c): Count again reopens the sheet on the same bunch; 215 reads "215. Same as the bunch." with no trail and no choices — and both counts stay on the record, the bunch still at 215',
-        mine && preview === '215. Same as the bunch.' && word === 'Sent' && JSON.stringify(lines) === JSON.stringify(['215. Same as the bunch.']) && offered.length === 0
+        mine && reopened === `Last counts: 212 on ${TODAY} · 215 on ${dayOf(D3)} · 215 on ${dayOf(D2)}` && preview === '215. Same as the bunch.' && word === 'Sent' && JSON.stringify(lines) === JSON.stringify(['215. Same as the bunch.']) && offered.length === 0
           && counts.length === 2 && counts[0].payload.counted === 212 && counts[1].payload.counted === 215 && head === 215,
-        guard(true, `preview "${preview}" · ${word} · painted ${JSON.stringify(lines)} · choices ${offered.length} · standing counts today [${counts.map(c => c.payload.counted).join(', ')}] · head ${head}`))
+        guard(true, `reopened on "${reopened}" · preview "${preview}" · ${word} · painted ${JSON.stringify(lines)} · choices ${offered.length} · standing counts today [${counts.map(c => c.payload.counted).join(', ')}] · head ${head}`))
     }
     // d — a blank is not a zero
     {
@@ -317,15 +322,22 @@ export async function countTrailChecks(d: Deps): Promise<void> {
         await p2.locator('[data-audit="tally-working-other"]').first().click({ timeout: 10_000 }).catch(() => {})
         await keys(p2, 'heifers', '104'); await keys(p2, 'steers', '108'); await save(p2)
       }
-      const waiting = mine2 ? await waitWord(p2, 'Calves counted · Other', 'Waiting for signal', 20_000) : ''
+      // Two kinds of no signal, and the outbox (untouched by this block) has a word for each. A phone that KNOWS it
+      // has none (airplane mode) keeps the record and says "Saved" — it has not tried, the standing rule the Block 14
+      // and 15 checks pin. A phone that thinks it has a bar and cannot get through has tried, and says "Waiting for
+      // signal". Both are read here, in that order, on the one tally.
+      const dark = mine2 ? await waitWord(p2, 'Calves counted · Other', 'Saved', 15_000) : ''
+      const abort = (r: { abort: () => Promise<void> }) => r.abort()
+      if (mine2) { await c390.route('**/api/log', abort); await c390.setOffline(false) }
+      const waiting = mine2 ? await waitWord(p2, 'Calves counted · Other', 'Waiting for signal', 45_000) : ''
       const notYet = mine2 ? (await standing(south, 'calves_counted', t0)).length : -1
-      if (mine2) await c390.setOffline(false)
+      if (mine2) await c390.unroute('**/api/log', abort)
       const sent = mine2 ? await waitWord(p2, 'Calves counted · Other', 'Sent', 90_000) : ''
       const lines = mine2 ? await receiptLines(p2) : [], offered = mine2 ? await choices(p2) : [], lay = mine2 ? await layout(p2) : null
       const made = mine2 ? await standing(south, 'calves_counted', t0) : []
       const head = mine2 ? await headOf(south) : null
-      record('68 (j): a tally recorded with no signal says "Waiting for signal" and nothing has reached the ranch; with signal it says "Sent" on its own, once',
-        mine2 && waiting === 'Waiting for signal' && notYet === 0 && sent === 'Sent' && made.length === 1, guard2(`"${waiting}" · on the ranch before signal ${notYet} · then "${sent}" · on the ranch ${made.length}`))
+      record('68 (j): a tally recorded with no signal is kept — "Saved" while the phone knows it has none, "Waiting for signal" once it has tried and could not get through, nothing on the ranch — then "Sent" on its own, once',
+        mine2 && dark === 'Saved' && waiting === 'Waiting for signal' && notYet === 0 && sent === 'Sent' && made.length === 1, guard2(`airplane mode "${dark}" · a bar that carries nothing "${waiting}" · on the ranch before signal ${notYet} · then "${sent}" · on the ranch ${made.length}`))
       record('68 (j): cows left blank — the receipt at 390 reads "212 calves: 104 heifers, 108 steers." and "On 215 cows. 3 cows without a calf at side."; no short-or-over answer, no choices, head unchanged',
         mine2 && JSON.stringify(lines) === JSON.stringify(['212 calves: 104 heifers, 108 steers.', 'On 215 cows. 3 cows without a calf at side.']) && offered.length === 0 && laidOut(lay) && made[0]?.payload.cows === null && head === 215,
         guard2(`painted ${JSON.stringify(lines)} · choices ${offered.length} · cows on record ${JSON.stringify(made[0]?.payload.cows)} · ${sayLayout(lay)} · head ${head}`))
