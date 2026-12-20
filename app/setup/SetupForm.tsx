@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Input } from '@/app/components/ui/Field'
 import { RANCH_NAME_MAX } from '@/lib/ranch-membership'
+import { RUNOUT_KEEP, saveWaiting, stampRanch } from '@/lib/runout-kept'
 
 interface County { id: number; fips: string; name: string; state: string }
 
@@ -37,8 +38,11 @@ export default function SetupForm({ initialCounty = null }: { /** Block 74 (F-00
     setBusy(true); setError(null)
     try {
       const res = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, county_fips: county?.fips ?? null }) })
-      const json = (await res.json().catch(() => ({}))) as { error?: string }
+      const json = (await res.json().catch(() => ({}))) as { error?: string; ranch_id?: string }
       if (!res.ok) { setError(json.error ?? 'Could not set up the ranch.'); setBusy(false); return }
+      // Block 67: "Save this to my ranch" was tapped on /runout in this visit. The ranch this form just
+      // made is stamped on the kept numbers, and /runout writes them to it once. No ranch but this one.
+      if (json.ranch_id && saveWaiting()) { stampRanch(json.ranch_id); window.location.assign(RUNOUT_KEEP); return }
       window.location.assign('/today')
     } catch {
       setError('No signal — try again when you have one.'); setBusy(false)

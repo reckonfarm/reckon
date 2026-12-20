@@ -38,7 +38,10 @@ export default function FrontDoor() {
               Try it
             </Link>
           </div>
-          <p className="mt-2 text-center">
+          <p className="mt-2 text-center font-dm-sans text-[16px] text-secondary-ink" data-audit="pilot-runout">
+            Or <Link href="/runout" className="inline-flex min-h-[48px] items-center underline underline-offset-2 hover:text-forest-green">see how long your hay will last</Link>. Two numbers, no sign-up.
+          </p>
+          <p className="text-center">
             <Link href="/dashboard" className="inline-flex min-h-[48px] items-center font-dm-sans text-[16px] text-secondary-ink underline underline-offset-2 hover:text-forest-green" data-audit="pilot-county">
               Check your county&rsquo;s drought and programs
             </Link>

@@ -25,6 +25,10 @@ export default async function MorningPage({ fips, path }: { fips?: string | null
       ) : null} />
       <main className="mx-auto max-w-2xl px-4 py-3 sm:px-5" data-audit="morning" data-county-source={resolved?.source ?? 'none'}>
         <h1 className="sr-only">{county ? `Weather, cattle prices and news for ${countyLabel(county.name)}, ${county.state}` : 'Weather, cattle prices and news'}</h1>
+        {/* Block 67: the free tool, once, first on the page — no card. */}
+        <p className="-mt-2 mb-1 font-dm-sans text-[17px] text-ink" data-audit="morning-runout">
+          <Link href="/runout" className="inline-flex min-h-[48px] items-center font-semibold text-forest-green underline underline-offset-2">See how long your hay will last</Link>. Two numbers, no sign-up.
+        </p>
         {county ? <MorningPublic county={county} /> : (
           <section aria-label="County" data-audit="morning-search">
             <CountySelector selectedCounty={null} basePath={path} />
