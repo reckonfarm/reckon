@@ -2417,15 +2417,16 @@ async function main() {
         const want = lot ? Math.round(lot.head_count * ((lot.weight_unit === 'cwt' ? lot.avg_weight * 100 : lot.avg_weight) / 100)) : 0
         const wrong = sure ? [
           ...(/per cwt is/.test(first) ? ['the first Markets screen carries the $1-per-cwt line'] : []),
-          ...(rowsNamed === rowsFrom ? [] : [`${rowsNamed} of ${rowsFrom} priced rows name the row they were priced from`]),
+          // Block 66 (carried from 74): the first screen's rows are two lines — the priced-from line is in the opened bunch only.
+          ...(rowsNamed === 0 ? [] : [`${rowsNamed} of ${rowsFrom} rows on the first Markets screen still carry the priced-from line`]),
           ...(priced && per !== `Every $1 per cwt is $${want.toLocaleString('en-US')} on this bunch.` ? [`the opened bunch says "${per}" (${lot!.head_count} head at ${lot!.avg_weight} ${lot!.weight_unit} is $${want.toLocaleString('en-US')})`] : []),
           ...(priced && !/^Priced from (\d[\d,]*–\d[\d,]* lb|class average)( · \d[\d,]* head)?$/.test(from) ? [`the opened bunch is priced from "${from}"`] : []),
           ...(wheres.every(w => /^Last recorded at .+, ([A-Z][a-z]{2} \d{1,2}(, \d{4})?|no date recorded)$/.test(w) || !/^(At|Last recorded at) /.test(w)) && !wheres.some(w => /^At /.test(w)) ? [] : [`a bunch's place reads "${wheres.find(w => !/^Last recorded at .+, ([A-Z][a-z]{2} \d{1,2}(, \d{4})?|no date recorded)$/.test(w)) ?? ''}"`]),
         ] : []
-        const name = '74 (ruling 7, F-038, F-039): on the Test Ranch an opened bunch says what $1 per cwt is worth on it and the row it was priced from, the first Markets screen does not carry the per-cwt line, and every bunch\'s place reads "Last recorded at …" with its day'
+        const name = '74 (ruling 7, F-038, F-039): on the Test Ranch an opened bunch says what $1 per cwt is worth on it and the row it was priced from, the first Markets screen carries neither line, and every bunch\'s place reads "Last recorded at …" with its day'
         if (sure && !priced) gap(name, `the Test Ranch's steers have no price at their barn today ("${worth}") — the per-cwt line and the priced-from line could not be read`)
         else record(name, sure && wrong.length === 0, !sure ? `could not confirm the Test Ranch and its steers (header says "${ranch}", steers ${lot ? 'found' : 'not found'}) — nothing read`
-          : wrong.length ? wrong.join(' · ') : `"${per}" · "${from}" · ${rowsNamed} of ${rowsFrom} rows named · places: ${wheres.slice(0, 3).join(' | ')}`)
+          : wrong.length ? wrong.join(' · ') : `"${per}" · "${from}" · ${rowsNamed} priced-from lines on the first screen's ${rowsFrom} priced rows · places: ${wheres.slice(0, 3).join(' | ')}`)
       }
 
       // 6 — nothing touched runs off the side at 320 or 390. /pilot is measured here; the rest were measured as each was on screen.

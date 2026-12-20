@@ -75,8 +75,6 @@ export function BunchRows({ rows, barnDate, audit = 'bunch-rows' }: { rows: Bunc
                   : null}
               </span>
             </span>
-            {/* Block 74 (F-039): the worth names the row it was priced from — the bracket and the head sold in it. */}
-            {r.pricedFrom && <span className="block truncate font-dm-sans text-[15px] text-secondary-ink" data-audit="bunch-priced-from">Priced from {r.pricedFrom}</span>}
           </Link>
         </li>
       ))}
