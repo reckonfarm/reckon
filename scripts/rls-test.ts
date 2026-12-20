@@ -20,7 +20,7 @@
 // scratch-account rule: nothing here touches a real ranch's ledger).
 
 import { guardWorktree, suiteIdentity } from './lib/suite-guard'
-import { openCopy, copyFaults, filesHolding, type OpenedCopy } from './lib/ranch-copy-checks'
+import { openCopy, copyFaults, filesHolding, parseCsv, type OpenedCopy } from './lib/ranch-copy-checks'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -1236,21 +1236,22 @@ async function countChecks() {
   const { data: row1 } = await admin.from('events').select('payload').eq('id', c1).maybeSingle()
   const p1 = (row1 as { payload?: Record<string, unknown> } | null)?.payload ?? {}
   const after1 = await headOf(a.lotId)
-  const fu = count1.json.follow_up as { kind?: string; head?: number; label?: string } | undefined
+  const fu = count1.json.follow_up as { kind?: string; head?: number; held?: number; label?: string } | undefined
   const line1 = ((count1.json.consequence as { lines?: string[] } | undefined)?.lines ?? [])[0] ?? ''
   record('user A (owner)', '14: a count is its own row — counted, expected read from the bunch (never from the phone), who — and the bunch\'s head count does not move',
     count1.status === 201 && p1.counted === before - 1 && p1.expected === before && after1 === before,
     `${count1.status} · counted ${String(p1.counted)} · expected ${String(p1.expected)} (phone sent 12345) · head ${before} → ${after1}`)
-  record('user A (owner)', '14: the answer is "counted · expected · difference", and offers "Change bunch to N?" only when they differ',
-    new RegExp(`${before - 1} counted · ${before} expected · −1`).test(line1) && fu?.kind === 'set_head' && fu.head === before - 1 && /Change bunch to/.test(String(fu.label)),
-    `"${line1}" · follow-up ${fu ? `${fu.kind} → ${fu.head}` : 'none'}`)
+  // Block 68: the answer is in the notebook's words — short or over — and the offer carries what the bunch held.
+  record('user A (owner)', '14/68: the answer is "1 short of N.", and "Change bunch to N" is offered (with what the bunch held) only when they differ',
+    line1 === `1 short of ${before.toLocaleString('en-US')}.` && fu?.kind === 'set_head' && fu.head === before - 1 && fu.held === before && fu.label === `Change bunch to ${(before - 1).toLocaleString('en-US')}`,
+    `"${line1}" · follow-up ${fu ? `${fu.kind} → ${fu.head} (held ${String(fu.held)}) "${String(fu.label)}"` : 'none'}`)
 
   const c2 = randomUUID()
   const count2 = await api(A, '/api/log', { id: c2, type: 'cattle_counted', herd_lot_id: a.lotId, counted: before })
   const line2 = ((count2.json.consequence as { lines?: string[] } | undefined)?.lines ?? [])[0] ?? ''
   const { count: bothRows } = await admin.from('events').select('id', { count: 'exact', head: true }).in('id', [c1, c2]).is('deleted_at', null)
   record('user A (owner)', '14: a second count is a second row — both survive — and an equal count offers no change',
-    count2.status === 201 && (bothRows ?? 0) === 2 && /same$/.test(line2) && count2.json.follow_up === undefined,
+    count2.status === 201 && (bothRows ?? 0) === 2 && line2 === `${before.toLocaleString('en-US')}. Same as the bunch.` && ((count2.json.consequence as { lines?: string[] } | undefined)?.lines ?? []).length === 1 && count2.json.follow_up === undefined,
     `${count2.status} · rows ${bothRows ?? 0} · "${line2}" · follow-up ${count2.json.follow_up === undefined ? 'none' : 'PRESENT'}`)
 
   // Counting another ranch's bunch: refused, nothing written.
@@ -1270,6 +1271,151 @@ async function countChecks() {
   const { data: lotNow } = await admin.from('herd_lots').select('updated_at').eq('id', a.lotId).maybeSingle()
   await api(A, `/api/herd/lots/${a.lotId}`, { ...lot, head_count: before, expected_updated_at: (lotNow as { updated_at?: string } | null)?.updated_at }, 'PATCH')
   if (spotLot) await admin.from('herd_lots').delete().eq('id', spotLot.id)
+}
+
+// ── Block 68 — the count trail and the calf tally ─────────────────────────────
+// On its own bunch of pairs on ranch A, holding 215: three counts dated back
+// through the summer, a short count, a branding tally and a preconditioning
+// tally — every one through POST /api/log as the owner, the way the phone
+// sends them. The receipt's lines are the order's own words, written out here
+// and not borrowed from the app. Then the other ranch: B can neither write a
+// tally against A's bunch nor read one, by the table or by the route.
+// The durable Test Ranch's owner (scripts/smoke-signin.ts names the same account; importing that file would run it).
+const TEST_RANCH_OWNER = 'kiehl.preston+testranch@gmail.com'
+async function tallyChecks() {
+  const a = fx.A!, b = fx.B!
+  const A = await userClient('A'), B = await userClient('B')
+  const headOf = async (id: string) => ((await admin.from('herd_lots').select('head_count').eq('id', id).maybeSingle()).data as { head_count?: number } | null)?.head_count ?? null
+  const linesOf = (r: { json: Record<string, unknown> }) => ((r.json.consequence as { lines?: string[] } | undefined)?.lines ?? [])
+  // Days counted back from now, so the section reads the same in any month; each day in the words a person
+  // reads ("Jun 3", with the year only when it is not this one), worked out here and not by the app.
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+  const yearOf = (d: Date) => d.toLocaleDateString('en-US', { timeZone: 'America/Denver', year: 'numeric' })
+  const dayOf = (iso: string) => new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Denver', month: 'short', day: 'numeric', ...(yearOf(new Date(iso)) === yearOf(new Date()) ? {} : { year: 'numeric' }) })
+  const T1 = ago(200), T2 = ago(180), T3 = ago(160), today = dayOf(new Date().toISOString())
+  const BRANDED = new Date(Date.now() - 2 * 3_600_000).toISOString()   // two hours ago: the same calendar year as the tally after it
+
+  const madeLot = await api(A, '/api/herd/lots', { name: `${PREFIX}north-pairs`, class: 'pairs', head_count: 215, place_id: a.placeId })
+  const lotId = (madeLot.json.lot as { id?: string } | undefined)?.id ?? ''
+  if (madeLot.status !== 201 || !lotId) { record('user A (owner)', '68: the section\'s own bunch of pairs could be made (every check below needs it)', false, `${madeLot.status} ${String(madeLot.json.error ?? '').slice(0, 80)}`); return }
+  const ids: string[] = []
+  const post = async (c: SupabaseClient, body: Record<string, unknown>) => { const id = randomUUID(); ids.push(id); return { id, ...(await api(c, '/api/log', { id, ...body })) } }
+  try {
+    for (const [ts, n] of [[T1, 216], [T2, 215], [T3, 215]] as const) await post(A, { type: 'cattle_counted', herd_lot_id: lotId, counted: n, ts })
+
+    // Part A — a short count: the verdict, the trail, the offer.
+    const short = await post(A, { type: 'cattle_counted', herd_lot_id: lotId, counted: 212 })
+    const sfu = short.json.follow_up as { kind?: string; head?: number; held?: number; label?: string } | undefined
+    record('user A (owner)', '68: a count that comes up short answers "3 short of 215." and the last three counts of THAT bunch, newest first, the count itself left out',
+      short.status === 201 && JSON.stringify(linesOf(short)) === JSON.stringify(['3 short of 215.', `Last counts: 215 on ${dayOf(T3)} · 215 on ${dayOf(T2)} · 216 on ${dayOf(T1)}`]),
+      `${short.status} · ${JSON.stringify(linesOf(short))}`)
+    record('user A (owner)', '68: … and offers the change with what the bunch held, so the receipt can say "Change bunch to 212" and "Leave it at 215"',
+      sfu?.kind === 'set_head' && sfu.head === 212 && sfu.held === 215 && sfu.label === 'Change bunch to 212', JSON.stringify(sfu ?? null))
+    const again = await post(A, { type: 'cattle_counted', herd_lot_id: lotId, counted: 215 })
+    const { count: bothStand } = await admin.from('events').select('id', { count: 'exact', head: true }).in('id', [short.id, again.id]).is('deleted_at', null).is('superseded_by', null).is('voided_at', null)
+    record('user A (owner)', '68: counting again — "215. Same as the bunch.", one line, no offer — and BOTH counts stay on the record, neither corrected by the other',
+      again.status === 201 && JSON.stringify(linesOf(again)) === JSON.stringify(['215. Same as the bunch.']) && again.json.follow_up === undefined && (bothStand ?? 0) === 2,
+      `${again.status} · ${JSON.stringify(linesOf(again))} · standing ${bothStand ?? 0} of 2 · follow-up ${again.json.follow_up === undefined ? 'none' : 'PRESENT'}`)
+
+    // Part B — the calf tally.
+    const branding = await post(A, { type: 'calves_counted', herd_lot_id: lotId, working: 'branding', cows: 215, heifer_calves: 104, steer_calves: 108, place_id: a.placeId, ts: BRANDED, expected: 9, set_head: true, head: 1 })
+    const { data: bRow } = await admin.from('events').select('type, user_id, ranch_id, payload').eq('id', branding.id).maybeSingle()
+    const bp = ((bRow as { payload?: Record<string, unknown> } | null)?.payload ?? {})
+    record('user A (owner)', '68: a calf tally is its own entry — the bunch, the working, cows, heifer and steer calves, where, who — with what the bunch held read from the bunch, never from the phone',
+      branding.status === 201 && (bRow as { type?: string } | null)?.type === 'calves_counted' && (bRow as { ranch_id?: string } | null)?.ranch_id === a.ranchId && (bRow as { user_id?: string } | null)?.user_id === a.userId
+        && bp.herd_lot_id === lotId && bp.working === 'branding' && bp.cows === 215 && bp.heifer_calves === 104 && bp.steer_calves === 108 && bp.place_id === a.placeId && bp.expected === 215 && !('set_head' in bp) && !('head' in bp),
+      `${branding.status} · ${JSON.stringify(bp)}`)
+    record('user A (owner)', '68: its answer is "212 calves: 104 heifers, 108 steers." and "On 215 cows. 3 cows without a calf at side." — cows as the bunch holds, so no offer',
+      JSON.stringify(linesOf(branding)) === JSON.stringify(['212 calves: 104 heifers, 108 steers.', 'On 215 cows. 3 cows without a calf at side.']) && branding.json.follow_up === undefined,
+      `${JSON.stringify(linesOf(branding))} · follow-up ${branding.json.follow_up === undefined ? 'none' : 'PRESENT'}`)
+    const precon = await post(A, { type: 'calves_counted', herd_lot_id: lotId, working: 'preconditioning', cows: 214, heifer_calves: 103, steer_calves: 106 })
+    const pfu = precon.json.follow_up as { kind?: string; head?: number; held?: number } | undefined
+    const wantPrecon = ['209 calves: 103 heifers, 106 steers.', 'On 214 cows. 5 cows without a calf at side.', 'Branding was 212. 3 fewer since branding.', '1 short of 215.', `Last counts: 215 on ${today} · 212 on ${today} · 215 on ${dayOf(BRANDED)}`]
+    record('user A (owner)', '68: a later tally the same year compares to the earlier one, and cows that are not what the bunch holds bring the count\'s own answer and offer after it',
+      precon.status === 201 && JSON.stringify(linesOf(precon)) === JSON.stringify(wantPrecon) && pfu?.kind === 'set_head' && pfu.head === 214 && pfu.held === 215,
+      `${precon.status} · ${JSON.stringify(linesOf(precon))} · follow-up ${JSON.stringify(pfu ?? null)}`)
+    const blankCows = await post(A, { type: 'calves_counted', herd_lot_id: lotId, working: 'other', heifer_calves: 104, steer_calves: 108 })
+    record('user A (owner)', '68: cows left blank — the answer stands on what the bunch holds ("On 215 cows. …") and there is no short-or-over answer and no offer',
+      blankCows.status === 201 && linesOf(blankCows)[1] === 'On 215 cows. 3 cows without a calf at side.' && !linesOf(blankCows).some(l => /short of|over \d/.test(l)) && blankCows.json.follow_up === undefined,
+      `${blankCows.status} · ${JSON.stringify(linesOf(blankCows))}`)
+    const head = await headOf(lotId)
+    const { count: sets } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('type', 'head_count_set').eq('payload->>lot_id', lotId)
+    record('user A (owner)', '68: a calf tally leaves the bunch\'s head where it was — three tallies and three counts later it still holds 215, and nothing set it',
+      head === 215 && (sets ?? 0) === 1, `head ${String(head)} · head_count_set rows ${sets ?? 0} (1 = the one that made the bunch)`)
+
+    // A blank is not a zero.
+    const blank = await api(A, '/api/log', { id: randomUUID(), type: 'calves_counted', herd_lot_id: lotId, working: 'branding', cows: 215, heifer_calves: 104 })
+    const zero = await post(A, { type: 'calves_counted', herd_lot_id: lotId, working: 'other', cows: 215, heifer_calves: 0, steer_calves: 0, ts: ago(220) })
+    record('user A (owner)', '68: a tally with the steer calves left out is refused in words that say what to type; a typed 0 is taken',
+      blank.status === 400 && blank.json.error === 'Type the steer calves. Type 0 if there were none.' && zero.status === 201,
+      `blank ${blank.status} "${String(blank.json.error ?? '')}" · zero ${zero.status}`)
+
+    // Corrected and deleted like any entry.
+    const fixed = await api(A, `/api/activity/${blankCows.id}/correct`, { id: randomUUID(), steer_calves: 107, reason: 'one more steer' })
+    const fixedRow = (fixed.json.event ?? null) as { id?: string; type?: string; payload?: Record<string, unknown> } | null
+    if (fixedRow?.id) ids.push(fixedRow.id)
+    record('user A (owner)', '68: a tally is corrected like any entry — one field changes, the rest is the original\'s, and it is still a calf tally',
+      fixed.status === 201 && fixedRow?.type === 'calves_counted' && fixedRow.payload?.steer_calves === 107 && fixedRow.payload?.heifer_calves === 104 && fixedRow.payload?.working === 'other' && fixedRow.payload?.herd_lot_id === lotId,
+      `${fixed.status} · ${JSON.stringify(fixedRow?.payload ?? fixed.json.error ?? null).slice(0, 160)}`)
+    const kept1 = await api(A, '/api/ranch/counts', null, 'GET')
+    const mine1 = ((kept1.json.counts as Record<string, { id: string; counted: number }[]> | undefined) ?? {})[lotId] ?? []
+    const gone = await api(A, `/api/activity/${precon.id}/delete`, {}, 'DELETE')
+    const kept2 = await api(A, '/api/ranch/counts', null, 'GET')
+    const mine2 = ((kept2.json.counts as Record<string, { id: string; counted: number }[]> | undefined) ?? {})[lotId] ?? []
+    record('user A (owner)', '68: what the phone keeps for the trail — the bunch\'s last five counts, newest first, a tally\'s cows among them — and a deleted tally leaves it',
+      kept1.status === 200 && mine1.length === 5 && mine1[0].id === precon.id && mine1[0].counted === 214 && gone.status === 200 && !mine2.some(c => c.id === precon.id) && mine2.length === 5,
+      `${kept1.status} · kept ${mine1.map(c => c.counted).join(',')} · delete ${gone.status} · then ${mine2.map(c => c.counted).join(',')}`)
+
+    // The other ranch.
+    const crossId = randomUUID()
+    const cross = await api(B, '/api/log', { id: crossId, type: 'calves_counted', herd_lot_id: lotId, working: 'branding', cows: 1, heifer_calves: 1, steer_calves: 1 })
+    const { count: crossRows } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('id', crossId)
+    record('user B (other ranch)', '68: a calf tally against another ranch\'s bunch is refused as "not on your ranch", and nothing lands',
+      cross.status === 400 && /not on your ranch/.test(String(cross.json.error)) && (crossRows ?? 0) === 0, `${cross.status} · "${String(cross.json.error ?? '').slice(0, 50)}" · rows ${crossRows ?? 0}`)
+    const direct = await B.from('events').insert({ id: randomUUID(), user_id: b.userId, ranch_id: a.ranchId, device_id: null, type: 'calves_counted', ts: new Date().toISOString(), schema_version: 1, payload: { source: 'manual', schema_version: 1, herd_lot_id: lotId, working: 'branding', cows: 1, heifer_calves: 1, steer_calves: 1 } })
+    record('user B (other ranch)', '68: … nor straight into the table under ranch A — the membership policy refuses the row', !!direct.error, direct.error ? `refused (${direct.error.code ?? ''})` : 'INSERTED')
+    const bReads = await B.from('events').select('id').in('id', [branding.id, short.id])
+    const bKept = await api(B, '/api/ranch/counts', null, 'GET')
+    const bCounts = (bKept.json.counts as Record<string, unknown> | undefined) ?? {}
+    record('user B (other ranch)', '68: another ranch reads neither the tally nor the counts — not from the table, and not from the trail the phone keeps',
+      !bReads.error && (bReads.data ?? []).length === 0 && bKept.status === 200 && !(lotId in bCounts), `table rows ${(bReads.data ?? []).length} · /api/ranch/counts ${bKept.status} · names A's bunch: ${lotId in bCounts ? 'YES' : 'no'}`)
+    const bFix = await api(B, `/api/activity/${branding.id}/correct`, { id: randomUUID(), steer_calves: 1 })
+    const bDel = await api(B, `/api/activity/${branding.id}/delete`, {}, 'DELETE')
+    const { data: still } = await admin.from('events').select('payload, deleted_at, superseded_by').eq('id', branding.id).maybeSingle()
+    const stillRow = still as { payload?: Record<string, unknown>; deleted_at?: string | null; superseded_by?: string | null } | null
+    record('user B (other ranch)', '68: another ranch can neither correct nor delete the tally — it stands as written',
+      bFix.status >= 400 && bDel.status >= 400 && !!stillRow && !stillRow.deleted_at && !stillRow.superseded_by && stillRow.payload?.steer_calves === 108,
+      `correct ${bFix.status} · delete ${bDel.status} · steers ${String(stillRow?.payload?.steer_calves)} · ${stillRow?.deleted_at ? 'DELETED' : 'not deleted'}`)
+    const anon = await fetch(`${BASE}/api/ranch/counts`, { headers: { ...(process.env.VERCEL_BYPASS ? { 'x-vercel-protection-bypass': process.env.VERCEL_BYPASS } : {}) } })
+    record('anonymous', '68: a signed-out caller is given no counts', anon.status === 401, `${anon.status}`)
+
+    // The durable Test Ranch's copy — a READ, as its own owner, of its own ranch: the zip still opens,
+    // README still names every column, and the four new ones are in both sheets. Nothing is written.
+    {
+      const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: TEST_RANCH_OWNER })   // makes a link; sends no mail
+      const T = anonClient()
+      const hash = link.data?.properties?.hashed_token ?? ''
+      const { error: inErr } = hash ? await T.auth.verifyOtp({ token_hash: hash, type: 'magiclink' }) : { error: { message: link.error?.message ?? 'no link' } }
+      const token = (await T.auth.getSession()).data.session?.access_token ?? ''
+      const res = token ? await fetch(`${BASE}/api/ranch/copy`, { headers: { authorization: `Bearer ${token}`, ...(process.env.VERCEL_BYPASS ? { 'x-vercel-protection-bypass': process.env.VERCEL_BYPASS } : {}) } }).catch(() => null) : null
+      const opened = res && res.status === 200 ? openCopy(new Uint8Array(await res.arrayBuffer())) : null
+      const copy = opened && !('error' in opened) ? opened : null
+      const faults = copy ? copyFaults(copy) : []
+      const NEW = ['working', 'cows_counted', 'heifer_calves', 'steer_calves']
+      const moves = copy ? parseCsv(copy.files.get('cattle-moves.csv') ?? '') : null, rec = copy ? parseCsv(copy.files.get('record.csv') ?? '') : null
+      const readme = copy?.files.get('README.txt') ?? ''
+      const inMoves = NEW.filter(k => moves?.header.includes(k)), inRecord = NEW.filter(k => rec?.header.includes(k))
+      record('Test Ranch owner', '68: the Test Ranch\'s copy still opens — README first and naming every column — with working, cows_counted, heifer_calves and steer_calves in cattle-moves.csv and record.csv, and "Calves counted" explained',
+        !!copy && faults.length === 0 && inMoves.length === 4 && inRecord.length === 4 && /Calves counted/.test(readme) && (rec?.rows.length ?? 0) > 0,
+        copy ? `${copy.order.length} files, ${copy.bytes.toLocaleString('en-US')} bytes · record.csv ${rec?.rows.length} rows · faults ${faults.length ? faults.slice(0, 3).join(' · ') : 'none'} · new columns in cattle-moves ${inMoves.length}/4, in record ${inRecord.length}/4`
+          : `could not read it — ${inErr ? `sign-in: ${inErr.message}` : res ? `${res.status}${opened && 'error' in opened ? ` ${opened.error}` : ''}` : 'no answer'}`)
+      await T.auth.signOut().catch(() => {})
+    }
+  } finally {
+    await admin.from('events').delete().eq('payload->>herd_lot_id', lotId)
+    await admin.from('events').delete().eq('payload->>lot_id', lotId)
+    await admin.from('herd_lots').delete().eq('id', lotId)
+  }
 }
 
 // ── Block 12 (12.4) — the trash is ranch-scoped, restore included ─────────────
@@ -2236,6 +2382,7 @@ async function main() {
     await turnoutChecks()       // Block 9 — /api/ranch/turnout, an events row inheriting 043
     await groupActionChecks()   // Block 10 — the group action; needs 063 (skips without it)
     await countChecks()          // Block 14 — counts and bunches; needs 069 (skips without it)
+    await tallyChecks()          // Block 68 — the count trail and the calf tally; its own bunch of pairs on ranch A
     await trashChecks()         // Block 12 — the trash; needs 065 (skips without it)
     await placeProjectionChecks()   // Block 25b — a bunch's place cannot be steered across ranches; needs 072 (skips, named, without it)
     await projectionChecks()    // Block 12 — the head-count projection cannot be steered across ranches; needs 066 (skips without it); RED until 067

@@ -11,11 +11,14 @@ import { Field, Input, Select } from '@/app/components/ui/Field'
 import { Button } from '@/app/components/ui/Button'
 import { Card } from '@/app/components/ui/Card'
 import { Heading } from '@/app/components/ui/Heading'
-import { MANUAL_EVENT_LABELS, MANUAL_EVENT_TYPES, type ManualEventType, isManualEventType, LIMITS, WATER_STATES, WATER_WORDS, isWaterState, waterLine, type WaterState } from '@/lib/manual-log'
+import { MANUAL_EVENT_LABELS, MANUAL_EVENT_TYPES, type ManualEventType, isManualEventType, LIMITS, WATER_STATES, WATER_WORDS, isWaterState, waterLine, type WaterState, TALLY_NEEDS_BUNCH, TALLY_NEEDS_WORKING, tallyNeeds } from '@/lib/manual-log'
+import { countVerdict, isWorking, tallyActivityLine, trailLine, TALLY_CLASSES, WORKINGS, WORKING_WORDS, type Working } from '@/lib/cattle/counts'
+import { keptTrail, readKeptCounts, refreshKeptCounts, type KeptCounts } from '@/lib/count-trail-kept'
+import { LOGIT_OPEN_EVENT } from '@/lib/logit-open'
 import { moveLine, movedWho, MOVE_NEEDS_BUNCH, type MovedBunch } from '@/lib/move-line'
 import { lotLabel, LOT_CLASSES, LOT_CLASS_LABELS, type Lot, type LotClass, bunchLabel, bunchDetail } from '@/lib/herd'
 import { splitBody, splitGroup, splitLabel, splitRefusal, defaultSplitClass, defaultSplitName } from '@/lib/cattle/split'
-import { discard } from '@/lib/outbox'
+import { discard, useOutbox } from '@/lib/outbox'
 import { warning } from '@/lib/brand-colors'
 import { todayKey as ranchToday } from '@/lib/jobs/format'
 import NewBunchInline from '@/app/ranch/cattle/NewBunchInline'
@@ -58,7 +61,7 @@ const DRAFT_KEY = 'manual_log_draft_v1'
 // Other surfaces (Repeat last, a place page) open the sheet pre-filled by
 // dispatching this event with a Draft — no prop plumbing across the server
 // boundary. `open: true` opens the sheet; without it the draft just waits.
-export const LOGIT_OPEN_EVENT = 'dryline:logit-open'
+export { LOGIT_OPEN_EVENT }
 // Block 15: the sheet records every manual entry AND the preg check — the
 // chute is a sheet now, not a page, so it opens with no signal.
 export type SheetType = ManualEventType | 'preg_check' | 'split'
@@ -85,6 +88,11 @@ export interface Draft {
   // Block 60: a note's words (and a water check's short note), and the water's answer.
   note?: string
   water?: string
+  // Block 68: the calf tally — which working, and the three numbers as typed ('' is blank, never zero).
+  working?: string
+  cows?: string
+  heifers?: string
+  steers?: string
   // Block 66 (ruling 3): opened by "Changed" on a usual's row — the box is the day's total, and the receipt offers the usual.
   usualChange?: boolean
   // Block 15 (ruling 2): a refused record being FIXED — the sheet re-saves
@@ -114,6 +122,7 @@ export function draftFromBody(body: Record<string, unknown>, outboxId: string): 
     return { type: 'preg_check', lot: str(body.source_lot_id), checked: String(counted), open: String(open), split: results.length > 0, splitName: str(results[0]?.name), splitClass: str(results[0]?.class), when, outboxId }
   }
   if (!isManualEventType(body.type)) return null
+  if (body.type === 'calves_counted') return { type: 'calves_counted', lot: str(body.herd_lot_id), working: str(body.working), cows: num(body.cows), heifers: num(body.heifer_calves), steers: num(body.steer_calves), place: str(body.place_id) ?? undefined, when, outboxId }   // Block 68
   if (body.type === 'note' || body.type === 'water_check') return { type: body.type, note: str(body.note), water: str(body.state), place: str(body.place_id) ?? undefined, lot: str(body.herd_lot_id), when, outboxId }   // Block 60
   const n1 = num(body.bales) ?? num(body.inches) ?? num(body.count) ?? num(body.head) ?? num(body.counted)
   return { type: body.type as ManualEventType, n1, what: str(body.what), place: str(body.place_id) ?? undefined, fromPlace: str(body.from_place_id), toPlace: str(body.to_place_id), lot: str(body.herd_lot_id), when, asOf: str(body.as_of), outboxId }
@@ -176,6 +185,7 @@ const TILE_VERB: Record<SheetType, string> = {
   note: 'Note',
   water_check: 'Water',
   feed_skipped: 'Skipped feeding',   // Block 66: one tap on Today's row; never in the picker
+  calves_counted: 'Calves counted',   // Block 68: from a bunch of pairs (or cows) — its row, or the count sheet
 }
 const SAVE_LABEL: Record<SheetType, string> = {
   preg_check: 'Record preg check',
@@ -191,9 +201,12 @@ const SAVE_LABEL: Record<SheetType, string> = {
   note: 'Save note',
   water_check: 'Save water check',
   feed_skipped: 'Record skipped feeding',
+  calves_counted: 'Record calves',
 }
 // 6G: the entries that can name a bunch. Feed always could; a move and cattle work now can, optionally.
-const LOT_TYPES: readonly SheetType[] = ['hay_fed', 'cattle_moved', 'cattle_worked', 'cattle_counted', 'preg_check', 'split']
+const LOT_TYPES: readonly SheetType[] = ['hay_fed', 'cattle_moved', 'cattle_worked', 'cattle_counted', 'preg_check', 'split', 'calves_counted']
+// Block 68: the sheets that show (or feed) the count trail.
+const COUNT_TYPES: readonly SheetType[] = ['cattle_counted', 'calves_counted']
 
 // The day a form is recording, in the words a person would use. '' means now.
 // Named days only go back one: past that a bare "Sep 8" is clearer than
@@ -349,6 +362,20 @@ function UnitInput({ unit, id, invalid, className = '', ...rest }: React.InputHT
   )
 }
 
+// Block 68: a number typed on number keys, with NO stand-in — no placeholder,
+// no −/+ that starts from nothing. An empty box is a number nobody gave, and it
+// stays visibly empty until one is typed; 0 is a number and has to be typed.
+function KeysField({ label, hint, value, onChange, audit, disabled }: { label: string; hint?: string; value: string; onChange: (v: string) => void; audit: string; disabled?: boolean }) {
+  return (
+    <label className="block font-dm-sans text-[16px] font-medium text-ink">
+      {label}{hint && <span className="font-normal text-secondary-ink"> · {hint}</span>}
+      <input type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" value={value} disabled={disabled}
+        onChange={e => onChange(e.target.value.replace(/[^0-9]/g, '').slice(0, 5))}
+        className="mt-1 block min-h-[56px] w-full rounded-xl border border-control-border bg-surface px-3 font-dm-sans text-[24px] tabular-nums text-ink" data-audit={audit} />
+    </label>
+  )
+}
+
 // Field hands its one child `invalid`; a bare <textarea> would paint it as an
 // unknown attribute. Block 60: the note box.
 function NoteBox({ invalid, className = '', ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }) {
@@ -382,6 +409,7 @@ function describe(
     case 'note': return `Note: ${what}`                 // Block 60: `what` carries the words
     case 'water_check': return `${waterLine(what)}${at}`   // … and here the state
     case 'feed_skipped': return `Skipped feeding${lot ? ` ${lot}` : ''}`   // Block 66 (never opened from the sheet)
+    case 'calves_counted': return `Calves counted${lot ? ` · ${lot}` : ''}`   // Block 68 (the sheet writes the full line itself: lib/cattle/counts)
   }
 }
 
@@ -443,6 +471,14 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   const [usualChange, setUsualChange] = useState(false)   // Block 66: "Changed" on a usual's row
   const [note, setNote] = useState('')      // hay_fed, behind More · Block 60: a note's words, a water check's short note
   const [water, setWater] = useState<WaterState | ''>('')   // Block 60
+  // Block 68: the calf tally's working and its three numbers; and the last few
+  // counts of each bunch as this phone holds them, for the line under a count.
+  const [working, setWorking] = useState<Working | ''>('')
+  const [cows, setCows] = useState('')
+  const [heifers, setHeifers] = useState('')
+  const [steers, setSteers] = useState('')
+  const [keptCounts, setKeptCounts] = useState<KeptCounts | null>(null)
+  const outboxItems = useOutbox()
   // The chosen type, readable from a load that started before it was chosen.
   const typeRef = useRef<SheetType | null>(null)
   useEffect(() => { typeRef.current = type }, [type])
@@ -464,6 +500,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     setN1(''); setWhat(''); setPlace(EMPTY_SLOT); setFromPlace(EMPTY_SLOT); setToPlace(EMPTY_SLOT); setWhen(''); setEditWhen(false); setAsOf(''); setHereId(null)
     setLots(null); setLot(''); setLotsError(false); setNote(''); setWater(''); setStock(EMPTY_SLOT); setUsualChange(false)
     setPcChecked(''); setPcOpen(''); setSplit(true); setSplitName(''); setSplitClass(''); setFixingId(null); setNewBunch(false)
+    setWorking(''); setCows(''); setHeifers(''); setSteers('')
     placeChosen.current = false
     if (!keepDraft) writeDraft(null)
     else { const d = readDraft(); if (d && d.type) writeDraft({ ...d, waiting: true }) }
@@ -482,6 +519,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     setPcChecked(d.checked ?? ''); setPcOpen(d.open ?? ''); setSplit(d.split ?? true); setSplitName(d.splitName ?? ''); setSplitClass((d.splitClass as LotClass | undefined) ?? '')
     setLeaving(d.leaving ?? '')
     setNote(d.note ?? ''); setWater(isWaterState(d.water) ? d.water : '')
+    setWorking(isWorking(d.working) ? d.working : ''); setCows(d.cows ?? ''); setHeifers(d.heifers ?? ''); setSteers(d.steers ?? '')
     setFixingId(d.outboxId ?? null)
     setError(null)
     if (andOpen) setOpen(true)
@@ -527,8 +565,33 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       checked: pcChecked, open: pcOpen, split, splitName, splitClass: splitClass || undefined, leaving, outboxId: fixingId ?? undefined,
       ...(PLAIN_TYPES.includes(type) ? { note, water: water || undefined } : {}),
       ...(usualChange ? { usualChange: true } : {}),
+      ...(type === 'calves_counted' ? { working: working || undefined, cows, heifers, steers } : {}),
     })
-  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId, note, water, usualChange])
+  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId, note, water, usualChange, working, cows, heifers, steers])
+
+  // Block 68: the last few counts of each bunch. What the phone kept is shown
+  // at once; the ranch is asked, and its answer replaces it and is kept. With
+  // no signal the kept answer stands. Asked whenever a sheet that names a bunch
+  // opens, so the copy is fresh before the gate, not first asked for at it.
+  useEffect(() => {
+    if (!open || !type || !LOT_TYPES.includes(type)) return
+    let alive = true
+    void Promise.resolve().then(() => { if (alive) setKeptCounts(readKeptCounts()) })
+    void refreshKeptCounts().then(k => { if (alive && k) setKeptCounts(k) })
+    return () => { alive = false }
+  }, [open, type])
+  // … and again the moment a count or a tally of this phone's reaches the ranch:
+  // the receipt may be closed a second later ("Leave it at 215"), and the count
+  // must still be in the trail at the next gate, signal or none.
+  const newestCountSent = outboxItems.reduce((m, i) => (i.state === 'synced' && COUNT_TYPES.includes(i.body.type as SheetType) && (i.syncedAt ?? 0) > m ? (i.syncedAt as number) : m), 0)
+  useEffect(() => {
+    if (!sheet || !newestCountSent) return
+    const k = readKeptCounts()
+    if (k && k.at >= newestCountSent) return
+    let alive = true
+    void refreshKeptCounts().then(fresh => { if (alive && fresh) setKeptCounts(fresh) })
+    return () => { alive = false }
+  }, [sheet, newestCountSent])
 
   const openSheet = () => {
     if (!sheet) { openLogIt({ type: null }); return }   // a launcher alone asks the mounted sheet
@@ -580,7 +643,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   // picks one themselves. Runs after the lots and the places have loaded, and
   // again when the bunch changes; a bunch without a place changes nothing.
   useEffect(() => {
-    if (!open || !type || !['hay_fed', 'cattle_worked', 'cattle_counted'].includes(type) || placeChosen.current) return
+    if (!open || !type || !['hay_fed', 'cattle_worked', 'cattle_counted', 'calves_counted'].includes(type) || placeChosen.current) return
     const pid = lot ? lots?.find(l => l.id === lot)?.place_id : null
     if (!pid || !places.some(p => p.id === pid)) return
     // On a task, not in the effect body (the cascading-render rule).
@@ -767,6 +830,26 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         return
       }
 
+      // Block 68 — THE CALF TALLY. The bunch, the working, heifer calves and
+      // steer calves; cows if they were counted. A blank is not a zero: the
+      // refusal says which box and what to type, and the route says the same
+      // words. It rides the same door as every entry and changes no head count.
+      if (type === 'calves_counted') {
+        const source = lots?.find(l => l.id === lot) ?? null
+        if (!source) { setError(TALLY_NEEDS_BUNCH); return }
+        if (!working) { setError(TALLY_NEEDS_WORKING); return }
+        if (heifers.trim() === '') { setError(tallyNeeds('heifer')); return }
+        if (steers.trim() === '') { setError(tallyNeeds('steer')); return }
+        const h = Number(heifers), st = Number(steers), c = cows.trim() === '' ? null : Number(cows)
+        const id = fixingId ?? eventId.current ?? (eventId.current = newEventId())
+        const tbody: Record<string, unknown> = { id, type, herd_lot_id: lot, working, cows: c, heifer_calves: h, steer_calves: st, place_id: placeId, ...(when ? { ts: new Date(when).toISOString() } : {}) }
+        const label = tallyActivityLine({ working, heifer_calves: h, steer_calves: st, cows: c, expected: source.head_count }, lotLabel(source))
+        try { enqueue(tbody, label) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); return }
+        writeLastLot(lot)
+        close()
+        return
+      }
+
       // Block 25: a move left blank is the whole bunch — the number the field
       // shows in grey, and the one the preview line under it spells out.
       const wholeBunch = type === 'cattle_moved' ? lots?.find(l => l.id === lot)?.head_count : undefined
@@ -918,6 +1001,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     const chosen = lots?.find(l => l.id === lot) ?? null
     const n = n1.trim() === '' ? null : Number(n1)
     const here = hereId ? places.find(p => p.id === hereId) ?? null : null
+    const countTrail = chosen ? trailLine(keptTrail(chosen.id, keptCounts, outboxItems)) : null
     fields = (<>
       {/* Session 2: standing in a pasture, the count is a count INTO it — Block 42's
           tally, by ones to fours, one Save for the move and the count. Session 3b:
@@ -957,13 +1041,63 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         {newBunch && <div className="mt-2"><NewBunchInline onMade={bunchMade} onCancel={() => setNewBunch(false)} /></div>}
       </div>
       <NumberField label="Counted" unit="head" value={n1} onChange={setN1} max={20000} placeholder="0" />
-      {chosen && (
-        <p className="font-dm-sans text-[17px] text-ink" data-audit="count-preview">
-          {n != null && Number.isFinite(n)
-            ? <><span className="font-semibold">{n.toLocaleString()} counted</span> · {chosen.head_count.toLocaleString()} expected · <span className="font-semibold">{n - chosen.head_count === 0 ? 'same' : n - chosen.head_count > 0 ? `+${(n - chosen.head_count).toLocaleString()}` : `−${(chosen.head_count - n).toLocaleString()}`}</span></>
-            : <>{lotLabel(chosen)} says <span className="font-semibold">{chosen.head_count.toLocaleString()} head</span>.</>}
-        </p>
+      {/* Block 68: the count against the bunch, in the notebook's words, and
+          under it the last three counts of THIS bunch — read off the phone, so
+          it is there at a gate with no signal. No counts, no line. */}
+      {chosen && n != null && Number.isFinite(n) && (
+        <p className="font-dm-sans text-[17px] font-semibold text-ink" data-audit="count-preview">{countVerdict(n, chosen.head_count)}</p>
       )}
+      {countTrail && <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="count-trail">{countTrail}</p>}
+      {chosen && TALLY_CLASSES.includes(chosen.class) && (
+        <button type="button" onClick={() => { eventId.current = null; setType('calves_counted'); setError(null) }} disabled={busy}
+          className="self-start min-h-[48px] font-dm-sans text-[16px] font-semibold text-forest-green underline underline-offset-2" data-audit="count-calves">
+          Calves counted
+        </button>
+      )}
+    </>)
+  }
+  // Block 68 — THE CALF TALLY. From a bunch of pairs (or cows, for an outfit
+  // that never renamed them): which working, then the numbers on number keys.
+  // Cows are optional; heifer and steer calves are both needed, and an empty
+  // box is not a zero. The calves never reach the bunch's head.
+  if (type === 'calves_counted') {
+    const offered = (lots ?? []).filter(l => TALLY_CLASSES.includes(l.class) || l.id === lot)
+    fields = (<>
+      <div>
+        <p className="font-dm-sans text-[16px] font-medium text-ink" id="tally-bunch-label">Which bunch</p>
+        {lots === null ? (
+          <p className="mt-1 font-dm-sans text-[16px] text-secondary-ink" data-audit="lots-loading">Loading bunches…</p>
+        ) : lotsError ? (
+          <p className="mt-1 font-dm-sans text-[16px] font-semibold text-warning">Couldn’t load your bunches — try again below.</p>
+        ) : (<>
+          {offered.length === 0 && <p className="mt-1 font-dm-sans text-[16px] text-ink" data-audit="tally-no-bunch">Calves are counted on a bunch of pairs or cows. Make one first.</p>}
+          <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-labelledby="tally-bunch-label" data-audit="tally-bunch">
+            {offered.map(l => (
+              <button key={l.id} type="button" role="radio" aria-checked={lot === l.id} onClick={() => setLot(l.id)} disabled={busy}
+                className={`min-h-[48px] rounded-full px-4 font-dm-sans text-[16px] font-semibold ${lot === l.id ? 'bg-forest-green text-white' : 'border border-forest-green/25 text-forest-green'}`} data-audit="tally-bunch-option" data-lot={l.id}>
+                {lotLabel(l)} <span className="font-normal opacity-80">· {bunchDetail(l)}</span>
+              </button>
+            ))}
+            <button type="button" onClick={() => setNewBunch(true)} disabled={busy} className="min-h-[48px] rounded-full border border-dashed border-forest-green/40 px-4 font-dm-sans text-[16px] font-semibold text-forest-green" data-audit="tally-new-bunch">New bunch…</button>
+          </div>
+        </>)}
+        {newBunch && <div className="mt-2"><NewBunchInline onMade={bunchMade} onCancel={() => setNewBunch(false)} /></div>}
+      </div>
+      <div>
+        <p className="font-dm-sans text-[16px] font-medium text-ink" id="tally-working-label">Which working?</p>
+        <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-labelledby="tally-working-label" data-audit="tally-working">
+          {WORKINGS.map(w => (
+            <button key={w} type="button" role="radio" aria-checked={working === w} onClick={() => setWorking(w)} disabled={busy}
+              className={`min-h-[48px] rounded-full px-4 font-dm-sans text-[16px] font-semibold ${working === w ? 'bg-forest-green text-white' : 'border border-forest-green/25 text-forest-green'}`} data-audit={`tally-working-${w}`}>
+              {WORKING_WORDS[w]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <KeysField label="Cows" hint="optional" value={cows} onChange={setCows} audit="tally-cows" disabled={busy} />
+      <KeysField label="Heifer calves" value={heifers} onChange={setHeifers} audit="tally-heifers" disabled={busy} />
+      <KeysField label="Steer calves" value={steers} onChange={setSteers} audit="tally-steers" disabled={busy} />
+      {placeField()}
     </>)
   }
   // Block 19 — SPLIT A BUNCH. Held from any bunch row, or picked here. Which
@@ -1132,7 +1266,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {placeField()}
   </>)
 
-  const typed = !!type && (n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '' || water !== '')
+  const typed = !!type && (n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '' || water !== '' || cows !== '' || heifers !== '' || steers !== '')
   return (
     <>
       {launcher && (

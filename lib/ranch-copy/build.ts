@@ -1,5 +1,6 @@
 import { MANUAL_EVENT_LABELS, WATER_WORDS, isManualEventType, isWaterState } from '@/lib/manual-log'
 import { GROUP_ACTION_LABELS, GROUP_ACTION_TYPE, isGroupAction } from '@/lib/cattle/kinds'
+import { CALF_TALLY_TYPE, WORKING_WORDS, isWorking, tallyActivityLine, type Working } from '@/lib/cattle/counts'
 import { LOT_CLASS_LABELS, LOT_PURPOSE_LABELS, isLotPurpose, type LotClass } from '@/lib/herd'
 import { kindLabel } from '@/lib/places/kinds'
 import { RANCH_TZ, dayKey } from '@/lib/jobs/format'
@@ -127,7 +128,7 @@ export function copyFileName(ranchName: string, madeAt: Date): string {
 
 // ── kinds, in the ranch's words ───────────────────────────────────────────────
 const HAY_TYPES = ['hay_fed', 'hay_inventory', 'bales_stacked', 'feed_skipped', 'usual_feeding', 'usual_ok', 'turnout']
-const CATTLE_TYPES = ['cattle_moved', GROUP_ACTION_TYPE, 'cattle_counted', 'head_count_set', 'cattle_worked', 'bunch_seen']
+const CATTLE_TYPES = ['cattle_moved', GROUP_ACTION_TYPE, 'cattle_counted', 'head_count_set', 'cattle_worked', 'bunch_seen', CALF_TALLY_TYPE]
 
 function kindWords(e: CopyEvent): string {
   const p = e.payload ?? {}
@@ -208,6 +209,7 @@ export function buildCopy(input: CopyInput): Copy {
         return `Usual feeding set${b == null ? '' : `: ${b} ${b === 1 ? 'bale' : 'bales'}`}${every == null ? '' : every === 1 ? ' every day' : ` every ${every} days`}${l ? ` to ${l}` : ''}${from ? ` from ${from}` : ''}`
       }
       case 'usual_ok': return 'Usual feeding checked: still right'
+      case CALF_TALLY_TYPE: return tallyActivityLine(p, lotName(p.herd_lot_id))
       default: return kindWords(e)
     }
   }
@@ -225,10 +227,19 @@ export function buildCopy(input: CopyInput): Copy {
       case 'cattle_moved': case 'cattle_worked': return q(p.head, 'head')
       case 'cattle_counted': case GROUP_ACTION_TYPE: return q(p.counted, 'head')
       case 'head_count_set': return q(p.head_after, 'head')
+      case CALF_TALLY_TYPE: { const h = num(p.heifer_calves), st = num(p.steer_calves); return h == null || st == null ? { n: null, unit: null } : { n: h + st, unit: 'calves' } }
       default: return { n: null, unit: null }
     }
   }
   const noteOf = (e: E) => str(P(e).note) ?? (e.type === 'cattle_worked' ? str(P(e).what) : null)
+  // Block 68: the calf tally's own four columns — the same four in record.csv and cattle-moves.csv.
+  const isTally = (e: E) => e.type === CALF_TALLY_TYPE
+  const tallyCols: Column<E>[] = [
+    { key: 'working', kind: 'text', means: 'For calves counted: which working it was. Branding, Preconditioning or Other.', get: e => (isTally(e) ? WORKING_WORDS[isWorking(P(e).working) ? (P(e).working as Working) : 'other'] : null) },
+    { key: 'cows_counted', kind: 'number', means: 'For calves counted: the cows counted at that working. Empty when the cows were not counted. Unit: head.', get: e => (isTally(e) ? num(P(e).cows) : null) },
+    { key: 'heifer_calves', kind: 'number', means: 'For calves counted: heifer calves. Unit: calves.', get: e => (isTally(e) ? num(P(e).heifer_calves) : null) },
+    { key: 'steer_calves', kind: 'number', means: "For calves counted: steer calves. Calves are never part of a bunch's head count. Unit: calves.", get: e => (isTally(e) ? num(P(e).steer_calves) : null) },
+  ]
 
   // ── record.csv: every entry, one row each, oldest first ──
   const record: Sheet<E> = {
@@ -244,8 +255,9 @@ export function buildCopy(input: CopyInput): Copy {
       { key: 'kind', kind: 'text', means: 'What kind of entry it is: Hay fed, Rain, Cattle moved, Note and so on.', get: kindWords },
       ...bunchCols(anyBunch, 'The bunch the entry is about, by name. A bunch with no name is called by its class.'),
       ...placeCols(anyPlace, 'The place the entry is about, by name. For a move, where the cattle went.'),
-      { key: 'number', kind: 'number', means: 'The number entered: bales, inches of rain or head. The unit column says which.', get: e => quantity(e).n },
-      { key: 'unit', kind: 'text', means: 'What the number counts: bales, inches or head.', get: e => quantity(e).unit },
+      { key: 'number', kind: 'number', means: 'The number entered: bales, inches of rain, head, or calves. The unit column says which.', get: e => quantity(e).n },
+      { key: 'unit', kind: 'text', means: 'What the number counts: bales, inches, head or calves.', get: e => quantity(e).unit },
+      ...tallyCols,
       { key: 'words', kind: 'text', means: 'The entry in one line, the way Dryline shows it.', get: words },
       { key: 'note', kind: 'text', means: "The person's own words, where they typed any.", get: noteOf },
       ...marks,
@@ -287,18 +299,19 @@ export function buildCopy(input: CopyInput): Copy {
   const isMove = (e: E) => e.type === 'cattle_moved'
   const moves: Sheet<E> = {
     name: 'cattle-moves.csv',
-    about: 'Cattle: moves, bunches placed, splits and other workings, counts, head counts set, cattle worked and cattle seen.',
+    about: 'Cattle: moves, bunches placed, splits and other workings, counts, calves counted, head counts set, cattle worked and cattle seen.',
     rows: events.filter(e => CATTLE_TYPES.includes(e.type)),
     columns: [
       ...lead,
-      { key: 'kind', kind: 'text', means: 'Cattle moved, Cattle placed, Split, Preg check, Sorted, Weaned, Shipped, Cattle counted, Head count set, Cattle worked, or Seen.', get: kindWords },
+      { key: 'kind', kind: 'text', means: 'Cattle moved, Cattle placed, Split, Preg check, Sorted, Weaned, Shipped, Cattle counted, Calves counted, Head count set, Cattle worked, or Seen.', get: kindWords },
       ...bunchCols(anyBunch, 'The bunch, by name. For a split or a working, the bunch it started from.'),
       { key: 'head', kind: 'number', means: 'Head moved or worked. Unit: head.', get: e => (isMove(e) || e.type === 'cattle_worked' ? num(P(e).head) : null) },
       { key: 'from_place', kind: 'text', means: 'For a move: where the cattle came from.', get: e => (isMove(e) ? placeName(P(e).from_place_id) : null) },
       { key: 'from_place_id', kind: 'text', means: "Dryline's id for that place. Matches place_id in places.csv.", get: e => (isMove(e) && placeName(P(e).from_place_id) ? str(P(e).from_place_id) : null) },
       ...placeCols(anyPlace, 'For a move: where the cattle went. Otherwise where it happened.'),
       { key: 'counted', kind: 'number', means: 'Head counted, at a gate or a chute. Unit: head.', get: e => (e.type === 'cattle_counted' || e.type === GROUP_ACTION_TYPE ? num(P(e).counted) : null) },
-      { key: 'expected', kind: 'number', means: 'For a count: the head the bunch was carrying when it was counted. Unit: head.', get: e => (e.type === 'cattle_counted' ? num(P(e).expected) : null) },
+      { key: 'expected', kind: 'number', means: 'For a count, or calves counted: the head the bunch was carrying at the time. Unit: head.', get: e => (e.type === 'cattle_counted' || isTally(e) ? num(P(e).expected) : null) },
+      ...tallyCols,
       { key: 'head_before', kind: 'number', means: "The bunch's head before a head count was set, or before a split or working. Unit: head.", get: e => (e.type === 'head_count_set' ? num(P(e).head_before) : e.type === GROUP_ACTION_TYPE ? num(P(e).source_head_before) : null) },
       { key: 'head_after', kind: 'number', means: "The bunch's head after. Unit: head.", get: e => (e.type === 'head_count_set' ? num(P(e).head_after) : e.type === GROUP_ACTION_TYPE ? num(P(e).source_head_after) : null) },
       { key: 'went_to', kind: 'text', means: 'For a split or a working: how many head went to which bunch.', get: e => (e.type === GROUP_ACTION_TYPE ? wentTo(e) : null) },

@@ -17,11 +17,32 @@ export interface SaveReceiptProps {
   eventLabel?: string          // link words, default "Open this entry"
   href?: string | null         // Block 7A: where the link goes when the thing saved is not an entry (a place)
   tone?: 'plain' | 'strip'     // strip = inside the status strip (no own box)
+  /** Block 68: every line is the answer — a count's verdict and its trail, a calf tally's lines. None folded away, none dropped. */
+  flat?: boolean
 }
 
-export default function SaveReceipt({ headline, label, lines = [], eventId, eventLabel = 'Open this entry', href, tone = 'plain', compact = false }: SaveReceiptProps) {
+export default function SaveReceipt({ headline, label, lines = [], eventId, eventLabel = 'Open this entry', href, tone = 'plain', compact = false, flat = false }: SaveReceiptProps) {
   const to = href ?? (eventId ? `/ranch/activity/${eventId}` : null)
   const box = tone === 'plain' ? 'rounded-lg bg-forest-green/[0.06] px-4 py-3' : ''
+
+  // Block 68 — A COUNT'S RECEIPT IS READ WHOLE. "3 short of 215." and the last
+  // three counts under it are one thought: the trail is what a person checks
+  // before deciding to count again, so it is never behind a fold and never cut
+  // to one line. The same for a calf tally's lines. The record's own name stays
+  // for a reader and a check, off the screen.
+  if (flat && lines.length > 0) {
+    return (
+      <div className={`font-dm-sans ${box}`} data-audit="save-receipt" data-flat="true">
+        <p className="text-[15px] font-semibold tracking-wide text-forest-green/80" data-audit="receipt-headline" data-save-word>{headline}</p>
+        <div data-audit="receipt-lines">
+          {lines.map((l, i) => (
+            <p key={i} className={i === 0 ? 'mt-0.5 text-[20px] font-semibold leading-tight text-ink' : 'mt-1 text-[17px] leading-snug text-ink'} data-audit={i === 0 ? 'receipt-balance' : 'receipt-line'}>{l}</p>
+          ))}
+        </div>
+        <span className="sr-only" data-audit="receipt-label-sr">{label}</span>
+      </div>
+    )
+  }
 
   // Block 23 (rulings 3 and 4) — THE TRANSIENT RECEIPT IS ONE LINE AND UNDO.
   // It is read at arm's length in a corral, in gloves and sun, by someone whose

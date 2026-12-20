@@ -46,6 +46,7 @@ export const PRIVATE_KEYS = [
   'dryline_tell_pk_draft_v1', // TellPK — words typed and not yet sent
   'dryline_app_opens_v1',     // lib/app-opens — the days this person opened the app, sent and waiting
   'dryline_shipped_seen_v1',  // lib/shipped — "Got it" taps on a shipped message, waiting for signal
+  'dryline_counts_v1',        // lib/count-trail-kept — the last few counts of each bunch, for the count sheet with no signal
 ] as const
 
 export function clearPrivateState(): void {

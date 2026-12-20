@@ -4,6 +4,7 @@ import { privateTitle } from '@/lib/private-title'
 import { getRanchLots, lotPurposeSupported } from '@/lib/herd-lots'
 import { readFollowed } from '@/lib/herd-follow'
 import { lastWorkByLot, whereByLot } from '@/lib/ranch-summary'
+import { countsByLot } from '@/lib/cattle/count-reads'
 import SiteHeader from '@/app/components/SiteHeaderServer'
 import { EYEBROW } from '@/app/components/ui/Eyebrow'
 import HerdForm from './HerdForm'
@@ -23,12 +24,13 @@ export default async function CattlePage() {
   const { data: { user } } = await supabase.auth.getUser()
   // Block 49 (R2): signed out, the bunches are the example ranch's.
   const lots = user ? await getRanchLots(supabase, user.id) : exampleRanch().lots
-  const [lastWork, where, purposeSupported, followed] = user ? await Promise.all([
+  const [lastWork, where, purposeSupported, followed, counts] = user ? await Promise.all([
     lastWorkByLot(supabase, lots.map(l => l.id)).catch(() => ({})),
     whereByLot(supabase, lots).catch(() => ({})),
     lotPurposeSupported(supabase).catch(() => false),
     readFollowed(supabase, user.id).catch(() => [] as string[]),
-  ]) : [exampleLastWork(), {}, true, [] as string[]]
+    countsByLot(supabase, lots.map(l => l.id), { names: true }).catch(() => ({})),   // Block 68: each bunch's counts and calf tallies
+  ]) : [exampleLastWork(), {}, true, [] as string[], {}]
   return (
     <>
       <SiteHeader />
@@ -39,7 +41,7 @@ export default async function CattlePage() {
         <p className="mt-1 font-dm-sans text-[16px] text-secondary-ink">
           What you&rsquo;re running, by bunch. Values and comparisons are on <Link href="/markets" className="inline-flex min-h-[48px] items-center font-semibold text-brand underline underline-offset-2">Markets</Link>.
         </p>
-        <HerdForm initialLots={lots} lastWork={lastWork} where={where} purposeSupported={purposeSupported} followed={followed} />
+        <HerdForm initialLots={lots} lastWork={lastWork} where={where} counts={counts} purposeSupported={purposeSupported} followed={followed} />
       </main>
     </>
   )
