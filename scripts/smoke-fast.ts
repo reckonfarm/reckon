@@ -2721,6 +2721,9 @@ async function main() {
       const STREET = 'static-map-tiles-api.arcgis.com', SATELLITE = 'ibasemaps-api.arcgis.com'
       const ring = [[-108.32, 47.11], [-108.30, 47.11], [-108.30, 47.10], [-108.32, 47.10], [-108.32, 47.11]]
       const { error: seedErr } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} 63 pasture`, kind: 'pasture', geometry: { type: 'Polygon', coordinates: [ring] }, acres: 420 })
+      // Block 74 hands the account back with no home county, and Weather has no county map
+      // for an account with none. This walk is Petroleum County's map, and says so first.
+      await admin.from('profiles').update({ home_county_fips: '30069' }).eq('id', userId)
       const hostOf = (u: string) => { try { return new URL(u).host } catch { return '' } }
       const walk = async (path: string, mapSel: string, want: string[], between?: (pg: Page) => Promise<void>) => {
         const pg = await ctx.newPage()
@@ -2738,13 +2741,15 @@ async function main() {
         await pg.waitForTimeout(1_500)
         const banned = [...new Set(asked.filter(u => BANNED.test(u)).map(hostOf))]
         const missing = want.filter(h => !painted.has(h))
+        const title = ((await pg.locator('main h1').first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim()
         await pg.close()
-        return { up, painted: [...painted].filter(Boolean), missing, banned, asked: asked.length }
+        return { up, title, painted: [...painted].filter(Boolean), missing, banned, asked: asked.length }
       }
-      const say = (w: Awaited<ReturnType<typeof walk>>) => `map ${w.up ? 'up' : 'NOT PAINTED'} · tiles painted from ${w.painted.join(', ') || 'NOWHERE'}${w.missing.length ? ` · none from ${w.missing.join(', ')}` : ''} · ${w.asked} requests · ${w.banned.length ? `ASKED ${w.banned.join(', ')}` : 'none to OpenStreetMap, RainViewer or DuckDuckGo'}`
+      const say = (w: Awaited<ReturnType<typeof walk>>) => `"${w.title.slice(0, 50)}" · map ${w.up ? 'up' : 'NOT PAINTED'} · tiles painted from ${w.painted.join(', ') || 'NOWHERE'}${w.missing.length ? ` · none from ${w.missing.join(', ')}` : ''} · ${w.asked} requests · ${w.banned.length ? `ASKED ${w.banned.join(', ')}` : 'none to OpenStreetMap, RainViewer or DuckDuckGo'}`
       const county = await walk('/weather', '[data-audit="weather-drought-map"]', [STREET])
       record('63 (ruling 2): the county map on Weather paints Esri\'s keyed street map and asks nothing of tile.openstreetmap.org, rainviewer.com or icons.duckduckgo.com',
-        county.up && county.missing.length === 0 && county.banned.length === 0, say(county))
+        /Petroleum County/.test(county.title) && county.up && county.missing.length === 0 && county.banned.length === 0, say(county))
+      await admin.from('profiles').update({ home_county_fips: null }).eq('id', userId)
       const ranch = await walk('/ranch?tab=ground', '[data-audit="ranch-map"]', [SATELLITE, STREET], async pg => { await pg.locator('[data-audit="ranch-map"] [data-audit="map-layers"]').first().click({ timeout: 8_000 }).catch(() => {}) })
       record('63 (ruling 2): the ranch map paints Esri\'s keyed satellite picture, then Esri\'s keyed street map on Layers, and asks nothing of tile.openstreetmap.org, rainviewer.com or icons.duckduckgo.com',
         !seedErr && ranch.up && ranch.missing.length === 0 && ranch.banned.length === 0, seedErr ? `the drawn pasture was not seeded: ${seedErr.message}` : say(ranch))
