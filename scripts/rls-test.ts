@@ -26,6 +26,8 @@ import { resolve } from 'node:path'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { validateRing, polygonAreaAcres, storableAcres } from '../lib/places/geo'
 import { buildProgramAlerts } from '../lib/program-alerts'
+import { execFileSync } from 'node:child_process'
+import { SHIPPED_NOT_HERE, wroteCut } from '../lib/shipped'
 
 function loadEnv() {
   // e2e/.env.e2e too, like every other suite: VERCEL_BYPASS lives only there,
@@ -107,6 +109,7 @@ async function teardown(label: string) {
     n += (await admin.from('operation_profiles').delete().in('user_id', ids).select('id')).data?.length ?? 0
   }
   n += (await admin.from('devices').delete().like('hardware_id', `${PREFIX}%`).select('id')).data?.length ?? 0
+  n += (await admin.from('feedback').delete().like('message', `${PREFIX}%`).select('id')).data?.length ?? 0   // Block 56C: a crash's leftovers
   n += (await admin.from('herd_lots').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0
   for (let pass = 0; pass < 4; pass++) { const gone = (await admin.from('places').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0; n += gone; if (!gone) break }
   n += (await admin.from('ranches').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0
@@ -522,6 +525,115 @@ async function noteWaterChecks() {
   const after = await headOf()
   record('user A (owner)', '60: a note and three water checks moved no head count and no bunch\'s place', !!before && !!after && before.head_count === after.head_count && (before.place_id ?? null) === (after.place_id ?? null), `head ${before?.head_count} → ${after?.head_count} · place ${before?.place_id ?? 'none'} → ${after?.place_id ?? 'none'}`)
   await admin.from('ranch_members').delete().eq('ranch_id', a.ranchId).eq('user_id', dUser?.id ?? '')
+}
+
+// ─── Block 56C — "You asked for this. It's in." ──────────────────────────────
+// /api/feedback/shipped: the person who SENT a message sees it once PK marks it
+// shipped, and nobody else does — not the rest of his own crew, not another
+// ranch. The rows are made here directly (never through Tell PK, so no mail
+// goes out), on the RLS-TEST ranches, and removed at the end; teardown removes
+// any a crash leaves. Marking is done the way PK's script does it — the same
+// three columns — and unship is PK's script itself.
+async function shippedChecks() {
+  const a = fx.A!
+  const A = await userClient('A'), B = await userClient('B'), D = await userClient('D')
+  const { data: { user: dUser } } = await D.auth.getUser()
+  const { error: dJoin } = await admin.from('ranch_members').insert({ ranch_id: a.ranchId, user_id: dUser?.id ?? '', role: 'member' })
+  if (dJoin) { record('member D (hand)', '56C: shipped-message checks — D could not be put on ranch A, nothing was read', false, dJoin.message); return }
+  const made: number[] = []
+  try {
+    const WORDS = `${PREFIX}56C the gate count is off by one when a bunch is split in the corral and I have to fix it by hand every time`
+    const NOTE = `${PREFIX}56C a split now carries its count.`
+    const make = async (shippedDaysAgo: number | null, message: string | null = WORDS) => {
+      const r = await admin.from('feedback').insert({
+        user_id: a.userId, ranch_id: a.ranchId, message, sentiment: message ? null : 'positive', page_path: '/today',
+        ...(shippedDaysAgo == null ? {} : { shipped_at: new Date(Date.now() - shippedDaysAgo * 86_400_000).toISOString(), shipped_note: NOTE }),
+      }).select('id').single()
+      const id = Number((r.data as { id?: number } | null)?.id ?? 0)
+      if (id) made.push(id)
+      return { id, error: r.error?.message ?? null }
+    }
+    const read = (c: SupabaseClient) => api(c, '/api/feedback/shipped', null, 'GET')
+    const idsOf = (r: { json: Record<string, unknown> }) => (Array.isArray(r.json.items) ? r.json.items as { id: number; note: string; wrote: string | null }[] : [])
+    const rowOf = async (id: number) => ((await admin.from('feedback').select('shipped_at, shipped_note, shipped_seen_at').eq('id', id).maybeSingle()).data ?? null) as { shipped_at: string | null; shipped_note: string | null; shipped_seen_at: string | null } | null
+
+    // Identity first: the route is on BASE and the table has 076's columns.
+    const one = await make(0)
+    const mine = await read(A)
+    const got = idsOf(mine).find(i => i.id === one.id)
+    const ready = !!one.id && mine.status === 200 && mine.json.ok === true && !!got
+    record('user A (owner)', '56C: /api/feedback/shipped is on BASE — the sender sees his shipped message, with PK\'s note and his own words cut at 80',
+      ready && got!.note === NOTE && got!.wrote === wroteCut(WORDS) && [...(got!.wrote ?? '')].length === 81 && (got!.wrote ?? '').endsWith('…'),
+      `→ ${mine.status}${one.error ? ` · fixture: ${one.error}` : ''}${mine.status === 404 ? ' — the route is NOT deployed on BASE' : ''} · ${got ? `note "${got.note}" · wrote "${got.wrote}"` : `items ${JSON.stringify(mine.json).slice(0, 160)}`}`)
+    if (!ready) {
+      record('user A (owner)', '56C: the shipped-message checks could not run — capability gap, NOT a pass', false, 'named above; every check below was not made')
+      return
+    }
+
+    // Nobody else: not his own crew, not another ranch, not a visitor.
+    const crew = await read(D), other = await read(B), anon = await read(anonClient())
+    record('member D (hand)', '56C: another person on the SAME ranch does not see it', crew.status === 200 && idsOf(crew).length === 0, `→ ${crew.status} · ${idsOf(crew).length} item(s)`)
+    record('user B (other ranch)', '56C: another ranch does not see it', other.status === 200 && idsOf(other).length === 0, `→ ${other.status} · ${idsOf(other).length} item(s)`)
+    record('anonymous', '56C: with no session the read answers 401 and shows nothing', anon.status === 401 && idsOf(anon).length === 0, `→ ${anon.status}`)
+
+    // Nobody else can mark it seen, and a guess learns nothing: a message that is not his and one that does not exist answer alike.
+    const byCrew = await api(D, '/api/feedback/shipped', { id: one.id })
+    const byOther = await api(B, '/api/feedback/shipped', { id: one.id })
+    const noSuch = await api(B, '/api/feedback/shipped', { id: 987_654_321_012 })
+    const byAnon = await api(anonClient(), '/api/feedback/shipped', { id: one.id })
+    const stillOpen = await rowOf(one.id)
+    record('member D (hand)', '56C: another person cannot mark it seen — refused, and the mark is not made',
+      byCrew.status === 404 && byOther.status === 404 && byAnon.status === 401 && stillOpen?.shipped_seen_at == null,
+      `same ranch → ${byCrew.status} · other ranch → ${byOther.status} · no session → ${byAnon.status} · seen mark ${stillOpen?.shipped_seen_at ?? 'none'}`)
+    record('user B (other ranch)', '56C: a message that is not his and an id that does not exist are refused the same way, with the same words',
+      byOther.status === noSuch.status && JSON.stringify(byOther.json) === JSON.stringify(noSuch.json) && byOther.json.error === SHIPPED_NOT_HERE,
+      `not his → ${byOther.status} ${JSON.stringify(byOther.json)} · no such id → ${noSuch.status} ${JSON.stringify(noSuch.json)}`)
+
+    // A message of his own that PK has NOT shipped cannot be marked either, and is never shown.
+    const plain = await make(null)
+    const early = await api(A, '/api/feedback/shipped', { id: plain.id })
+    const plainRow = await rowOf(plain.id)
+    record('user A (owner)', '56C: his own message that is not shipped is not shown and cannot be marked seen',
+      early.status === 404 && plainRow?.shipped_seen_at == null && !idsOf(await read(A)).some(i => i.id === plain.id),
+      `mark → ${early.status} · seen mark ${plainRow?.shipped_seen_at ?? 'none'}`)
+
+    // Shipped 31 days ago: not shown. A thumb with no words: shown with no words of his.
+    const old = await make(31), thumb = await make(0, null)
+    const withBoth = idsOf(await read(A))
+    record('user A (owner)', '56C: a message shipped 31 days ago does not show',
+      !!old.id && !withBoth.some(i => i.id === old.id) && withBoth.some(i => i.id === one.id), `items ${withBoth.map(i => i.id === one.id ? 'today\'s' : i.id === thumb.id ? 'the thumb' : i.id === old.id ? 'THE 31-DAY ONE' : `#${i.id}`).join(', ') || 'none'}`)
+    record('user A (owner)', '56C: a thumb with no words carries no words of his, and the oldest shipped comes first',
+      withBoth.find(i => i.id === thumb.id)?.wrote === null && withBoth[0]?.id === one.id, `first ${withBoth[0]?.id === one.id ? 'the older' : `#${withBoth[0]?.id}`} · thumb wrote ${JSON.stringify(withBoth.find(i => i.id === thumb.id)?.wrote)}`)
+
+    // The sender can mark it, and it then stops showing. A second tap is not an error.
+    const seen = await api(A, '/api/feedback/shipped', { id: one.id })
+    const again = await api(A, '/api/feedback/shipped', { id: one.id })
+    const marked = await rowOf(one.id)
+    const afterSeen = idsOf(await read(A))
+    record('user A (owner)', '56C: the sender marks it seen, it stops showing, and only the seen mark was written',
+      seen.status === 200 && seen.json.ok === true && again.status === 200 && !!marked?.shipped_seen_at && marked.shipped_note === NOTE && !afterSeen.some(i => i.id === one.id),
+      `mark → ${seen.status} · again → ${again.status} · seen ${marked?.shipped_seen_at ? 'set' : 'NOT set'} · note ${marked?.shipped_note === NOTE ? 'unchanged' : 'CHANGED'} · still shown ${afterSeen.some(i => i.id === one.id)}`)
+
+    // Unship — PK's own script — clears all three columns and the line stops showing.
+    let out = ''
+    try { out = execFileSync('npx', ['tsx', 'scripts/tell-pk.ts', 'unship', String(thumb.id)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }) } catch (e) { out = `the script failed: ${e instanceof Error ? e.message.slice(0, 160) : e}` }
+    const cleared = await rowOf(thumb.id)
+    const afterUnship = idsOf(await read(A))
+    record('user A (owner)', '56C: unship clears shipped_at, shipped_note and shipped_seen_at, and the line stops showing',
+      !!cleared && cleared.shipped_at === null && cleared.shipped_note === null && cleared.shipped_seen_at === null && !afterUnship.some(i => i.id === thumb.id) && /Cleared/.test(out),
+      `${cleared ? `shipped_at ${cleared.shipped_at ?? 'empty'} · note ${cleared.shipped_note ?? 'empty'} · seen ${cleared.shipped_seen_at ?? 'empty'}` : 'row not read'} · still shown ${afterUnship.some(i => i.id === thumb.id)} · script said "${out.replace(/\s+/g, ' ').trim().slice(-70)}"`)
+
+    // The table itself stays closed to every client role: no read, no write, no mark past the route.
+    for (const [who, c] of [['user A (owner)', A], ['member D (hand)', D], ['user B (other ranch)', B], ['anonymous', anonClient()]] as const) {
+      const r = await c.from('feedback').select('id').in('id', made)
+      const w = await c.from('feedback').update({ shipped_seen_at: new Date().toISOString() }).eq('id', old.id).select('id')
+      record(who, '56C: cannot read or write the feedback table itself — only the route', (r.data ?? []).length === 0 && (w.data ?? []).length === 0 && (await rowOf(old.id))?.shipped_seen_at == null,
+        `read: ${r.error ? `refused (${r.error.message.slice(0, 60)})` : `${(r.data ?? []).length} row(s) visible`} · write: ${w.error ? 'refused' : `${(w.data ?? []).length} row(s) changed`}`)
+    }
+  } finally {
+    if (made.length) await admin.from('feedback').delete().in('id', made)
+    await admin.from('ranch_members').delete().eq('ranch_id', a.ranchId).eq('user_id', dUser?.id ?? '')
+  }
 }
 
 async function activityChecks() {
@@ -2026,6 +2138,7 @@ async function main() {
     await setupChecks()         // Block 31 — create_ranch, the one door; needs 075 (named RED without it)
     await lotsChecks()          // Block 4A — needs migration 050
     await noteWaterChecks()     // Block 60 — a note and a water check; after lotsChecks (D is on ranch A)
+    await shippedChecks()       // Block 56C — /api/feedback/shipped; after noteWaterChecks (D goes back on ranch A for it)
     await activityChecks()      // Block 5A — the record's routes, ranch-scoped in the route
     await correctionChecks()    // Block 5B — needs migration 054 (skips without it)
     await placesChecks()        // Places slice 1 — needs migration 056 (route checks skip without it)
