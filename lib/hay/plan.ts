@@ -1,5 +1,6 @@
 import { dayKey, todayKey } from '@/lib/jobs/format'
-import { MIN_FEED_DAYS, type HayEntry, type OnHand } from './queries'
+import { MIN_FEED_DAYS, hayOrder, type HayEntry, type OnHand } from './queries'
+import type { UsualRead } from './usual'
 
 // ─── Will the hay reach grass? (Block 9) ──────────────────────────────────────
 //
@@ -175,6 +176,8 @@ export interface HayPlan {
   feedDays: number
   /** Under MIN_FEED_DAYS — the answer still shows, and says this. */
   thin: boolean
+  /** Block 66: the list (recorded and by the usual) is shorter than a full window, so the plan is at the usual's own rate. */
+  atUsual?: true
   withheld?: undefined
 }
 
@@ -183,15 +186,25 @@ export interface HayPlan {
  * on hand — and, when short, the day the stack runs out.
  */
 export function planToTurnout(
-  input: { turnout: string | null; onHand: OnHand | null; feeding: HayEntry[] },
+  input: { turnout: string | null; onHand: OnHand | null; feeding: HayEntry[]; /** Block 66: the ledger's `usual`. Left out, the plan is what it was. */ usual?: UsualRead },
   nowMs: number = Date.now(),
 ): HayPlan | { withheld: PlanWithheld } {
-  const { turnout, onHand, feeding } = input
+  const { turnout, onHand, usual } = input
   if (!turnout) return { withheld: 'no_turnout' }
   const today = todayKey(nowMs)
   if (daysBetween(today, turnout) <= 0) return { withheld: 'turnout_past' }
   if (!onHand) return { withheld: 'no_baseline' }
-  const rate = worstStretch(feeding, nowMs)
+  // Block 66: the same day-by-day list the balance reads — recorded feeding and
+  // the days the usual filled. With no usual it is `feeding`, line for line.
+  const feeding = usual && usual.days.length > 0 ? [...input.feeding, ...usual.days].sort(hayOrder) : input.feeding
+  const inForce = !!usual && usual.live.length > 0 && usual.perDay > 0
+  let rate = worstStretch(feeding, nowMs)
+  let atUsual = false
+  // Shorter than fourteen days: plan at the usual, and say so.
+  if (inForce && (!rate || !rate.full)) {
+    rate = { balesPerDay: usual!.perDay, bales: rate?.bales ?? 0, from: rate?.from ?? today, to: today, days: rate?.days ?? 0, full: false }
+    atUsual = true
+  }
   if (!rate || rate.balesPerDay <= 0) return { withheld: 'no_feeding' }
 
   const feedDays = new Set(feeding.filter(e => e.type === 'hay_fed').map(e => dayKey(e.ts))).size
@@ -202,6 +215,7 @@ export function planToTurnout(
     expected: scenario(turnout, today, onHand.bales, rate.balesPerDay),
     late: scenario(addDays(turnout, LATE_DAYS), today, onHand.bales, rate.balesPerDay),
     feedDays,
-    thin: feedDays < MIN_FEED_DAYS,
+    thin: !inForce && feedDays < MIN_FEED_DAYS,
+    ...(atUsual ? { atUsual: true as const } : {}),
   }
 }

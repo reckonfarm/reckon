@@ -41,12 +41,30 @@ export function howLongWithheld(r: RunOutVerdict): string | null {
   return r.withheld === 'not_enough_feeding' ? NOT_ENOUGH_FEEDING : r.withheld === 'nothing_left' ? 'The stack is at zero.' : null
 }
 
+/** Block 66 (ruling 2c): "about 670" when any assumed day is in the number; "670" with none. THE way a hay-on-hand number is written, on every screen. */
+export const aboutBales = (o: Pick<OnHand, 'bales' | 'about'>) => `${o.about ? 'about ' : ''}${o.bales.toLocaleString('en-US')}`
+
+const monthDay = (key: string) => new Date(`${key}T12:00:00-06:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
+/**
+ * Block 66 (ruling 2): where the number came from, in one line, when the usual
+ * is in it — "700 counted Dec 16 − 21 by the usual − 9 recorded = about 670".
+ * Bales added since the count are named only when there are some.
+ */
+export function usualEquation(o: OnHand): string {
+  const n = (v: number) => v.toLocaleString('en-US')
+  return `${n(o.baseline.bales)} counted ${monthDay(o.baseline.asOf)}${o.stackedSince.bales > 0 ? ` + ${n(o.stackedSince.bales)} added` : ''} − ${n(o.byUsual.bales)} by the usual − ${n(o.fedSince.bales)} recorded = ${aboutBales(o)}`
+}
+
 export function explainOnHand(o: OnHand): OnHandExplanation {
   const b = o.baseline
-  const equation = `${b.bales.toLocaleString()} counted ${countedWhen(b)} + ${o.stackedSince.bales.toLocaleString()} added − ${o.fedSince.bales.toLocaleString()} fed = ${plural(o.bales, 'bale')} on hand`
+  // Block 66: with assumed days in the number the equation is the usual's line, and the balance says "about".
+  const equation = o.about
+    ? usualEquation(o)
+    : `${b.bales.toLocaleString()} counted ${countedWhen(b)} + ${o.stackedSince.bales.toLocaleString()} added − ${o.fedSince.bales.toLocaleString()} fed = ${plural(o.bales, 'bale')} on hand`
   return {
     equation,
-    balance: `${plural(o.bales, 'bale')} on hand`,
+    balance: o.about ? `${aboutBales(o)} ${o.bales === 1 ? 'bale' : 'bales'} on hand` : `${plural(o.bales, 'bale')} on hand`,
     scope: 'across the ranch since that count — not any one stack’s balance',
     shortfall: o.bales < 0 ? `more fed than your ${ranchDay(b.asOf)} count allows; recount when you can` : null,
   }
@@ -85,9 +103,13 @@ export function hayNumber(s: HaySummary, feeding: HayEntry[] = [], nowMs: number
     countedBales: s.onHand.baseline.bales,
     stackedSince: s.onHand.stackedSince.bales,
     fedSince: s.onHand.fedSince.bales,
+    byUsual: s.onHand.byUsual.bales,
+    about: s.onHand.about,
+    stalledAsOf: s.onHand.stalledAsOf,
+    usualPerDay: r.date && r.basis.byUsual ? r.basis.balesPerDay : null,
     daysLeft: r.date ? r.daysLeft : null,
     withheld: howLongWithheld(r),
-    rate: r.date ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
+    rate: r.date && !r.basis.byUsual ? { balesPerDay: r.basis.balesPerDay, windowDays: r.basis.windowDays, daysWithEntries: r.basis.daysWithEntries, bales: s.burnRate?.bales ?? 0 } : null,
     fedThisSeason: seasonFeed(feeding, nowMs),
   }
 }

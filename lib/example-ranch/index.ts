@@ -7,6 +7,7 @@ import { ACTIVITY_TYPES, describeEvent, quantityOf, standingRows } from '@/lib/a
 import type { RanchView } from '@/lib/ranch-view'
 import { LOT_CLASS_LABELS, type LotClass } from '@/lib/herd'
 import { recentFeeding, summarizeHay, sinceCount, type HayEntry, type HayLedger } from '@/lib/hay/queries'
+import { NO_USUAL } from '@/lib/hay/usual'
 import { hayNumber } from '@/lib/hay/explain'
 import type { TurnoutState } from '@/lib/hay/turnout'
 import { summarizeRain, ranchGauges, gaugeDay } from '@/lib/rain/queries'
@@ -130,7 +131,7 @@ export function exampleRanch(): ExampleRanch {
   }
   const entries = sinceCount(hayEntries).sort((a, b) => a.ts.localeCompare(b.ts))
   const feeding = recentFeeding(hayEntries)
-  const hay: HayLedger = { entries, feeding, summary: summarizeHay(entries, undefined, feeding) }
+  const hay: HayLedger = { entries, feeding, usual: NO_USUAL, summary: summarizeHay(entries, undefined, feeding) }
 
   const turnouts = standing(events).filter(r => r.type === 'turnout' && str(r.payload.date)).map(r => ({ id: r.id, date: str(r.payload.date)!, setAt: r.ts })).sort((a, b) => b.setAt.localeCompare(a.setAt))
   const upcoming = turnouts.find(t => t.date >= today) ?? null

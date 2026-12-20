@@ -30,6 +30,12 @@ export interface HayNumber {
   countedBales: number
   stackedSince: number
   fedSince: number
+  /** Block 66: bales the usual filled since the count; `about` when any are in `onHand`; the day the number stopped when a usual went unanswered. */
+  byUsual: number
+  about: boolean
+  stalledAsOf: string | null
+  /** Block 66: the usual's bales a day, when days-left is worked at it. */
+  usualPerDay: number | null
   /** Days left at the trailing rate — lib/hay/queries' verdict, never divided here. */
   daysLeft: number | null
   /** The one line shown in its place when there is no days-left to give. */
