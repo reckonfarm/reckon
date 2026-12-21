@@ -1419,8 +1419,8 @@ async function tallyChecks() {
 }
 
 // ── Block 72 — pair out: head that leave one bunch and JOIN another ───────────
-// On ranch A: Heavies (Cows, 612) and North pairs (Pairs, 0), made for this
-// section. A pair-out goes through POST /api/log as the owner, the way the
+// On ranch A: Heavies (Cows, 612) and North pairs (Pairs, 20 — the route that
+// makes a bunch does not make an empty one), made for this section. A pair-out goes through POST /api/log as the owner, the way the
 // phone sends it — a split whose one group names a bunch that stands. Then the
 // other ranch: B cannot send A's head into B's bunch, cannot send B's head
 // into A's bunch, cannot pair out of A's bunch, and can read neither bunch nor
@@ -1432,7 +1432,7 @@ async function joinChecks() {
   const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/Denver', month: 'short', day: 'numeric' })
   const mk = async (c: SupabaseClient, name: string, klass: string, head: number) => ((await api(c, '/api/herd/lots', { name, class: klass, head_count: head })).json.lot as { id?: string } | undefined)?.id ?? ''
   const HEAVIES = `${PREFIX}heavies`, NORTH = `${PREFIX}north-pairs-72`
-  const heavies = await mk(A, HEAVIES, 'cows', 612), north = await mk(A, NORTH, 'pairs', 0), theirs = await mk(B, `${PREFIX}their-pairs`, 'pairs', 50)
+  const heavies = await mk(A, HEAVIES, 'cows', 612), north = await mk(A, NORTH, 'pairs', 20), theirs = await mk(B, `${PREFIX}their-pairs`, 'pairs', 50)
   const ids: string[] = []
   const move = async (c: SupabaseClient, from: string, to: string, head: number, expected: number, id = randomUUID()) => {
     ids.push(id)
@@ -1443,24 +1443,24 @@ async function joinChecks() {
 
     const first = await move(A, heavies, north, 12, 612)
     record('user A (owner)', '72: a pair-out of 12 answers in three lines — where they went, what is left and what the other bunch holds now, and the year\'s tally — and both bunches move',
-      first.status === 201 && JSON.stringify(linesOf(first)) === JSON.stringify([`12 pairs out to ${NORTH}.`, `600 left in ${HEAVIES}. ${NORTH} is now 12.`, `12 paired out of ${HEAVIES} since ${today}.`]) && await headOf(heavies) === 600 && await headOf(north) === 12,
+      first.status === 201 && JSON.stringify(linesOf(first)) === JSON.stringify([`12 pairs out to ${NORTH}.`, `600 left in ${HEAVIES}. ${NORTH} is now 32.`, `12 paired out of ${HEAVIES} since ${today}.`]) && await headOf(heavies) === 600 && await headOf(north) === 32,
       `${first.status} · ${JSON.stringify(linesOf(first))} · ${await headOf(heavies)} / ${await headOf(north)}`)
     const again = await move(A, heavies, north, 12, 612, first.id)
     const { count: once } = await admin.from('events').select('id', { count: 'exact', head: true }).eq('id', first.id)
     record('user A (owner)', '72: the same pair-out sent twice is one working — answered again, the head moved once',
-      again.status === 200 && again.json.duplicate === true && (once ?? 0) === 1 && await headOf(heavies) === 600 && await headOf(north) === 12, `${again.status} · duplicate ${String(again.json.duplicate)} · rows ${once ?? 0} · ${await headOf(heavies)} / ${await headOf(north)}`)
+      again.status === 200 && again.json.duplicate === true && (once ?? 0) === 1 && await headOf(heavies) === 600 && await headOf(north) === 32, `${again.status} · duplicate ${String(again.json.duplicate)} · rows ${once ?? 0} · ${await headOf(heavies)} / ${await headOf(north)}`)
     const many = await move(A, heavies, north, 700, 600)
     record('user A (owner)', '72: more than the bunch holds is refused in the database\'s words, and nothing moves',
-      many.status >= 400 && many.status < 500 && many.json.error === '700 head cannot leave a bunch of 600.' && await headOf(heavies) === 600 && await headOf(north) === 12, `${many.status} · "${String(many.json.error ?? '')}" · ${await headOf(heavies)} / ${await headOf(north)}`)
+      many.status >= 400 && many.status < 500 && many.json.error === '700 head cannot leave a bunch of 600.' && await headOf(heavies) === 600 && await headOf(north) === 32, `${many.status} · "${String(many.json.error ?? '')}" · ${await headOf(heavies)} / ${await headOf(north)}`)
     const late = await move(A, heavies, north, 9, 612)
     record('user A (owner)', '72: a second phone still reading the old head is refused, told what the bunch reads now, and nothing moves — neither phone\'s work is dropped without a word',
-      late.status === 409 && /now reads 600 head, not 612/.test(String(late.json.error)) && await headOf(heavies) === 600 && await headOf(north) === 12, `${late.status} · "${String(late.json.error ?? '').slice(0, 90)}" · ${await headOf(heavies)} / ${await headOf(north)}`)
+      late.status === 409 && /now reads 600 head, not 612/.test(String(late.json.error)) && await headOf(heavies) === 600 && await headOf(north) === 32, `${late.status} · "${String(late.json.error ?? '').slice(0, 90)}" · ${await headOf(heavies)} / ${await headOf(north)}`)
     const del = await api(A, `/api/activity/${first.id}/delete`, {}, 'DELETE')
     const backH = await headOf(heavies), backN = await headOf(north)
     const { data: kept } = await admin.from('herd_lots').select('id, deleted_at').in('id', [heavies, north])
     const restored = await api(A, '/api/trash', { table: 'events', id: first.id })
-    record('user A (owner)', '72: deleting the pair-out puts BOTH bunches back (612 and 0) and trashes neither bunch; putting it back moves them again (600 and 12)',
-      del.status === 200 && backH === 612 && backN === 0 && (kept ?? []).length === 2 && (kept ?? []).every(k => !(k as { deleted_at?: string | null }).deleted_at) && restored.status === 200 && await headOf(heavies) === 600 && await headOf(north) === 12,
+    record('user A (owner)', '72: deleting the pair-out puts BOTH bunches back (612 and 20) and trashes neither bunch; putting it back moves them again (600 and 32)',
+      del.status === 200 && backH === 612 && backN === 20 && (kept ?? []).length === 2 && (kept ?? []).every(k => !(k as { deleted_at?: string | null }).deleted_at) && restored.status === 200 && await headOf(heavies) === 600 && await headOf(north) === 32,
       `delete ${del.status} · ${backH} / ${backN} · bunches standing ${(kept ?? []).filter(k => !(k as { deleted_at?: string | null }).deleted_at).length} of 2 · restore ${restored.status} · ${await headOf(heavies)} / ${await headOf(north)}`)
 
     // The other ranch.
@@ -1469,7 +1469,7 @@ async function joinChecks() {
       out.status >= 400 && out.status < 500 && out.json.error === 'That destination bunch is not on your ranch.' && await headOf(heavies) === 600 && await headOf(theirs) === 50, `${out.status} · "${String(out.json.error ?? '')}" · A's ${await headOf(heavies)} · B's ${await headOf(theirs)}`)
     const into = await move(B, theirs, north, 5, 50)
     record('user B (other ranch)', '72: another ranch cannot send its head into this ranch\'s bunch — refused, and neither bunch moves',
-      into.status >= 400 && into.status < 500 && await headOf(theirs) === 50 && await headOf(north) === 12, `${into.status} · "${String(into.json.error ?? '').slice(0, 60)}" · B's ${await headOf(theirs)} · A's ${await headOf(north)}`)
+      into.status >= 400 && into.status < 500 && await headOf(theirs) === 50 && await headOf(north) === 32, `${into.status} · "${String(into.json.error ?? '').slice(0, 60)}" · B's ${await headOf(theirs)} · A's ${await headOf(north)}`)
     const steal = await move(B, heavies, theirs, 5, 600)
     const { count: landed } = await admin.from('events').select('id', { count: 'exact', head: true }).in('id', [out.id, into.id, steal.id])
     record('user B (other ranch)', '72: another ranch cannot pair out of this ranch\'s bunch — refused, nothing lands, nothing moves',
