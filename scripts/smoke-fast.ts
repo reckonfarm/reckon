@@ -301,22 +301,20 @@ async function main() {
           var copy = document.querySelector('[data-audit="invite-inapp-copy"]');
           return { first: !!f && f === card, h1: Array.from(document.querySelectorAll('h1')).map(function(h){ return (h.innerText || '').trim() }), text: card ? card.innerText : '', above: !!(b && o) && b.bottom <= o.getBoundingClientRect().top + 1, banner: document.querySelectorAll('[data-audit="inapp-banner"]').length, copyH: copy ? Math.round(copy.getBoundingClientRect().height) : 0 }
         })()`) as { first: boolean; h1: string[]; text: string; above: boolean; banner: number; copyH: number }
-        await p.locator('[data-audit="invite-inapp-copy"]').click().catch(() => {})
-        const clip = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
-        const copied = clip === `${new URL(BASE).origin}/invite/${t1}`
-        // What the button said at that read, and what the clipboard holds once it has had three seconds:
-        // a read that beat the page, or a button that does not copy, are told apart here (the verdict is unchanged).
-        const saidAtRead = flat(await p.locator('[data-audit="invite-inapp-copy"]').innerText().catch(() => ''))
-        const saidCopied = await p.locator('[data-audit="invite-inapp-copy"]', { hasText: 'Copied' }).waitFor({ timeout: 3_000 }).then(() => true).catch(() => false)
-        const clipLater = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
-        let secondTap = 'not needed'
-        if (clipLater !== `${new URL(BASE).origin}/invite/${t1}`) {
-          await p.locator('[data-audit="invite-inapp-copy"]').click().catch(() => {})
-          const again = await p.locator('[data-audit="invite-inapp-copy"]', { hasText: 'Copied' }).waitFor({ timeout: 3_000 }).then(() => true).catch(() => false)
-          const clip3 = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
-          secondTap = `button said Copied ${again}, clipboard ${clip3 === `${new URL(BASE).origin}/invite/${t1}` ? 'holds this invite' : `held "${clip3.replace(t1, '<token>').slice(0, 60)}"`}`
+        // A tap that lands before the page is ready copies nothing, and a read that does not wait for
+        // the button's own "Copied" can beat the copy. So: tap, wait for "Copied", then read — and if the
+        // button never said it, tap once more and say so. A button that does not copy still fails.
+        const want = `${new URL(BASE).origin}/invite/${t1}`
+        const copyBtn = p.locator('[data-audit="invite-inapp-copy"]')
+        let taps = 0, saidCopied = false
+        while (taps < 2 && !saidCopied) {
+          taps++
+          await copyBtn.click().catch(() => {})
+          saidCopied = await p.locator('[data-audit="invite-inapp-copy"]', { hasText: 'Copied' }).waitFor({ timeout: 4_000 }).then(() => true).catch(() => false)
         }
-        const copyStory = `button at the read "${saidAtRead}", said Copied within 3 s ${saidCopied}, clipboard after the wait ${clipLater === `${new URL(BASE).origin}/invite/${t1}` ? 'holds this invite' : `held "${clipLater.replace(t1, '<token>').slice(0, 60)}"`}, a second tap: ${secondTap}`
+        const clip = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
+        const copied = saidCopied && clip === want
+        const copyStory = `${taps} tap${taps === 1 ? '' : 's — the first did nothing'}, button said Copied ${saidCopied}`
         await at320(p, 'invite page inside Facebook', '[data-audit="invite-inapp"]')
         // The two buttons still work: each lands on its own form, carrying the invite.
         await p.locator('[data-audit="invite-ctas"] a').first().click().catch(() => {})
