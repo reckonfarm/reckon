@@ -7,6 +7,7 @@ import FollowUpButton from '@/app/components/FollowUpButton'
 import TakeBackButton from '@/app/components/TakeBackButton'
 import { useUndoOnScreen } from '@/lib/undo'
 import { MakeUsual } from './UsualSheet'
+import { isJoinBody } from '@/lib/cattle/join'
 
 // ─── Save status — the honest answer to "did that save?" (Block 2A) ───────────
 // Sits directly under Log it. Shows the most recent entry's state in the four
@@ -128,7 +129,7 @@ export default function SaveStatus({ itemId, fadeAfterMs = 10 * 60 * 1000, compa
         <div className="flex items-start gap-3">
           <Dot state={shown} />
           <div className="min-w-0 flex-1">
-            <SaveReceipt headline={STATE_LABEL.synced} label={item.label} lines={item.consequence?.lines ?? []} eventId={item.serverId ?? item.id} href={item.link?.href} eventLabel={item.link?.label} tone="strip" compact={compact} flat={item.body.type === 'cattle_counted' || item.body.type === 'calves_counted'} />
+            <SaveReceipt headline={STATE_LABEL.synced} label={item.label} lines={item.consequence?.lines ?? []} eventId={item.serverId ?? item.id} href={item.link?.href} eventLabel={item.link?.label} tone="strip" compact={compact} flat={item.body.type === 'cattle_counted' || item.body.type === 'calves_counted' || isJoinBody(item.body)} />
             {/* Block 14: what the server offered after the entry landed. Block 68: three choices, when a count is not what the bunch held. */}
             {item.followUp && <div className="pointer-events-auto"><FollowUpButton itemId={item.id} eventId={item.serverId ?? item.id} followUp={item.followUp} /></div>}
             {/* Block 68: a calf tally is taken back like a working — one tap, to the trash, with its ten seconds. */}

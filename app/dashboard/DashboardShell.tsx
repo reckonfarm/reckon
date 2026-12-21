@@ -48,6 +48,7 @@ import MoneyLine from './components/MoneyLine'
 // The operation's own cards — moved here from /home (shell pass, commit 3).
 import LogIt from './components/LogIt'
 import RepeatLastFeeding from './components/RepeatLastFeeding'
+import CalvingToday from './components/CalvingToday'
 import WaterWatch from './components/WaterWatch'
 import ProgramAlertsAsync from './components/ProgramAlertsAsync'
 import { cropsToStringArray } from '@/lib/program-alerts'
@@ -549,6 +550,8 @@ export async function DashboardShell({
             <Suspense fallback={<div className="min-h-[248px]" aria-hidden />}>
               <RepeatLastFeeding supabase={supabase} userId={user.id} />
             </Suspense>
+            {/* Block 72: one row per bunch with a pair-out in the last fourteen days, below the feeding rows. Most of the year it is not there. */}
+            <Suspense fallback={null}><CalvingToday supabase={supabase} userId={user.id} /></Suspense>
             <LogIt sheet={false} />
             {morning && <MorningPublic county={morning.county} own={morning.source === 'home'} ranch={{ supabase, userId: user.id }} />}
             <MorningOpen signedIn />

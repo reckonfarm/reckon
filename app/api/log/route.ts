@@ -6,6 +6,7 @@ import { consequenceFor } from '@/lib/log-consequence'
 import { comesUpDifferent } from '@/lib/cattle/counts'
 import { MOVE_NEEDS_BUNCH } from '@/lib/move-line'
 import { GROUP_ACTION_TYPE, GroupActionError, groupActionConsequence, parseGroupAction, recordGroupAction } from '@/lib/cattle/group-action'
+import { joinConsequence } from '@/lib/cattle/join-reads'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
@@ -68,8 +69,13 @@ export async function POST(req: NextRequest) {
         await supabase.from('events').update({ created_at: input.createdAt }).or(`id.eq.${done.eventId},payload->>origin_event_id.eq.${done.eventId}`)
       }
       const { data: event } = await supabase.from('events').select(EVENT_COLS).eq('id', done.eventId).maybeSingle()
+      // Block 72: head that joined a bunch already standing (a pair-out, or a
+      // plain move) answers in its own words — both bunches, and what is left.
+      // Read off the record the database just wrote; any other working answers
+      // as it always has.
+      const joined = await joinConsequence(supabase, { id: done.eventId, ts: (event as { ts?: string } | null)?.ts ?? input.ts, type: GROUP_ACTION_TYPE, payload: done.payload as unknown as Record<string, unknown> })
       return NextResponse.json(
-        { event, ...(done.duplicate ? { duplicate: true } : {}), consequence: groupActionConsequence(done.payload) },
+        { event, ...(done.duplicate ? { duplicate: true } : {}), consequence: joined ?? groupActionConsequence(done.payload) },
         { status: done.duplicate ? 200 : 201 },
       )
     } catch (err) {

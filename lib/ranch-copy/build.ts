@@ -1,5 +1,6 @@
 import { MANUAL_EVENT_LABELS, WATER_WORDS, isManualEventType, isWaterState } from '@/lib/manual-log'
 import { GROUP_ACTION_LABELS, GROUP_ACTION_TYPE, isGroupAction } from '@/lib/cattle/kinds'
+import { JOIN_KIND_WORDS, moveOf, type Move } from '@/lib/cattle/join'
 import { CALF_TALLY_TYPE, WORKING_WORDS, isWorking, tallyActivityLine, type Working } from '@/lib/cattle/counts'
 import { LOT_CLASS_LABELS, LOT_PURPOSE_LABELS, isLotPurpose, type LotClass } from '@/lib/herd'
 import { kindLabel } from '@/lib/places/kinds'
@@ -165,6 +166,23 @@ export function buildCopy(input: CopyInput): Copy {
   const lotName = (id: unknown): string | null => { const l = lots.get(str(id) ?? ''); return l ? (l.name?.trim() || classWords(l.class)) : null }
   const placeName = (id: unknown): string | null => places.get(str(id) ?? '')?.name ?? null
 
+  // Block 72: a working that sent head into a bunch already standing — a pair-out, or a plain move to a bunch.
+  // Its kind comes from what the two bunches are; read once per entry.
+  const joins = new Map<string, Move | null>()
+  const joinOf = (e: CopyEvent): Move | null => {
+    if (e.type !== GROUP_ACTION_TYPE) return null
+    if (!joins.has(e.id)) joins.set(e.id, moveOf({ id: e.id, ts: e.ts, type: e.type, payload: e.payload ?? {} }, id => lots.get(id) ?? null))
+    return joins.get(e.id) ?? null
+  }
+  const kindOf = (e: CopyEvent): string => { const j = joinOf(e); return j ? JOIN_KIND_WORDS[j.kind] : kindWords(e) }
+  // The bunch they joined: the same four columns in record.csv and cattle-moves.csv. The bunch they left is in bunch, head_before and head_after.
+  const joinCols: Column<CopyEvent>[] = [
+    { key: 'to_bunch', kind: 'text', means: 'For Paired out or Moved to a bunch: the bunch the head joined, by name.', get: e => { const j = joinOf(e); return j ? lotName(j.toId) ?? j.to : null } },
+    { key: 'to_bunch_id', kind: 'text', means: "Dryline's id for that bunch. Matches bunch_id in cattle.csv.", get: e => { const j = joinOf(e); return j && lotName(j.toId) ? j.toId : null } },
+    { key: 'to_head_before', kind: 'number', means: 'For Paired out or Moved to a bunch: the head the bunch they joined held before. Unit: head.', get: e => joinOf(e)?.toBefore ?? null },
+    { key: 'to_head_after', kind: 'number', means: 'For Paired out or Moved to a bunch: the head the bunch they joined held after. Unit: head.', get: e => joinOf(e)?.toAfter ?? null },
+  ]
+
   // ── the marks every entry carries ──
   const stands = (e: CopyEvent) => !e.deleted_at && !e.superseded_by && !e.voided_at
   type E = CopyEvent
@@ -210,7 +228,7 @@ export function buildCopy(input: CopyInput): Copy {
       }
       case 'usual_ok': return 'Usual feeding checked: still right'
       case CALF_TALLY_TYPE: return tallyActivityLine(p, lotName(p.herd_lot_id))
-      default: return kindWords(e)
+      default: return kindOf(e)
     }
   }
   const words = (e: E): string => {
@@ -225,7 +243,8 @@ export function buildCopy(input: CopyInput): Copy {
       case 'hay_fed': case 'hay_inventory': case 'usual_feeding': return q(p.bales, 'bales')
       case 'bales_stacked': return q(p.count, 'bales')
       case 'cattle_moved': case 'cattle_worked': return q(p.head, 'head')
-      case 'cattle_counted': case GROUP_ACTION_TYPE: return q(p.counted, 'head')
+      case GROUP_ACTION_TYPE: { const j = joinOf(e); return j ? q(j.head, 'head') : q(p.counted, 'head') }   // Block 72: for head that joined a bunch, the head that went
+      case 'cattle_counted': return q(p.counted, 'head')
       case 'head_count_set': return q(p.head_after, 'head')
       case CALF_TALLY_TYPE: { const h = num(p.heifer_calves), st = num(p.steer_calves); return h == null || st == null ? { n: null, unit: null } : { n: h + st, unit: 'calves' } }
       default: return { n: null, unit: null }
@@ -252,12 +271,13 @@ export function buildCopy(input: CopyInput): Copy {
       { key: 'entered_time', kind: 'text', means: 'The time it was entered on the phone, Mountain time.', get: e => timeOf(e.created_at) },
       { key: 'entered_utc', kind: 'text', means: 'The moment it was entered, in UTC.', get: e => utcOf(e.created_at) },
       lead[4],
-      { key: 'kind', kind: 'text', means: 'What kind of entry it is: Hay fed, Rain, Cattle moved, Note and so on.', get: kindWords },
+      { key: 'kind', kind: 'text', means: 'What kind of entry it is: Hay fed, Rain, Cattle moved, Paired out, Note and so on.', get: kindOf },
       ...bunchCols(anyBunch, 'The bunch the entry is about, by name. A bunch with no name is called by its class.'),
       ...placeCols(anyPlace, 'The place the entry is about, by name. For a move, where the cattle went.'),
       { key: 'number', kind: 'number', means: 'The number entered: bales, inches of rain, head, or calves. The unit column says which.', get: e => quantity(e).n },
       { key: 'unit', kind: 'text', means: 'What the number counts: bales, inches, head or calves.', get: e => quantity(e).unit },
       ...tallyCols,
+      ...joinCols,
       { key: 'words', kind: 'text', means: 'The entry in one line, the way Dryline shows it.', get: words },
       { key: 'note', kind: 'text', means: "The person's own words, where they typed any.", get: noteOf },
       ...marks,
@@ -299,13 +319,13 @@ export function buildCopy(input: CopyInput): Copy {
   const isMove = (e: E) => e.type === 'cattle_moved'
   const moves: Sheet<E> = {
     name: 'cattle-moves.csv',
-    about: 'Cattle: moves, bunches placed, splits and other workings, counts, calves counted, head counts set, cattle worked and cattle seen.',
+    about: 'Cattle: moves, bunches placed, splits, pairs put out, head moved between bunches and other workings, counts, calves counted, head counts set, cattle worked and cattle seen.',
     rows: events.filter(e => CATTLE_TYPES.includes(e.type)),
     columns: [
       ...lead,
-      { key: 'kind', kind: 'text', means: 'Cattle moved, Cattle placed, Split, Preg check, Sorted, Weaned, Shipped, Cattle counted, Calves counted, Head count set, Cattle worked, or Seen.', get: kindWords },
+      { key: 'kind', kind: 'text', means: 'Cattle moved, Cattle placed, Split, Paired out, Moved to a bunch, Preg check, Sorted, Weaned, Shipped, Cattle counted, Calves counted, Head count set, Cattle worked, or Seen. Paired out is cows leaving a bunch as pairs and joining a bunch of pairs; Moved to a bunch is any other head leaving one bunch and joining another.', get: kindOf },
       ...bunchCols(anyBunch, 'The bunch, by name. For a split or a working, the bunch it started from.'),
-      { key: 'head', kind: 'number', means: 'Head moved or worked. Unit: head.', get: e => (isMove(e) || e.type === 'cattle_worked' ? num(P(e).head) : null) },
+      { key: 'head', kind: 'number', means: 'Head moved or worked. For Paired out or Moved to a bunch: the head that left one bunch and joined the other (a pair is counted by its cow). Unit: head.', get: e => (isMove(e) || e.type === 'cattle_worked' ? num(P(e).head) : joinOf(e)?.head ?? null) },
       { key: 'from_place', kind: 'text', means: 'For a move: where the cattle came from.', get: e => (isMove(e) ? placeName(P(e).from_place_id) : null) },
       { key: 'from_place_id', kind: 'text', means: "Dryline's id for that place. Matches place_id in places.csv.", get: e => (isMove(e) && placeName(P(e).from_place_id) ? str(P(e).from_place_id) : null) },
       ...placeCols(anyPlace, 'For a move: where the cattle went. Otherwise where it happened.'),
@@ -316,6 +336,7 @@ export function buildCopy(input: CopyInput): Copy {
       { key: 'head_after', kind: 'number', means: "The bunch's head after. Unit: head.", get: e => (e.type === 'head_count_set' ? num(P(e).head_after) : e.type === GROUP_ACTION_TYPE ? num(P(e).source_head_after) : null) },
       { key: 'went_to', kind: 'text', means: 'For a split or a working: how many head went to which bunch.', get: e => (e.type === GROUP_ACTION_TYPE ? wentTo(e) : null) },
       { key: 'stayed', kind: 'number', means: 'For a split or a working: head that stayed in the bunch. Unit: head.', get: e => (e.type === GROUP_ACTION_TYPE ? num(P(e).stayed) : null) },
+      ...joinCols,
       { key: 'bred', kind: 'number', means: 'For a preg check: head called bred. Unit: head.', get: e => (e.type === GROUP_ACTION_TYPE ? num(P(e).bred) : null) },
       { key: 'open', kind: 'number', means: 'For a preg check: head called open. Unit: head.', get: e => (e.type === GROUP_ACTION_TYPE ? num(P(e).open) : null) },
       { key: 'what', kind: 'text', means: 'For cattle worked: what was done, in the words typed.', get: e => (e.type === 'cattle_worked' ? str(P(e).what) : null) },
