@@ -244,11 +244,309 @@ async function main() {
     const signedIn = await page.locator('header [data-audit="account-button"]').count()
     record('sign-in sticks and Today paints', signedIn === 1, signedIn === 1 ? 'account button present' : 'no account button — every check below is meaningless')
     if (signedIn !== 1) throw new Error('not signed in')
+    // The phone contexts and the invite walkthrough are defined here, ahead of the ONLY lines, so ONLY=62 runs that section alone.
+    const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+    const phone = (ua: string) => browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: ua, serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+    // ── Block 62 — from a texted link to a feeding logged ────────────────────
+    // Its own ranch and its own person, so nothing below reads a feeding it did
+    // not make: SMOKE-FAST invite ranch, and smoke-fast-invite@dryline.farm, who
+    // signs up through the form the way an invited hand does. Invitations are
+    // written the way the route writes them (the hash, never the token). No
+    // check can prove a real iPhone keeps or drops its sign-in when the app is
+    // put on the home screen — that is PK's test, named in every report.
+    const inviteWalk = async () => { try {
+      const FB_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/430.0.0.0;FBDV/iPhone15,2]'
+      const MSGR_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/MessengerForiOS;FBAV/440.0.0.0;FBDV/iPhone15,2]'
+      const FB_ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.240205.004; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/440.0.0.0;]'
+      const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
+      const INVITE_RANCH = `${PREFIX} invite ranch`
+      const { data: r2, error: r2Err } = await admin.from('ranches').insert({ name: INVITE_RANCH }).select('id').single()
+      if (r2Err) throw new Error(`invite ranch: ${r2Err.message}`)
+      const ranch2 = r2.id as string
+      await admin.from('places').insert({ user_id: userId, ranch_id: ranch2, name: `${PREFIX} invite stack`, kind: 'stackyard' })
+      const lot2 = randomUUID()
+      await admin.from('herd_lots').insert({ id: lot2, ranch_id: ranch2, class: 'cows', name: `${PREFIX} invite bunch`, head_count: 30, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId })
+      await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranch2, type: 'head_count_set', ts: new Date().toISOString(), schema_version: 1, payload: { lot_id: lot2, reason: 'created', source: 'manual', head_after: 30, head_before: null, schema_version: 1 } })
+      const newInvite = async () => {
+        const token = randomBytes(32).toString('base64url')
+        const { error } = await admin.from('invitations').insert({ ranch_id: ranch2, invited_email: INVITE_EMAIL, role: 'member', token_hash: createHash('sha256').update(token).digest('hex'), created_by: userId, expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() })
+        if (error) throw new Error(`invitation: ${error.message}`)
+        return token
+      }
+      const flat = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
+      const WIDE = `(function(){ return { wide: document.documentElement.scrollWidth, vw: window.innerWidth, tall: document.documentElement.scrollHeight, vh: window.innerHeight } })()`
+      type Wide = { wide: number; vw: number; tall: number; vh: number }
+      const sideways: string[] = []   // check 9, gathered as each surface is on screen
+      const at320 = async (p: Page, what: string, landmark: string) => {
+        await p.setViewportSize({ width: 320, height: 700 })
+        const there = await p.locator(landmark).first().waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)
+        const m = await p.evaluate(WIDE) as Wide
+        if (!there) sideways.push(`${what}: not on screen at 320 — nothing measured`)
+        else if (m.wide > m.vw + 1) sideways.push(`${what}: ${m.wide} > ${m.vw}`)
+        await p.setViewportSize({ width: 390, height: 700 })
+        return there
+      }
+
+      // 62.1 — inside another app's browser the invite page says so first.
+      const t1 = await newInvite()
+      {
+        const c = await phone(FB_UA)
+        await c.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+        const p = await c.newPage()
+        await p.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
+        const open = await p.locator('[data-audit="invite-open"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+        const lead = await p.evaluate(`(function(){
+          var m = document.querySelector('main'); var f = m && m.firstElementChild; var card = document.querySelector('[data-audit="invite-inapp"]');
+          var b = card ? card.getBoundingClientRect() : null; var o = document.querySelector('[data-audit="invite-open"]');
+          var copy = document.querySelector('[data-audit="invite-inapp-copy"]');
+          return { first: !!f && f === card, h1: Array.from(document.querySelectorAll('h1')).map(function(h){ return (h.innerText || '').trim() }), text: card ? card.innerText : '', above: !!(b && o) && b.bottom <= o.getBoundingClientRect().top + 1, banner: document.querySelectorAll('[data-audit="inapp-banner"]').length, copyH: copy ? Math.round(copy.getBoundingClientRect().height) : 0 }
+        })()`) as { first: boolean; h1: string[]; text: string; above: boolean; banner: number; copyH: number }
+        await p.locator('[data-audit="invite-inapp-copy"]').click().catch(() => {})
+        const clip = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
+        const copied = clip === `${new URL(BASE).origin}/invite/${t1}`
+        // What the button said at that read, and what the clipboard holds once it has had three seconds:
+        // a read that beat the page, or a button that does not copy, are told apart here (the verdict is unchanged).
+        const saidAtRead = flat(await p.locator('[data-audit="invite-inapp-copy"]').innerText().catch(() => ''))
+        const saidCopied = await p.locator('[data-audit="invite-inapp-copy"]', { hasText: 'Copied' }).waitFor({ timeout: 3_000 }).then(() => true).catch(() => false)
+        const clipLater = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
+        let secondTap = 'not needed'
+        if (clipLater !== `${new URL(BASE).origin}/invite/${t1}`) {
+          await p.locator('[data-audit="invite-inapp-copy"]').click().catch(() => {})
+          const again = await p.locator('[data-audit="invite-inapp-copy"]', { hasText: 'Copied' }).waitFor({ timeout: 3_000 }).then(() => true).catch(() => false)
+          const clip3 = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
+          secondTap = `button said Copied ${again}, clipboard ${clip3 === `${new URL(BASE).origin}/invite/${t1}` ? 'holds this invite' : `held "${clip3.replace(t1, '<token>').slice(0, 60)}"`}`
+        }
+        const copyStory = `button at the read "${saidAtRead}", said Copied within 3 s ${saidCopied}, clipboard after the wait ${clipLater === `${new URL(BASE).origin}/invite/${t1}` ? 'holds this invite' : `held "${clipLater.replace(t1, '<token>').slice(0, 60)}"`}, a second tap: ${secondTap}`
+        await at320(p, 'invite page inside Facebook', '[data-audit="invite-inapp"]')
+        // The two buttons still work: each lands on its own form, carrying the invite.
+        await p.locator('[data-audit="invite-ctas"] a').first().click().catch(() => {})
+        await p.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 }).catch(() => {})
+        const create = flat(await p.locator('main p.font-fraunces').first().innerText().catch(() => ''))
+        const bannerElsewhere = await p.locator('[data-audit="inapp-banner"]').waitFor({ timeout: 8_000 }).then(() => 1).catch(() => 0)   // the proof this phone paints one at all
+        const createNext = new URL(p.url()).searchParams.get('next')
+        await p.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
+        await p.locator('[data-audit="invite-ctas"] a').nth(1).click().catch(() => {})
+        await p.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 }).catch(() => {})
+        const have = flat(await p.locator('main p.font-fraunces').first().innerText().catch(() => ''))
+        const haveNext = new URL(p.url()).searchParams.get('next')
+        await c.close()
+        const names: string[] = []
+        for (const [ua, want] of [[MSGR_UA, 'Open this in Safari first.|Messenger'], [FB_ANDROID_UA, 'Open this in Chrome first.|Facebook']] as const) {
+          const c2 = await phone(ua); const p2 = await c2.newPage()
+          await p2.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
+          const h = flat(await p2.locator('[data-audit="invite-inapp"] h1').innerText({ timeout: 15_000 }).catch(() => ''))
+          const steps = flat(await p2.locator('[data-audit="invite-inapp-steps"]').innerText().catch(() => ''))
+          const [wh, wa] = want.split('|')
+          names.push(h === wh && steps.includes(`corner of ${wa}`) ? `${wa}: "${h}"` : `WRONG ${wa}: "${h}" · "${steps.slice(0, 60)}"`)
+          await c2.close()
+        }
+        const okText = /An account made inside this app’s browser is forgotten\./.test(lead.text) && /corner of Facebook/.test(lead.text)
+        record('62 (ruling 1): inside Facebook the invite page leads with "Open this in Safari first." — the first thing on the page, why in one sentence, the menu steps, a Copy link that copies this invite, no banner over it — and both buttons still work; Messenger is named, Android says Chrome',
+          open && lead.first && lead.above && lead.h1.length === 1 && lead.h1[0] === 'Open this in Safari first.' && okText && lead.banner === 0 && bannerElsewhere === 1 && lead.copyH >= 48 && copied && create === 'Create your account' && have === 'Sign in to Dryline' && createNext === `/invite/${t1}` && haveNext === `/invite/${t1}` && names.every(n => !n.startsWith('WRONG')),
+          `invite open ${open} · card first in main ${lead.first}, above the invitation ${lead.above} · h1 [${lead.h1.join(' | ')}] · banner on the invite ${lead.banner}, on the sign-in page ${bannerElsewhere} · copy ${lead.copyH}px, ${copied ? 'copied this invite' : `clipboard held "${clip.replace(t1, '<token>').slice(0, 60)}"`} (${copyStory}) · buttons → "${create}" / "${have}", invite carried ${createNext === `/invite/${t1}` && haveNext === `/invite/${t1}`} · ${names.join(' · ')}`)
+      }
+
+      // 62.2 — the same page in a plain browser: no such card.
+      {
+        const c = await phone(IPHONE_UA); const p = await c.newPage()
+        await p.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
+        const open = await p.locator('[data-audit="invite-open"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
+        const card = await p.locator('[data-audit="invite-inapp"]').count()
+        const h1 = flat(await p.locator('h1').first().innerText().catch(() => ''))
+        await at320(p, 'invite page in Safari', '[data-audit="invite-open"]')
+        record('62 (ruling 1): in a plain browser the invite page has no "Open this in Safari" card', open && card === 0 && /invited you to SMOKE-FAST invite ranch\.$/.test(h1), `invite open ${open} · card ${card} · h1 "${h1}"`)
+        await c.close()
+      }
+
+      // 62.3 — a new person creates the account from the invite, on a phone:
+      // the three steps, not /home. Walked through the form, every tap counted.
+      const mc = await phone(IPHONE_UA)
+      const mp = await mc.newPage()
+      await mp.setViewportSize({ width: 390, height: 700 })
+      const seen: string[] = []
+      mp.on('framenavigated', f => { if (f === mp.mainFrame()) seen.push(new URL(f.url()).pathname.replace(/^\/invite\/.+/, '/invite/<token>')) })
+      let memberId = ''
+      {
+        await mp.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
+        await mp.locator('[data-audit="invite-ctas"] a').first().click()                       // tap 1
+        await mp.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 })
+        await mp.locator('input[type="email"]').fill(INVITE_EMAIL)                              // typed 1
+        await mp.locator('input[type="password"]').fill(`${randomUUID()}aA1!`)                  // typed 2
+        await mp.locator('[data-audit="signin-submit"]').click()                                // tap 2
+        const landed = await mp.waitForURL(u => u.pathname === '/on-this-phone', { timeout: 40_000 }).then(() => true).catch(() => false)
+        await mp.locator('[data-audit="on-this-phone"]').waitFor({ timeout: 15_000 }).catch(() => {})
+        const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
+        memberId = (users?.users ?? []).find(u => u.email === INVITE_EMAIL)?.id ?? ''
+        const { count: joined } = memberId ? await admin.from('ranch_members').select('user_id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId) : { count: 0 }
+        const s = await mp.evaluate(`(function(){
+          var t = function(sel){ var e = document.querySelector(sel); return e ? (e.innerText || '').split(/\\s+/).join(' ').trim() : '' };
+          var nn = document.querySelector('[data-audit="phone-not-now"]'); var b = nn ? nn.getBoundingClientRect() : null;
+          return { h1: t('[data-audit="phone-ranch"]'), one: t('[data-audit="phone-step-1"]'), two: t('[data-audit="phone-step-2"]'), three: t('[data-audit="phone-step-3"]'), email: t('[data-audit="phone-email"]'), pictures: document.querySelectorAll('[data-audit="phone-pictures"] svg').length, notNow: nn ? (nn.innerText || '').trim() : '', notNowH: b ? Math.round(b.height) : 0, notNowBottom: b ? Math.round(b.bottom) : 0, tall: document.documentElement.scrollHeight, vh: window.innerHeight, wide: document.documentElement.scrollWidth, vw: window.innerWidth, bar: document.querySelectorAll('[data-audit="bottom-bar"], [data-audit="record-fab"], [data-audit="site-footer"]').length, sheet: document.querySelectorAll('[data-audit="install-nudge"]').length, quiet: (function(){ try { return !!JSON.parse(localStorage.getItem('dryline_install') || '{}').dismissedAt } catch (e) { return false } })() }
+        })()`) as { h1: string; one: string; two: string; three: string; email: string; pictures: number; notNow: string; notNowH: number; notNowBottom: number; tall: number; vh: number; wide: number; vw: number; bar: number; sheet: number; quiet: boolean }
+        const fits = s.tall <= s.vh && s.notNowBottom <= s.vh && s.wide <= s.vw + 1
+        await at320(mp, 'the three-step screen', '[data-audit="on-this-phone"]')
+        await mp.locator('[data-audit="phone-not-now"]').click().catch(() => {})                // tap 3
+        const home = await mp.waitForURL(u => u.pathname === '/today', { timeout: 30_000 }).then(() => true).catch(() => false)
+        record('62 (ruling 2): a new person who creates the account from the invite on a phone lands on three steps — "You\'re on <ranch>.", the two pictures, his own email, 390 × 700 with no scroll — and "Not now" reaches the ranch',
+          landed && (joined ?? 0) === 1 && s.h1 === `You’re on ${INVITE_RANCH}.` && /^1\. Put Dryline on your home screen\./.test(s.one) && s.pictures === 2 && s.two === '2. Open Dryline from the home screen.' && s.email === INVITE_EMAIL && /It will email you a code\.$/.test(s.three) && s.notNow === `Not now — open ${INVITE_RANCH} here` && s.notNowH >= 48 && fits && s.bar === 0 && s.sheet === 0 && s.quiet && home,
+          `went ${seen.filter((x, i) => x !== seen[i - 1]).join(' → ')} · member of the ranch ${joined ?? 0} · "${s.h1}" · pictures ${s.pictures} · step 3 "${s.three}" · "${s.notNow}" ${s.notNowH}px · page ${s.wide}×${s.tall} in ${s.vw}×${s.vh}${fits ? '' : ' — DOES NOT FIT'} · the ask marked made ${s.quiet} · Not now → ${home ? '/today' : new URL(mp.url()).pathname} · the walk to here: 3 screens, 3 taps, 2 things typed, no wait on mail`)
+      }
+
+      // 62.7 — a member who has recorded nothing sees the one line; after one
+      // saved record it is gone, gone after a reload, and gone on a phone that
+      // never saw it (the server's count, not this phone's memory).
+      const feedOnce = async (want: number) => {
+        await mp.locator('[data-audit="record-fab"], [data-audit="record-control"]').first().click().catch(() => {})
+        await mp.getByRole('button', { name: /^Feed hay/ }).click().catch(() => {})
+        await mp.getByLabel('Hay fed').fill('2').catch(() => {})
+        await mp.getByRole('button', { name: 'Record feeding', exact: true }).click().catch(() => {})
+        let n = 0
+        for (let i = 0; i < 60 && n < want; i++) {
+          n = (await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId).eq('type', 'hay_fed')).count ?? 0
+          if (n < want) await mp.waitForTimeout(500)
+        }
+        return n
+      }
+      {
+        await mp.locator('main [data-audit="morning-top"]').waitFor({ timeout: 25_000 }).catch(() => {})
+        const ranchHdr = flat(await mp.locator('[data-audit="header-ranch"]').first().innerText({ timeout: 15_000 }).catch(() => ''))
+        const before = flat(await mp.locator('[data-audit="first-record-line"]').innerText({ timeout: 15_000 }).catch(() => ''))
+        const lines = await mp.locator('[data-audit="first-record-line"]').count()
+        await at320(mp, 'Today with the one line', '[data-audit="first-record-line"]')
+        const fed = await feedOnce(1)
+        const after = await mp.locator('[data-audit="first-record-line"]').count()
+        await mp.reload({ waitUntil: 'domcontentloaded' })
+        await mp.locator('main [data-audit="morning-top"]').waitFor({ timeout: 25_000 }).catch(() => {})
+        await mp.waitForTimeout(1_500)
+        const reloaded = await mp.locator('[data-audit="first-record-line"]').count()
+        const other = await phone(IPHONE_UA); await other.addCookies(await mc.cookies()); const op = await other.newPage()
+        await op.goto('/today', { waitUntil: 'domcontentloaded' })
+        const otherTop = await op.locator('main [data-audit="morning-top"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
+        await op.waitForTimeout(1_500)
+        const elsewhere = await op.locator('[data-audit="first-record-line"]').count()
+        await other.close()
+        record('62 (ruling 4): a member who has recorded nothing sees one line at the top of Today; after his first saved record it is gone, gone after a reload, and gone on another phone',
+          ranchHdr === INVITE_RANCH && lines === 1 && before === 'Tap Record when something happens.' && fed === 1 && after === 0 && reloaded === 0 && otherTop && elsewhere === 0,
+          `Today of "${ranchHdr}" · line "${before}" (${lines}) · feedings of his on the ranch ${fed} · after the save ${after} · after a reload ${reloaded} · on another phone ${otherTop ? elsewhere : 'Today did not paint'}`)
+
+        // 62.5 — that screen was the install ask: a second save has earned the
+        // Block 48 sheet (saves 2) and it stays shut, because the ask is on record.
+        const fed2 = await feedOnce(2)
+        const nudge = await mp.locator('[data-audit="install-nudge"]').waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)
+        const mom = await mp.evaluate(`(function(){ try { return JSON.parse(localStorage.getItem('dryline_install') || '{}') } catch (e) { return {} } })()`) as { saves?: number; dismissedAt?: string | null }
+        record('62 (ruling 2): after the three steps the install sheet does not open on the next two saves — both counted, the ask already made',
+          fed2 === 2 && (mom.saves ?? 0) >= 2 && !!mom.dismissedAt && !nudge, `feedings ${fed2} · saves this phone counted ${mom.saves ?? 0} · ask on record ${!!mom.dismissedAt} · sheet ${nudge ? 'OPENED' : 'shut'}`)
+      }
+
+      // 62.4 — the same accept from the installed app, and from a desktop:
+      // straight to the ranch, never the three steps. A fresh invitation each
+      // time, the membership taken back first, the same signed-in person.
+      {
+        const straight = async (how: 'installed app' | 'desktop') => {
+          await admin.from('ranch_members').delete().eq('ranch_id', ranch2).eq('user_id', memberId)
+          const t = await newInvite()
+          const c = how === 'desktop'
+            ? await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+            : await phone(IPHONE_UA)
+          await c.addCookies(await mc.cookies())
+          if (how === 'installed app') await c.addInitScript("Object.defineProperty(navigator,'standalone',{get:function(){return true}})")
+          const p = await c.newPage(); const went: string[] = []
+          p.on('framenavigated', f => { if (f === p.mainFrame()) went.push(new URL(f.url()).pathname.replace(/^\/invite\/.+/, '/invite/<token>')) })
+          await p.goto(`/invite/${t}`, { waitUntil: 'domcontentloaded' })
+          const home = await p.waitForURL(u => u.pathname === '/today', { timeout: 40_000 }).then(() => true).catch(() => false)
+          const { count } = await admin.from('ranch_members').select('user_id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId)
+          await c.close()
+          return { ok: home && (count ?? 0) === 1 && !went.includes('/on-this-phone'), said: `${how}: ${went.filter((x, i) => x !== went[i - 1]).join(' → ')} · member ${count ?? 0}` }
+        }
+        const a = await straight('installed app'), d = await straight('desktop')
+        record('62 (ruling 2): the same accept from the installed app, and from a desktop, goes straight to the ranch — never the three steps', a.ok && d.ok, `${a.said} · ${d.said}`)
+      }
+
+      // 62.6 — the installed app, signed out, explains itself on the sign-in
+      // page and offers the emailed code first, the password one tap under it.
+      {
+        const read = async (standalone: boolean) => {
+          const c = await phone(IPHONE_UA)
+          if (standalone) await c.addInitScript("Object.defineProperty(navigator,'standalone',{get:function(){return true}})")
+          const p = await c.newPage()
+          await p.goto('/signin', { waitUntil: 'domcontentloaded' })
+          await p.locator('main input[type="email"]').waitFor({ timeout: 20_000 }).catch(() => {})
+          if (standalone) await p.locator('[data-audit="signin-installed-line"]').waitFor({ timeout: 10_000 }).catch(() => {})
+          else await p.waitForTimeout(1_500)
+          const line = flat(await p.locator('[data-audit="signin-installed-line"]').innerText({ timeout: 1_000 }).catch(() => ''))
+          const heading = flat(await p.locator('main p.font-fraunces').first().innerText().catch(() => ''))
+          const submit = flat(await p.locator('main form button[type="submit"]').innerText().catch(() => ''))
+          const pw = await p.locator('main input[type="password"]').count()
+          const order = await p.evaluate(`(function(){ var l = document.querySelector('[data-audit="signin-installed-line"]'); var f = document.querySelector('main form'); return !!(l && f) && l.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1 })()`) as boolean
+          let pwAfter = pw
+          if (standalone) {
+            await at320(p, 'sign-in in the installed app', '[data-audit="signin-installed-line"]')
+            await p.getByRole('button', { name: /Use a password instead/ }).click().catch(() => {})
+            pwAfter = await p.locator('main input[type="password"]').count()
+          }
+          const path = new URL(p.url()).pathname
+          await c.close()
+          return { line, heading, submit, pw, pwAfter, order, path }
+        }
+        const inApp = await read(true), plain = await read(false)
+        record('62 (ruling 3): opened from the home screen and signed out, the sign-in page says "Sign in once on this phone. After that it stays signed in." above the form, offers the emailed code first and the password under it; in a browser the line is not there',
+          inApp.path === '/signin' && plain.path === '/signin' && inApp.heading === 'Sign in to Dryline' && inApp.line === 'Sign in once on this phone. After that it stays signed in.' && inApp.order && inApp.submit === 'Send code' && inApp.pw === 0 && inApp.pwAfter === 1 && plain.line === '' && plain.pw === 1 && plain.submit === 'Sign in',
+          `installed: "${inApp.line}" above the form ${inApp.order} · first button "${inApp.submit}" · password after one tap ${inApp.pwAfter} · browser: line "${plain.line}" · button "${plain.submit}"`)
+      }
+
+      // 62.8 — the owner can text the link. On a phone the People card carries
+      // "Text it", an sms: address whose body holds this invitation's link and
+      // the words; on a desktop it is not there. The card says once who must
+      // sign up. The invitation is taken back afterwards.
+      {
+        // Resend's own sink address: the invitation mail production sends goes nowhere and bounces nothing.
+        const TEXT_EMAIL = 'delivered@resend.dev'
+        const card = async (how: 'iphone' | 'android' | 'desktop') => {
+          await admin.from('invitations').delete().eq('invited_email', TEXT_EMAIL).eq('ranch_id', ranchId)
+          const c = how === 'desktop'
+            ? await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
+            : await phone(how === 'android' ? ANDROID_UA : IPHONE_UA)
+          await c.addCookies(await ctx.cookies())
+          const p = await c.newPage()
+          await p.goto('/account', { waitUntil: 'domcontentloaded' })
+          const form = await p.locator('[data-audit="invite-form"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
+          await p.getByLabel('Their email').fill(TEXT_EMAIL).catch(() => {})
+          await p.locator('[data-audit="invite-form"] button[type="submit"]').click().catch(() => {})
+          const sent = await p.locator('[data-audit="invite-sent"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
+          const link = flat(await p.locator('[data-audit="invite-link"]').innerText().catch(() => ''))
+          const must = flat(await p.locator('[data-audit="invite-must"]').innerText().catch(() => ''))
+          const musts = await p.locator('[data-audit="invite-sent"]').evaluate((e, m) => ((e as HTMLElement).innerText.split(m).length - 1), TEXT_EMAIL).catch(() => -1)
+          const n = await p.locator('[data-audit="invite-text-it"]').count()
+          const href = n ? (await p.locator('[data-audit="invite-text-it"]').getAttribute('href')) ?? '' : ''
+          const box = n ? await p.locator('[data-audit="invite-text-it"]').boundingBox() : null
+          const word = n ? flat(await p.locator('[data-audit="invite-text-it"]').innerText()) : ''
+          if (how === 'iphone' && sent) await at320(p, 'the People card with a link on it', '[data-audit="invite-text-it"]')
+          await c.close()
+          const m = /^sms:([&?])body=(.*)$/.exec(href)
+          return { form, sent, link, must, musts, n, sep: m?.[1] ?? '', body: m ? decodeURIComponent(m[2]) : '', h: box ? Math.round(box.height) : 0, word }
+        }
+        const i = await card('iphone'), a = await card('android'), d = await card('desktop')
+        await admin.from('invitations').delete().eq('invited_email', TEXT_EMAIL).eq('ranch_id', ranchId)
+        const want = (c: { link: string }, b: string) => `${EMAIL} invited you to ${PREFIX} ranch on Dryline. Open this in ${b}: ${c.link}`
+        const linkOk = (l: string) => l.startsWith(`${new URL(BASE).origin}/invite/`) && l.length > new URL(BASE).origin.length + 30
+        record('62 (ruling 5): on a phone the People card has "Text it" — an sms: address whose body is the words and this invitation\'s link, Safari on an iPhone and Chrome on Android — and says once who must sign up; on a desktop there is no "Text it"',
+          i.form && i.sent && a.sent && d.sent && linkOk(i.link) && linkOk(a.link) && i.n === 1 && i.word === 'Text it' && i.h >= 48 && i.sep === '&' && i.body === want(i, 'Safari') && a.n === 1 && a.sep === '?' && a.body === want(a, 'Chrome') && d.n === 0 && i.must === `They must sign up with ${TEXT_EMAIL}.` && d.must === i.must && i.musts === 2,
+          `iPhone: ${i.sent ? `"${i.word}" ${i.h}px · sms:${i.sep}body · "${i.body.replace(/\/invite\/.*$/, '/invite/<token>')}" · body holds the link on the card ${i.body.endsWith(i.link) && linkOk(i.link)}` : `no link on the card (form ${i.form})`} · Android: ${a.n} · sms:${a.sep}body · names ${/Chrome/.test(a.body) ? 'Chrome' : 'NOT Chrome'} · desktop: "Text it" ${d.n} · "${i.must}" · the address is on the card ${i.musts} times (the heading and that line)`)
+      }
+
+      // 62.9 — 320 wide, every surface this block touched.
+      record('62: no sideways scroll at 320 on the invite page (inside Facebook and in Safari), the three-step screen, Today with the one line, the installed app\'s sign-in and the People card',
+        sideways.length === 0, sideways.length ? sideways.join(' · ') : 'six surfaces, each on screen when measured')
+      await mc.close()
+    } catch (e) {
+      record('62: the invite walkthrough ran to the end', false, e instanceof Error ? e.message.slice(0, 160) : String(e))
+    } }
     // ONLY=67: sign-in and the first-minute section alone (a section that was fixed is rerun by itself, never the whole tier).
     if (process.env.ONLY === '67') { await firstMinuteChecks({ browser, BASE, BYPASS, admin, record, PREFIX, FOUR, ownerCtx: ctx }); throw new OnlyDone() }
     if (process.env.ONLY === '56C') { await shippedChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '71') { await copyChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '68') { await countTrailChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
+    if (process.env.ONLY === '62') { await inviteWalk(); throw new OnlyDone() }
 
     // 2 — every screen paints its own landmark, not just a 200
     const screens: [string, string][] = [
@@ -442,13 +740,11 @@ async function main() {
     // lives under Help on Account now, never painted on a first load of Today.
     // An iPhone gets the line there, with the three steps and two pictures
     // behind one tap; Today paints no line at all.
-    const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
     // serviceWorkers: 'block' — once the worker claims a page, ITS fetch of a
     // navigation carries Chromium's own user agent, not the context's, so a
     // server-side phone read painted nothing (both Today and Account, through
     // the worker, came back as a desktop). A real phone's worker carries the
     // real phone. The phone contexts here talk to the server directly.
-    const phone = (ua: string) => browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: ua, serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
     {
       const ios = await phone(IPHONE_UA)
       // The same session, carried over: a second magic link for one address
@@ -1055,287 +1351,7 @@ async function main() {
       await page.evaluate("(function(){ try { localStorage.removeItem('manual_log_draft_v1') } catch (e) {} })()")
     }
 
-    // ── Block 62 — from a texted link to a feeding logged ────────────────────
-    // Its own ranch and its own person, so nothing below reads a feeding it did
-    // not make: SMOKE-FAST invite ranch, and smoke-fast-invite@dryline.farm, who
-    // signs up through the form the way an invited hand does. Invitations are
-    // written the way the route writes them (the hash, never the token). No
-    // check can prove a real iPhone keeps or drops its sign-in when the app is
-    // put on the home screen — that is PK's test, named in every report.
-    try {
-      const FB_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/430.0.0.0;FBDV/iPhone15,2]'
-      const MSGR_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/MessengerForiOS;FBAV/440.0.0.0;FBDV/iPhone15,2]'
-      const FB_ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.240205.004; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/440.0.0.0;]'
-      const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
-      const INVITE_RANCH = `${PREFIX} invite ranch`
-      const { data: r2, error: r2Err } = await admin.from('ranches').insert({ name: INVITE_RANCH }).select('id').single()
-      if (r2Err) throw new Error(`invite ranch: ${r2Err.message}`)
-      const ranch2 = r2.id as string
-      await admin.from('places').insert({ user_id: userId, ranch_id: ranch2, name: `${PREFIX} invite stack`, kind: 'stackyard' })
-      const lot2 = randomUUID()
-      await admin.from('herd_lots').insert({ id: lot2, ranch_id: ranch2, class: 'cows', name: `${PREFIX} invite bunch`, head_count: 30, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId })
-      await admin.from('events').insert({ id: randomUUID(), user_id: userId, ranch_id: ranch2, type: 'head_count_set', ts: new Date().toISOString(), schema_version: 1, payload: { lot_id: lot2, reason: 'created', source: 'manual', head_after: 30, head_before: null, schema_version: 1 } })
-      const newInvite = async () => {
-        const token = randomBytes(32).toString('base64url')
-        const { error } = await admin.from('invitations').insert({ ranch_id: ranch2, invited_email: INVITE_EMAIL, role: 'member', token_hash: createHash('sha256').update(token).digest('hex'), created_by: userId, expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() })
-        if (error) throw new Error(`invitation: ${error.message}`)
-        return token
-      }
-      const flat = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
-      const WIDE = `(function(){ return { wide: document.documentElement.scrollWidth, vw: window.innerWidth, tall: document.documentElement.scrollHeight, vh: window.innerHeight } })()`
-      type Wide = { wide: number; vw: number; tall: number; vh: number }
-      const sideways: string[] = []   // check 9, gathered as each surface is on screen
-      const at320 = async (p: Page, what: string, landmark: string) => {
-        await p.setViewportSize({ width: 320, height: 700 })
-        const there = await p.locator(landmark).first().waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)
-        const m = await p.evaluate(WIDE) as Wide
-        if (!there) sideways.push(`${what}: not on screen at 320 — nothing measured`)
-        else if (m.wide > m.vw + 1) sideways.push(`${what}: ${m.wide} > ${m.vw}`)
-        await p.setViewportSize({ width: 390, height: 700 })
-        return there
-      }
-
-      // 62.1 — inside another app's browser the invite page says so first.
-      const t1 = await newInvite()
-      {
-        const c = await phone(FB_UA)
-        await c.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
-        const p = await c.newPage()
-        await p.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
-        const open = await p.locator('[data-audit="invite-open"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
-        const lead = await p.evaluate(`(function(){
-          var m = document.querySelector('main'); var f = m && m.firstElementChild; var card = document.querySelector('[data-audit="invite-inapp"]');
-          var b = card ? card.getBoundingClientRect() : null; var o = document.querySelector('[data-audit="invite-open"]');
-          var copy = document.querySelector('[data-audit="invite-inapp-copy"]');
-          return { first: !!f && f === card, h1: Array.from(document.querySelectorAll('h1')).map(function(h){ return (h.innerText || '').trim() }), text: card ? card.innerText : '', above: !!(b && o) && b.bottom <= o.getBoundingClientRect().top + 1, banner: document.querySelectorAll('[data-audit="inapp-banner"]').length, copyH: copy ? Math.round(copy.getBoundingClientRect().height) : 0 }
-        })()`) as { first: boolean; h1: string[]; text: string; above: boolean; banner: number; copyH: number }
-        await p.locator('[data-audit="invite-inapp-copy"]').click().catch(() => {})
-        const clip = await p.evaluate('navigator.clipboard.readText()').catch(() => '(clipboard unreadable)') as string
-        const copied = clip === `${new URL(BASE).origin}/invite/${t1}`
-        await at320(p, 'invite page inside Facebook', '[data-audit="invite-inapp"]')
-        // The two buttons still work: each lands on its own form, carrying the invite.
-        await p.locator('[data-audit="invite-ctas"] a').first().click().catch(() => {})
-        await p.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 }).catch(() => {})
-        const create = flat(await p.locator('main p.font-fraunces').first().innerText().catch(() => ''))
-        const bannerElsewhere = await p.locator('[data-audit="inapp-banner"]').waitFor({ timeout: 8_000 }).then(() => 1).catch(() => 0)   // the proof this phone paints one at all
-        const createNext = new URL(p.url()).searchParams.get('next')
-        await p.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
-        await p.locator('[data-audit="invite-ctas"] a').nth(1).click().catch(() => {})
-        await p.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 }).catch(() => {})
-        const have = flat(await p.locator('main p.font-fraunces').first().innerText().catch(() => ''))
-        const haveNext = new URL(p.url()).searchParams.get('next')
-        await c.close()
-        const names: string[] = []
-        for (const [ua, want] of [[MSGR_UA, 'Open this in Safari first.|Messenger'], [FB_ANDROID_UA, 'Open this in Chrome first.|Facebook']] as const) {
-          const c2 = await phone(ua); const p2 = await c2.newPage()
-          await p2.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
-          const h = flat(await p2.locator('[data-audit="invite-inapp"] h1').innerText({ timeout: 15_000 }).catch(() => ''))
-          const steps = flat(await p2.locator('[data-audit="invite-inapp-steps"]').innerText().catch(() => ''))
-          const [wh, wa] = want.split('|')
-          names.push(h === wh && steps.includes(`corner of ${wa}`) ? `${wa}: "${h}"` : `WRONG ${wa}: "${h}" · "${steps.slice(0, 60)}"`)
-          await c2.close()
-        }
-        const okText = /An account made inside this app’s browser is forgotten\./.test(lead.text) && /corner of Facebook/.test(lead.text)
-        record('62 (ruling 1): inside Facebook the invite page leads with "Open this in Safari first." — the first thing on the page, why in one sentence, the menu steps, a Copy link that copies this invite, no banner over it — and both buttons still work; Messenger is named, Android says Chrome',
-          open && lead.first && lead.above && lead.h1.length === 1 && lead.h1[0] === 'Open this in Safari first.' && okText && lead.banner === 0 && bannerElsewhere === 1 && lead.copyH >= 48 && copied && create === 'Create your account' && have === 'Sign in to Dryline' && createNext === `/invite/${t1}` && haveNext === `/invite/${t1}` && names.every(n => !n.startsWith('WRONG')),
-          `invite open ${open} · card first in main ${lead.first}, above the invitation ${lead.above} · h1 [${lead.h1.join(' | ')}] · banner on the invite ${lead.banner}, on the sign-in page ${bannerElsewhere} · copy ${lead.copyH}px, ${copied ? 'copied this invite' : `clipboard held "${clip.replace(t1, '<token>').slice(0, 60)}"`} · buttons → "${create}" / "${have}", invite carried ${createNext === `/invite/${t1}` && haveNext === `/invite/${t1}`} · ${names.join(' · ')}`)
-      }
-
-      // 62.2 — the same page in a plain browser: no such card.
-      {
-        const c = await phone(IPHONE_UA); const p = await c.newPage()
-        await p.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
-        const open = await p.locator('[data-audit="invite-open"]').waitFor({ timeout: 20_000 }).then(() => true).catch(() => false)
-        const card = await p.locator('[data-audit="invite-inapp"]').count()
-        const h1 = flat(await p.locator('h1').first().innerText().catch(() => ''))
-        await at320(p, 'invite page in Safari', '[data-audit="invite-open"]')
-        record('62 (ruling 1): in a plain browser the invite page has no "Open this in Safari" card', open && card === 0 && /invited you to SMOKE-FAST invite ranch\.$/.test(h1), `invite open ${open} · card ${card} · h1 "${h1}"`)
-        await c.close()
-      }
-
-      // 62.3 — a new person creates the account from the invite, on a phone:
-      // the three steps, not /home. Walked through the form, every tap counted.
-      const mc = await phone(IPHONE_UA)
-      const mp = await mc.newPage()
-      await mp.setViewportSize({ width: 390, height: 700 })
-      const seen: string[] = []
-      mp.on('framenavigated', f => { if (f === mp.mainFrame()) seen.push(new URL(f.url()).pathname.replace(/^\/invite\/.+/, '/invite/<token>')) })
-      let memberId = ''
-      {
-        await mp.goto(`/invite/${t1}`, { waitUntil: 'domcontentloaded' })
-        await mp.locator('[data-audit="invite-ctas"] a').first().click()                       // tap 1
-        await mp.waitForURL(u => u.pathname === '/signin', { timeout: 15_000 })
-        await mp.locator('input[type="email"]').fill(INVITE_EMAIL)                              // typed 1
-        await mp.locator('input[type="password"]').fill(`${randomUUID()}aA1!`)                  // typed 2
-        await mp.locator('[data-audit="signin-submit"]').click()                                // tap 2
-        const landed = await mp.waitForURL(u => u.pathname === '/on-this-phone', { timeout: 40_000 }).then(() => true).catch(() => false)
-        await mp.locator('[data-audit="on-this-phone"]').waitFor({ timeout: 15_000 }).catch(() => {})
-        const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-        memberId = (users?.users ?? []).find(u => u.email === INVITE_EMAIL)?.id ?? ''
-        const { count: joined } = memberId ? await admin.from('ranch_members').select('user_id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId) : { count: 0 }
-        const s = await mp.evaluate(`(function(){
-          var t = function(sel){ var e = document.querySelector(sel); return e ? (e.innerText || '').split(/\\s+/).join(' ').trim() : '' };
-          var nn = document.querySelector('[data-audit="phone-not-now"]'); var b = nn ? nn.getBoundingClientRect() : null;
-          return { h1: t('[data-audit="phone-ranch"]'), one: t('[data-audit="phone-step-1"]'), two: t('[data-audit="phone-step-2"]'), three: t('[data-audit="phone-step-3"]'), email: t('[data-audit="phone-email"]'), pictures: document.querySelectorAll('[data-audit="phone-pictures"] svg').length, notNow: nn ? (nn.innerText || '').trim() : '', notNowH: b ? Math.round(b.height) : 0, notNowBottom: b ? Math.round(b.bottom) : 0, tall: document.documentElement.scrollHeight, vh: window.innerHeight, wide: document.documentElement.scrollWidth, vw: window.innerWidth, bar: document.querySelectorAll('[data-audit="bottom-bar"], [data-audit="record-fab"], [data-audit="site-footer"]').length, sheet: document.querySelectorAll('[data-audit="install-nudge"]').length, quiet: (function(){ try { return !!JSON.parse(localStorage.getItem('dryline_install') || '{}').dismissedAt } catch (e) { return false } })() }
-        })()`) as { h1: string; one: string; two: string; three: string; email: string; pictures: number; notNow: string; notNowH: number; notNowBottom: number; tall: number; vh: number; wide: number; vw: number; bar: number; sheet: number; quiet: boolean }
-        const fits = s.tall <= s.vh && s.notNowBottom <= s.vh && s.wide <= s.vw + 1
-        await at320(mp, 'the three-step screen', '[data-audit="on-this-phone"]')
-        await mp.locator('[data-audit="phone-not-now"]').click().catch(() => {})                // tap 3
-        const home = await mp.waitForURL(u => u.pathname === '/today', { timeout: 30_000 }).then(() => true).catch(() => false)
-        record('62 (ruling 2): a new person who creates the account from the invite on a phone lands on three steps — "You\'re on <ranch>.", the two pictures, his own email, 390 × 700 with no scroll — and "Not now" reaches the ranch',
-          landed && (joined ?? 0) === 1 && s.h1 === `You’re on ${INVITE_RANCH}.` && /^1\. Put Dryline on your home screen\./.test(s.one) && s.pictures === 2 && s.two === '2. Open Dryline from the home screen.' && s.email === INVITE_EMAIL && /It will email you a code\.$/.test(s.three) && s.notNow === `Not now — open ${INVITE_RANCH} here` && s.notNowH >= 48 && fits && s.bar === 0 && s.sheet === 0 && s.quiet && home,
-          `went ${seen.filter((x, i) => x !== seen[i - 1]).join(' → ')} · member of the ranch ${joined ?? 0} · "${s.h1}" · pictures ${s.pictures} · step 3 "${s.three}" · "${s.notNow}" ${s.notNowH}px · page ${s.wide}×${s.tall} in ${s.vw}×${s.vh}${fits ? '' : ' — DOES NOT FIT'} · the ask marked made ${s.quiet} · Not now → ${home ? '/today' : new URL(mp.url()).pathname} · the walk to here: 3 screens, 3 taps, 2 things typed, no wait on mail`)
-      }
-
-      // 62.7 — a member who has recorded nothing sees the one line; after one
-      // saved record it is gone, gone after a reload, and gone on a phone that
-      // never saw it (the server's count, not this phone's memory).
-      const feedOnce = async (want: number) => {
-        await mp.locator('[data-audit="record-fab"], [data-audit="record-control"]').first().click().catch(() => {})
-        await mp.getByRole('button', { name: /^Feed hay/ }).click().catch(() => {})
-        await mp.getByLabel('Hay fed').fill('2').catch(() => {})
-        await mp.getByRole('button', { name: 'Record feeding', exact: true }).click().catch(() => {})
-        let n = 0
-        for (let i = 0; i < 60 && n < want; i++) {
-          n = (await admin.from('events').select('id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId).eq('type', 'hay_fed')).count ?? 0
-          if (n < want) await mp.waitForTimeout(500)
-        }
-        return n
-      }
-      {
-        await mp.locator('main [data-audit="morning-top"]').waitFor({ timeout: 25_000 }).catch(() => {})
-        const ranchHdr = flat(await mp.locator('[data-audit="header-ranch"]').first().innerText({ timeout: 15_000 }).catch(() => ''))
-        const before = flat(await mp.locator('[data-audit="first-record-line"]').innerText({ timeout: 15_000 }).catch(() => ''))
-        const lines = await mp.locator('[data-audit="first-record-line"]').count()
-        await at320(mp, 'Today with the one line', '[data-audit="first-record-line"]')
-        const fed = await feedOnce(1)
-        const after = await mp.locator('[data-audit="first-record-line"]').count()
-        await mp.reload({ waitUntil: 'domcontentloaded' })
-        await mp.locator('main [data-audit="morning-top"]').waitFor({ timeout: 25_000 }).catch(() => {})
-        await mp.waitForTimeout(1_500)
-        const reloaded = await mp.locator('[data-audit="first-record-line"]').count()
-        const other = await phone(IPHONE_UA); await other.addCookies(await mc.cookies()); const op = await other.newPage()
-        await op.goto('/today', { waitUntil: 'domcontentloaded' })
-        const otherTop = await op.locator('main [data-audit="morning-top"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
-        await op.waitForTimeout(1_500)
-        const elsewhere = await op.locator('[data-audit="first-record-line"]').count()
-        await other.close()
-        record('62 (ruling 4): a member who has recorded nothing sees one line at the top of Today; after his first saved record it is gone, gone after a reload, and gone on another phone',
-          ranchHdr === INVITE_RANCH && lines === 1 && before === 'Tap Record when something happens.' && fed === 1 && after === 0 && reloaded === 0 && otherTop && elsewhere === 0,
-          `Today of "${ranchHdr}" · line "${before}" (${lines}) · feedings of his on the ranch ${fed} · after the save ${after} · after a reload ${reloaded} · on another phone ${otherTop ? elsewhere : 'Today did not paint'}`)
-
-        // 62.5 — that screen was the install ask: a second save has earned the
-        // Block 48 sheet (saves 2) and it stays shut, because the ask is on record.
-        const fed2 = await feedOnce(2)
-        const nudge = await mp.locator('[data-audit="install-nudge"]').waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)
-        const mom = await mp.evaluate(`(function(){ try { return JSON.parse(localStorage.getItem('dryline_install') || '{}') } catch (e) { return {} } })()`) as { saves?: number; dismissedAt?: string | null }
-        record('62 (ruling 2): after the three steps the install sheet does not open on the next two saves — both counted, the ask already made',
-          fed2 === 2 && (mom.saves ?? 0) >= 2 && !!mom.dismissedAt && !nudge, `feedings ${fed2} · saves this phone counted ${mom.saves ?? 0} · ask on record ${!!mom.dismissedAt} · sheet ${nudge ? 'OPENED' : 'shut'}`)
-      }
-
-      // 62.4 — the same accept from the installed app, and from a desktop:
-      // straight to the ranch, never the three steps. A fresh invitation each
-      // time, the membership taken back first, the same signed-in person.
-      {
-        const straight = async (how: 'installed app' | 'desktop') => {
-          await admin.from('ranch_members').delete().eq('ranch_id', ranch2).eq('user_id', memberId)
-          const t = await newInvite()
-          const c = how === 'desktop'
-            ? await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
-            : await phone(IPHONE_UA)
-          await c.addCookies(await mc.cookies())
-          if (how === 'installed app') await c.addInitScript("Object.defineProperty(navigator,'standalone',{get:function(){return true}})")
-          const p = await c.newPage(); const went: string[] = []
-          p.on('framenavigated', f => { if (f === p.mainFrame()) went.push(new URL(f.url()).pathname.replace(/^\/invite\/.+/, '/invite/<token>')) })
-          await p.goto(`/invite/${t}`, { waitUntil: 'domcontentloaded' })
-          const home = await p.waitForURL(u => u.pathname === '/today', { timeout: 40_000 }).then(() => true).catch(() => false)
-          const { count } = await admin.from('ranch_members').select('user_id', { count: 'exact', head: true }).eq('ranch_id', ranch2).eq('user_id', memberId)
-          await c.close()
-          return { ok: home && (count ?? 0) === 1 && !went.includes('/on-this-phone'), said: `${how}: ${went.filter((x, i) => x !== went[i - 1]).join(' → ')} · member ${count ?? 0}` }
-        }
-        const a = await straight('installed app'), d = await straight('desktop')
-        record('62 (ruling 2): the same accept from the installed app, and from a desktop, goes straight to the ranch — never the three steps', a.ok && d.ok, `${a.said} · ${d.said}`)
-      }
-
-      // 62.6 — the installed app, signed out, explains itself on the sign-in
-      // page and offers the emailed code first, the password one tap under it.
-      {
-        const read = async (standalone: boolean) => {
-          const c = await phone(IPHONE_UA)
-          if (standalone) await c.addInitScript("Object.defineProperty(navigator,'standalone',{get:function(){return true}})")
-          const p = await c.newPage()
-          await p.goto('/signin', { waitUntil: 'domcontentloaded' })
-          await p.locator('main input[type="email"]').waitFor({ timeout: 20_000 }).catch(() => {})
-          if (standalone) await p.locator('[data-audit="signin-installed-line"]').waitFor({ timeout: 10_000 }).catch(() => {})
-          else await p.waitForTimeout(1_500)
-          const line = flat(await p.locator('[data-audit="signin-installed-line"]').innerText({ timeout: 1_000 }).catch(() => ''))
-          const heading = flat(await p.locator('main p.font-fraunces').first().innerText().catch(() => ''))
-          const submit = flat(await p.locator('main form button[type="submit"]').innerText().catch(() => ''))
-          const pw = await p.locator('main input[type="password"]').count()
-          const order = await p.evaluate(`(function(){ var l = document.querySelector('[data-audit="signin-installed-line"]'); var f = document.querySelector('main form'); return !!(l && f) && l.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1 })()`) as boolean
-          let pwAfter = pw
-          if (standalone) {
-            await at320(p, 'sign-in in the installed app', '[data-audit="signin-installed-line"]')
-            await p.getByRole('button', { name: /Use a password instead/ }).click().catch(() => {})
-            pwAfter = await p.locator('main input[type="password"]').count()
-          }
-          const path = new URL(p.url()).pathname
-          await c.close()
-          return { line, heading, submit, pw, pwAfter, order, path }
-        }
-        const inApp = await read(true), plain = await read(false)
-        record('62 (ruling 3): opened from the home screen and signed out, the sign-in page says "Sign in once on this phone. After that it stays signed in." above the form, offers the emailed code first and the password under it; in a browser the line is not there',
-          inApp.path === '/signin' && plain.path === '/signin' && inApp.heading === 'Sign in to Dryline' && inApp.line === 'Sign in once on this phone. After that it stays signed in.' && inApp.order && inApp.submit === 'Send code' && inApp.pw === 0 && inApp.pwAfter === 1 && plain.line === '' && plain.pw === 1 && plain.submit === 'Sign in',
-          `installed: "${inApp.line}" above the form ${inApp.order} · first button "${inApp.submit}" · password after one tap ${inApp.pwAfter} · browser: line "${plain.line}" · button "${plain.submit}"`)
-      }
-
-      // 62.8 — the owner can text the link. On a phone the People card carries
-      // "Text it", an sms: address whose body holds this invitation's link and
-      // the words; on a desktop it is not there. The card says once who must
-      // sign up. The invitation is taken back afterwards.
-      {
-        // Resend's own sink address: the invitation mail production sends goes nowhere and bounces nothing.
-        const TEXT_EMAIL = 'delivered@resend.dev'
-        const card = async (how: 'iphone' | 'android' | 'desktop') => {
-          await admin.from('invitations').delete().eq('invited_email', TEXT_EMAIL).eq('ranch_id', ranchId)
-          const c = how === 'desktop'
-            ? await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', extraHTTPHeaders: BYPASS ? { 'x-vercel-protection-bypass': BYPASS, 'x-vercel-set-bypass-cookie': 'true' } : {} })
-            : await phone(how === 'android' ? ANDROID_UA : IPHONE_UA)
-          await c.addCookies(await ctx.cookies())
-          const p = await c.newPage()
-          await p.goto('/account', { waitUntil: 'domcontentloaded' })
-          const form = await p.locator('[data-audit="invite-form"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
-          await p.getByLabel('Their email').fill(TEXT_EMAIL).catch(() => {})
-          await p.locator('[data-audit="invite-form"] button[type="submit"]').click().catch(() => {})
-          const sent = await p.locator('[data-audit="invite-sent"]').waitFor({ timeout: 25_000 }).then(() => true).catch(() => false)
-          const link = flat(await p.locator('[data-audit="invite-link"]').innerText().catch(() => ''))
-          const must = flat(await p.locator('[data-audit="invite-must"]').innerText().catch(() => ''))
-          const musts = await p.locator('[data-audit="invite-sent"]').evaluate((e, m) => ((e as HTMLElement).innerText.split(m).length - 1), TEXT_EMAIL).catch(() => -1)
-          const n = await p.locator('[data-audit="invite-text-it"]').count()
-          const href = n ? (await p.locator('[data-audit="invite-text-it"]').getAttribute('href')) ?? '' : ''
-          const box = n ? await p.locator('[data-audit="invite-text-it"]').boundingBox() : null
-          const word = n ? flat(await p.locator('[data-audit="invite-text-it"]').innerText()) : ''
-          if (how === 'iphone' && sent) await at320(p, 'the People card with a link on it', '[data-audit="invite-text-it"]')
-          await c.close()
-          const m = /^sms:([&?])body=(.*)$/.exec(href)
-          return { form, sent, link, must, musts, n, sep: m?.[1] ?? '', body: m ? decodeURIComponent(m[2]) : '', h: box ? Math.round(box.height) : 0, word }
-        }
-        const i = await card('iphone'), a = await card('android'), d = await card('desktop')
-        await admin.from('invitations').delete().eq('invited_email', TEXT_EMAIL).eq('ranch_id', ranchId)
-        const want = (c: { link: string }, b: string) => `${EMAIL} invited you to ${PREFIX} ranch on Dryline. Open this in ${b}: ${c.link}`
-        const linkOk = (l: string) => l.startsWith(`${new URL(BASE).origin}/invite/`) && l.length > new URL(BASE).origin.length + 30
-        record('62 (ruling 5): on a phone the People card has "Text it" — an sms: address whose body is the words and this invitation\'s link, Safari on an iPhone and Chrome on Android — and says once who must sign up; on a desktop there is no "Text it"',
-          i.form && i.sent && a.sent && d.sent && linkOk(i.link) && linkOk(a.link) && i.n === 1 && i.word === 'Text it' && i.h >= 48 && i.sep === '&' && i.body === want(i, 'Safari') && a.n === 1 && a.sep === '?' && a.body === want(a, 'Chrome') && d.n === 0 && i.must === `They must sign up with ${TEXT_EMAIL}.` && d.must === i.must && i.musts === 2,
-          `iPhone: ${i.sent ? `"${i.word}" ${i.h}px · sms:${i.sep}body · "${i.body.replace(/\/invite\/.*$/, '/invite/<token>')}" · body holds the link on the card ${i.body.endsWith(i.link) && linkOk(i.link)}` : `no link on the card (form ${i.form})`} · Android: ${a.n} · sms:${a.sep}body · names ${/Chrome/.test(a.body) ? 'Chrome' : 'NOT Chrome'} · desktop: "Text it" ${d.n} · "${i.must}" · the address is on the card ${i.musts} times (the heading and that line)`)
-      }
-
-      // 62.9 — 320 wide, every surface this block touched.
-      record('62: no sideways scroll at 320 on the invite page (inside Facebook and in Safari), the three-step screen, Today with the one line, the installed app\'s sign-in and the People card',
-        sideways.length === 0, sideways.length ? sideways.join(' · ') : 'six surfaces, each on screen when measured')
-      await mc.close()
-    } catch (e) {
-      record('62: the invite walkthrough ran to the end', false, e instanceof Error ? e.message.slice(0, 160) : String(e))
-    }
+    await inviteWalk()   // Block 62 — defined above so ONLY=62 can run it alone
 
     // 3 — a record saves and reaches Sent
     await page.goto('/today', { waitUntil: 'domcontentloaded' })
