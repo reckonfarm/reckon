@@ -116,6 +116,14 @@
 //      bunch's Calves line and Counts; no signal — the trail still shows and a
 //      tally says "Waiting for signal". The head never moves.
 //      (scripts/lib/count-trail-checks.ts; ONLY=68.)
+//  31  calving — pair out, and what is left (Block 72): on its own ranch,
+//      Heavies (Cows) with one pair-out standing, two bunches of pairs and
+//      yearlings — the sheet's "400 left in Heavies." as typed and its refusal
+//      at 320; the receipt's three lines; the bunch picked last time picked
+//      already; Undo puts both bunches back; the card's Calving line and
+//      Today's row; a plain move saved with no signal, both cards showing the
+//      new numbers; the copy's new rows and columns.
+//      (scripts/lib/pair-out-checks.ts; ONLY=72.)
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -133,6 +141,7 @@ import { FIRST_EMAIL, firstMinuteChecks } from './lib/first-minute-checks'
 import { SHIPPED_EMAIL, SHIPPED_MARK, shippedChecks } from './lib/shipped-checks'
 import { COPY_EMAIL, COPY_HAND_EMAIL, copyChecks } from './lib/ranch-copy-checks'
 import { COUNTS_EMAIL, countTrailChecks } from './lib/count-trail-checks'
+import { PAIR_OUT_EMAIL, pairOutChecks } from './lib/pair-out-checks'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -176,7 +185,7 @@ let userId = '', ranchId = '', lotId = ''
 
 async function sweep() {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL || u.email === COPY_EMAIL || u.email === COPY_HAND_EMAIL || u.email === COUNTS_EMAIL).map(u => u.id)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL || u.email === COPY_EMAIL || u.email === COPY_HAND_EMAIL || u.email === COUNTS_EMAIL || u.email === PAIR_OUT_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
     if (ids.length) await admin.from(t).delete().in(col, ids)
@@ -544,6 +553,7 @@ async function main() {
     if (process.env.ONLY === '56C') { await shippedChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '71') { await copyChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '68') { await countTrailChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
+    if (process.env.ONLY === '72') { await pairOutChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '62') { await inviteWalk(); throw new OnlyDone() }
 
     // 2 — every screen paints its own landmark, not just a 200
@@ -2861,6 +2871,9 @@ async function main() {
 
     // 30 — the count trail and the calf tally (Block 68)
     await countTrailChecks({ browser, BASE, BYPASS, admin, record, PREFIX })
+
+    // 31 — calving: pair out, and what is left (Block 72)
+    await pairOutChecks({ browser, BASE, BYPASS, admin, record, PREFIX })
   } catch (e) {
     if (e instanceof OnlyDone) console.log(`\nONLY=${process.env.ONLY} — sign-in and that one section; every other section was NOT run. A partial, not the fast tier.`)
     else record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))

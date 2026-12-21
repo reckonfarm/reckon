@@ -18,6 +18,7 @@ import { LOGIT_OPEN_EVENT } from '@/lib/logit-open'
 import { moveLine, movedWho, MOVE_NEEDS_BUNCH, type MovedBunch } from '@/lib/move-line'
 import { lotLabel, LOT_CLASSES, LOT_CLASS_LABELS, type Lot, type LotClass, bunchLabel, bunchDetail } from '@/lib/herd'
 import { splitBody, splitGroup, splitLabel, splitRefusal, defaultSplitClass, defaultSplitName } from '@/lib/cattle/split'
+import { heldHeads, isJoinBody, joinBody, joinKind, joinLine, leftLine, readJoinLast, writeJoinLast, JOIN_ACTION_WORDS } from '@/lib/cattle/join'
 import { discard, useOutbox } from '@/lib/outbox'
 import { warning } from '@/lib/brand-colors'
 import { todayKey as ranchToday } from '@/lib/jobs/format'
@@ -52,7 +53,10 @@ const LOTS_CACHE_KEY = 'dryline_bunches_v1'
 function readLotsCache(): Lot[] | null {
   try { const raw = localStorage.getItem(LOTS_CACHE_KEY); const v = raw ? JSON.parse(raw) as unknown : null; return Array.isArray(v) ? v as Lot[] : null } catch { return null }
 }
-function writeLotsCache(lots: Lot[]) { try { localStorage.setItem(LOTS_CACHE_KEY, JSON.stringify(lots)) } catch { /* private mode */ } }
+// Block 72: when that list was read, on this phone's clock — a move the ranch took after it is not in it yet.
+const LOTS_CACHE_AT_KEY = 'dryline_bunches_at_v1'
+function writeLotsCache(lots: Lot[], at?: number) { try { localStorage.setItem(LOTS_CACHE_KEY, JSON.stringify(lots)); if (at != null) localStorage.setItem(LOTS_CACHE_AT_KEY, String(at)) } catch { /* private mode */ } }
+function readLotsCacheAt(): number { try { return Number(localStorage.getItem(LOTS_CACHE_AT_KEY)) || 0 } catch { return 0 } }
 // A half-filled sheet survives an app switch (Block 2A): every keystroke is
 // mirrored here and the sheet reopens on it. Cleared on save or an explicit
 // Cancel/discard — never by an accident.
@@ -64,7 +68,8 @@ const DRAFT_KEY = 'manual_log_draft_v1'
 export { LOGIT_OPEN_EVENT }
 // Block 15: the sheet records every manual entry AND the preg check — the
 // chute is a sheet now, not a page, so it opens with no signal.
-export type SheetType = ManualEventType | 'preg_check' | 'split'
+// Block 72: 'join' — some head leave one bunch and join another (a pair-out, or a plain move).
+export type SheetType = ManualEventType | 'preg_check' | 'split' | 'join'
 export interface Draft {
   /** Session 3c: kept by Cancel — offered on the picker, never opened on the next Record by itself. */
   waiting?: boolean
@@ -85,6 +90,8 @@ export interface Draft {
   splitClass?: string
   // Block 19: how many head leave, on a split of its own.
   leaving?: string
+  // Block 72: the bunch they join — its id, or 'new' for a new bunch of pairs (named in splitName).
+  joinTo?: string
   // Block 60: a note's words (and a water check's short note), and the water's answer.
   note?: string
   water?: string
@@ -109,6 +116,11 @@ export function draftFromBody(body: Record<string, unknown>, outboxId: string): 
   const when = typeof body.ts === 'string' ? toLocalInput(new Date(body.ts)) : undefined
   // Block 19: a refused SPLIT opens with its numbers and its name still in it
   // — a refusal may not cost a person the typing (ruling 3).
+  // Block 72: a refused move between bunches opens with its number and its bunch still picked.
+  if (isJoinBody(body)) {
+    const g = (Array.isArray(body.results) ? body.results[0] : null) as { lot_id?: unknown; name?: unknown; head?: unknown } | null
+    return { type: 'join', lot: str(body.source_lot_id), leaving: num(g?.head), joinTo: str(g?.lot_id) ?? 'new', splitName: str(g?.name), when, outboxId }
+  }
   if (body.type === 'group_action' && body.action === 'split') {
     const g = (Array.isArray(body.results) ? body.results[0] : null) as { name?: unknown; class?: unknown; head?: unknown } | null
     return { type: 'split', lot: str(body.source_lot_id), leaving: num(g?.head), splitName: str(g?.name), splitClass: str(g?.class), when, outboxId }
@@ -174,6 +186,7 @@ type Place = { id: string; name: string; kind: string }
 const TILE_VERB: Record<SheetType, string> = {
   preg_check: 'Preg check',
   split: 'Split a bunch',
+  join: 'Move some to another bunch',   // Block 72: from a bunch's row or Today's calving row; never in the picker
   rain: 'Record rain',
   hay_fed: 'Feed hay',
   bales_stacked: 'Add bales to a stack',
@@ -190,6 +203,7 @@ const TILE_VERB: Record<SheetType, string> = {
 const SAVE_LABEL: Record<SheetType, string> = {
   preg_check: 'Record preg check',
   split: 'Record the split',
+  join: 'Record the move',
   rain: 'Record rain',
   hay_fed: 'Record feeding',
   bales_stacked: 'Add bales',
@@ -204,7 +218,7 @@ const SAVE_LABEL: Record<SheetType, string> = {
   calves_counted: 'Record calves',
 }
 // 6G: the entries that can name a bunch. Feed always could; a move and cattle work now can, optionally.
-const LOT_TYPES: readonly SheetType[] = ['hay_fed', 'cattle_moved', 'cattle_worked', 'cattle_counted', 'preg_check', 'split', 'calves_counted']
+const LOT_TYPES: readonly SheetType[] = ['hay_fed', 'cattle_moved', 'cattle_worked', 'cattle_counted', 'preg_check', 'split', 'join', 'calves_counted']
 // Block 68: the sheets that show (or feed) the count trail.
 const COUNT_TYPES: readonly SheetType[] = ['cattle_counted', 'calves_counted']
 
@@ -406,6 +420,7 @@ function describe(
     case 'bunch_seen': return `Seen ${lot ?? 'cattle'}${at}`   // Block 30 (never opened from the sheet; the label lives on the place sheet)
     case 'preg_check': return `Preg check · ${n} checked${lot ? ` · ${lot}` : ''}`
     case 'split': return `Split · ${n} head${lot ? ` from ${lot}` : ''}`
+    case 'join': return `Moved to a bunch · ${n} head${lot ? ` from ${lot}` : ''}`   // Block 72 (the sheet writes the full line itself: lib/cattle/join)
     case 'note': return `Note: ${what}`                 // Block 60: `what` carries the words
     case 'water_check': return `${waterLine(what)}${at}`   // … and here the state
     case 'feed_skipped': return `Skipped feeding${lot ? ` ${lot}` : ''}`   // Block 66 (never opened from the sheet)
@@ -427,6 +442,9 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   const [splitClass, setSplitClass] = useState<LotClass | ''>('')
   // Block 19: how many head leave on a split of its own.
   const [leaving, setLeaving] = useState('')
+  // Block 72: the bunch they join ('' not picked, 'new' a new bunch of pairs), and when the bunch list was read.
+  const [joinTo, setJoinTo] = useState('')
+  const [lotsAt, setLotsAt] = useState(0)
   // Block 15 (ruling 2): the refused record this sheet is fixing, if any.
   const [fixingId, setFixingId] = useState<string | null>(null)
   const [places, setPlaces] = useState<Place[]>([])
@@ -490,6 +508,12 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   const bunchMade = (made: Lot) => { setLots(prev => { const next = [...(prev ?? []), made]; writeLotsCache(next); return next }); setLot(made.id); setNewBunch(false); writeLastLot(made.id) }
 
   const hasDraft = useHasDraft()
+  // Block 72: head this phone's own moves have taken off a bunch and put on
+  // another, where the list above has not heard of them yet — still waiting, or
+  // sent after the list was read. So a second pair-out with no signal starts
+  // from what is really left.
+  const held = heldHeads(outboxItems, i => (i.syncedAt ?? 0) > lotsAt)
+  const headNow = (l: Lot) => Math.max(0, l.head_count + (held.get(l.id) ?? 0))
 
   // Session 3c (PK): Cancel keeps what was typed as a draft and says so in one
   // line, at the moment of cancelling, then gone; the next Record opens on it.
@@ -499,7 +523,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     setOpen(false); setType(null); setError(null)
     setN1(''); setWhat(''); setPlace(EMPTY_SLOT); setFromPlace(EMPTY_SLOT); setToPlace(EMPTY_SLOT); setWhen(''); setEditWhen(false); setAsOf(''); setHereId(null)
     setLots(null); setLot(''); setLotsError(false); setNote(''); setWater(''); setStock(EMPTY_SLOT); setUsualChange(false)
-    setPcChecked(''); setPcOpen(''); setSplit(true); setSplitName(''); setSplitClass(''); setFixingId(null); setNewBunch(false)
+    setPcChecked(''); setPcOpen(''); setSplit(true); setSplitName(''); setSplitClass(''); setFixingId(null); setNewBunch(false); setLeaving(''); setJoinTo('')
     setWorking(''); setCows(''); setHeifers(''); setSteers('')
     placeChosen.current = false
     if (!keepDraft) writeDraft(null)
@@ -517,7 +541,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     setToPlace(d.toPlace ? { id: d.toPlace, newName: null } : EMPTY_SLOT)
     setLot(d.lot ?? ''); setWhen(d.when ?? ''); setEditWhen(!!d.when); setAsOf(d.asOf ?? '')
     setPcChecked(d.checked ?? ''); setPcOpen(d.open ?? ''); setSplit(d.split ?? true); setSplitName(d.splitName ?? ''); setSplitClass((d.splitClass as LotClass | undefined) ?? '')
-    setLeaving(d.leaving ?? '')
+    setLeaving(d.leaving ?? ''); setJoinTo(d.joinTo ?? '')
     setNote(d.note ?? ''); setWater(isWaterState(d.water) ? d.water : '')
     setWorking(isWorking(d.working) ? d.working : ''); setCows(d.cows ?? ''); setHeifers(d.heifers ?? ''); setSteers(d.steers ?? '')
     setFixingId(d.outboxId ?? null)
@@ -563,11 +587,12 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       toPlace: toPlace.newName === null ? toPlace.id : undefined,
       lot, when: editWhen ? when : undefined, asOf,
       checked: pcChecked, open: pcOpen, split, splitName, splitClass: splitClass || undefined, leaving, outboxId: fixingId ?? undefined,
+      ...(type === 'join' ? { joinTo: joinTo || undefined } : {}),
       ...(PLAIN_TYPES.includes(type) ? { note, water: water || undefined } : {}),
       ...(usualChange ? { usualChange: true } : {}),
       ...(type === 'calves_counted' ? { working: working || undefined, cows, heifers, steers } : {}),
     })
-  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, fixingId, note, water, usualChange, working, cows, heifers, steers])
+  }, [open, type, n1, what, place, fromPlace, toPlace, lot, when, editWhen, asOf, pcChecked, pcOpen, split, splitName, splitClass, leaving, joinTo, fixingId, note, water, usualChange, working, cows, heifers, steers])
 
   // Block 68: the last few counts of each bunch. What the phone kept is shown
   // at once; the ranch is asked, and its answer replaces it and is kept. With
@@ -612,13 +637,14 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   useEffect(() => {
     if (!open || !type || !(LOT_TYPES.includes(type) || type === 'note') || lots !== null) return
     let cancelled = false
+    const asked = Date.now()
     fetch('/api/operation-profile')
       .then(r => (r.ok ? r.json() : null))
       .then((j: { profile?: { herd?: { lots?: Lot[] } } } | null) => {
         if (cancelled) return
         const list = Array.isArray(j?.profile?.herd?.lots) ? j!.profile!.herd!.lots! : []
-        setLots(list)
-        writeLotsCache(list)
+        setLots(list); setLotsAt(asked)
+        writeLotsCache(list, asked)
         const last = readLastLot()
         // A draft's lot that the list no longer names is left UNASSIGNED, never
         // swapped for the last-used lot (6A: a slow option load rewrites nothing
@@ -632,7 +658,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         // recorded against a bunch and sync later. No list ever seen → a real
         // error state, never a silent empty picker.
         const cached = readLotsCache()
-        if (cached && cached.length > 0) { setLots(cached); setLotsError(false) }
+        if (cached && cached.length > 0) { setLots(cached); setLotsAt(readLotsCacheAt()); setLotsError(false) }
         else { setLots([]); setLotsError(true) }
       })
     return () => { cancelled = true }
@@ -650,6 +676,17 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     const t = setTimeout(() => { if (!placeChosen.current) setPlace(prev => prev.id === pid ? prev : { id: pid, newName: null }) }, 0)
     return () => clearTimeout(t)
   }, [open, type, lot, lots, places])
+
+  // Block 72: the bunch this one's head went into last time is picked already —
+  // the second pair-out is the number and Save. Only while nothing is picked,
+  // and only a bunch the ranch still has.
+  useEffect(() => {
+    if (!open || type !== 'join' || joinTo || !lot || !lots) return
+    const last = readJoinLast(lot)
+    if (!last || last === lot || !lots.some(l => l.id === last)) return
+    const t = setTimeout(() => setJoinTo(prev => prev || last), 0)
+    return () => clearTimeout(t)
+  }, [open, type, lot, lots, joinTo])
 
   // Load places on open; the last-used place only applies if it still exists.
   useEffect(() => {
@@ -801,6 +838,29 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         const sbody = splitBody({ id, source, head, name, class: klass, ...(when ? { ts: new Date(when).toISOString() } : {}) })
         try { enqueue(sbody, splitLabel(source, head, name)) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); setBusy(false); return }
         writeLastLot(lot)
+        close()
+        return
+      }
+
+      // Block 72 — SOME HEAD JOIN ANOTHER BUNCH. A pair-out, or a plain move.
+      // It is 071's split with a bunch that already stands as where they go, so
+      // the arithmetic and every refusal are the database's; the one refusal
+      // said here first is more head than the bunch holds, in its own words.
+      if (type === 'join') {
+        const source = lots?.find(l => l.id === lot) ?? null
+        if (!source) { setError('Pick the bunch they are leaving.'); return }
+        if (leaving.trim() === '') { setError('Enter a number first.'); return }
+        const head = Math.floor(Number(leaving) || 0), has = headNow(source)
+        // The refusal is already on the sheet, under the number. Save does nothing.
+        if (splitRefusal(head, has)) return
+        const dest = joinTo && joinTo !== 'new' ? lots?.find(l => l.id === joinTo && l.id !== source.id) ?? null : null
+        const newName = (splitName.trim() || `${lotLabel(source)} pairs`).slice(0, 40)
+        if (!dest && joinTo !== 'new') { setError('Pick the bunch they are going into.'); return }
+        const id = fixingId ?? eventId.current ?? (eventId.current = newEventId())
+        const jbody = joinBody({ id, source: { ...source, head_count: has }, head, to: dest ?? { name: newName }, ...(when ? { ts: new Date(when).toISOString() } : {}) })
+        const label = joinLine({ kind: joinKind(source.class, dest ? dest.class : 'pairs'), head, from: lotLabel(source), to: dest ? lotLabel(dest) : newName, fromAfter: has - head })
+        try { enqueue(jbody, label) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); return }
+        if (dest) writeJoinLast(source.id, dest.id)
         close()
         return
       }
@@ -1148,6 +1208,62 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       )}
     </>)
   }
+  // Block 72 — PAIR OUT, or MOVE SOME TO ANOTHER BUNCH. One sheet: how many,
+  // into which bunch, when. Out of a bunch of cows it is a pair-out and the
+  // bunches of pairs come first; the bunch picked last time from this one is
+  // picked already. What is left is shown as the number is typed.
+  if (type === 'join') {
+    const source = lots?.find(l => l.id === lot) ?? null
+    const has = source ? headNow(source) : 0
+    const fromCows = source?.class === 'cows'
+    const others = (lots ?? []).filter(l => l.id !== lot)
+    const offered = fromCows ? [...others.filter(l => l.class === 'pairs'), ...others.filter(l => l.class !== 'pairs')] : others
+    const dest = joinTo && joinTo !== 'new' ? others.find(l => l.id === joinTo) ?? null : null
+    const pairs = fromCows && (joinTo === 'new' || !dest || dest.class === 'pairs')
+    const head = Math.floor(Number(leaving) || 0)
+    const refusal = source && leaving.trim() !== '' ? splitRefusal(head, has) : null
+    const chip = (on: boolean) => `min-h-[48px] rounded-full px-4 text-left font-dm-sans text-[16px] font-semibold ${on ? 'bg-forest-green text-white' : 'border border-forest-green/25 text-forest-green'}`
+    fields = (<>
+      {lots === null ? (
+        <p className="font-dm-sans text-[16px] text-secondary-ink" data-audit="lots-loading">Loading bunches…</p>
+      ) : !source ? (
+        <div>
+          <p className="font-dm-sans text-[16px] font-medium text-ink" id="join-from-label">Out of which bunch?</p>
+          <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-labelledby="join-from-label" data-audit="join-from">
+            {lots.map(l => (
+              <button key={l.id} type="button" role="radio" aria-checked={false} onClick={() => { setLot(l.id); setJoinTo('') }} disabled={busy} className={chip(false)} data-audit="join-from-option" data-lot={l.id}>
+                {lotLabel(l)} <span className="font-normal opacity-80">· {bunchDetail({ ...l, head_count: headNow(l) })}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (<>
+        <KeysField label={pairs ? 'How many pairs?' : 'How many?'} value={leaving} onChange={setLeaving} audit="join-head" disabled={busy} />
+        {refusal
+          ? <p className="font-dm-sans text-[17px] font-semibold text-warning" role="alert" data-audit="join-refusal">{refusal}</p>
+          : head > 0 && <p className="font-dm-sans text-[17px] font-semibold text-ink" data-audit="join-left">{leftLine(has - head, lotLabel(source))}</p>}
+        <div>
+          <p className="font-dm-sans text-[16px] font-medium text-ink" id="join-to-label">Into which bunch?</p>
+          <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-labelledby="join-to-label" data-audit="join-to">
+            {offered.map(l => (
+              <button key={l.id} type="button" role="radio" aria-checked={joinTo === l.id} onClick={() => setJoinTo(l.id)} disabled={busy} className={chip(joinTo === l.id)} data-audit="join-to-option" data-lot={l.id}>
+                {lotLabel(l)} <span className="font-normal opacity-80">· {bunchDetail({ ...l, head_count: headNow(l) })}</span>
+              </button>
+            ))}
+            {fromCows && (
+              <button type="button" role="radio" aria-checked={joinTo === 'new'} onClick={() => setJoinTo('new')} disabled={busy}
+                className={`min-h-[48px] rounded-full px-4 font-dm-sans text-[16px] font-semibold ${joinTo === 'new' ? 'bg-forest-green text-white' : 'border border-dashed border-forest-green/40 text-forest-green'}`} data-audit="join-to-new">+ New bunch of pairs</button>
+            )}
+          </div>
+          {joinTo === 'new' && (
+            <label className="mt-3 block font-dm-sans text-[16px] font-medium text-ink" htmlFor="join-new-name">Name
+              <input id="join-new-name" value={splitName || `${lotLabel(source)} pairs`} onChange={e => setSplitName(e.target.value.slice(0, 40))} maxLength={40} className="mt-1 block w-full min-h-[48px] rounded-lg border border-control-border bg-surface px-3 font-dm-sans text-[17px] text-ink" data-audit="join-new-name" />
+            </label>
+          )}
+        </div>
+      </>)}
+    </>)
+  }
   // Block 15 — THE CHUTE, in the sheet. Bunch, checked, bred, open by thumb;
   // the split on by default with its name and class shown and changeable.
   if (type === 'preg_check') {
@@ -1266,7 +1382,13 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {placeField()}
   </>)
 
-  const typed = !!type && (n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '' || water !== '' || cows !== '' || heifers !== '' || steers !== '')
+  // Block 72: out of cows, into pairs (or nothing picked yet), the sheet is a pair-out and says so.
+  const joinPairs = type === 'join' && (() => {
+    const src = lots?.find(l => l.id === lot)
+    const dst = joinTo && joinTo !== 'new' ? lots?.find(l => l.id === joinTo) : null
+    return src?.class === 'cows' && (joinTo === 'new' || !dst || dst.class === 'pairs')
+  })()
+  const typed = !!type && ((type === 'join' && leaving.trim() !== '') || n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '' || water !== '' || cows !== '' || heifers !== '' || steers !== '')
   return (
     <>
       {launcher && (
@@ -1297,7 +1419,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       {sheet && open && (
         <BottomSheet open onClose={() => close()} label="Record work" z={60} panelAudit="record-sheet" panelRef={dialogRef}>
             <div className="flex items-center justify-between">
-              <Heading level={3} visual={5}>{type ? TILE_VERB[type] : 'Record work'}</Heading>
+              <Heading level={3} visual={5}>{type ? (joinPairs ? JOIN_ACTION_WORDS.pair_out : TILE_VERB[type]) : 'Record work'}</Heading>
               {/* Block 26c: no Close — the pull-down and the dim are the close. Back stays: it is a different act. */}
               {type && (
                 <button type="button" onClick={() => { eventId.current = null; setType(null); setError(null); setNewBunch(false) }} className="min-h-[48px] px-2 font-dm-sans text-[16px] font-semibold text-ink hover:text-forest-green">
@@ -1406,7 +1528,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
                 {/* Block 15 (ruling 6): Save at the bottom, full width, thumb height, saying what it does. */}
                 <div className="sticky bottom-0 -mx-5 -mb-5 border-t border-rule bg-white px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] pt-3">
                   <Button type="submit" disabled={busy || (LOT_TYPES.includes(type) && lots === null)} className="w-full min-h-[60px] text-[18px]" data-audit="record-save">
-                    {busy ? 'Saving…' : LOT_TYPES.includes(type) && lots === null ? 'Loading bunches…' : SAVE_LABEL[type]}
+                    {busy ? 'Saving…' : LOT_TYPES.includes(type) && lots === null ? 'Loading bunches…' : joinPairs ? 'Record the pair-out' : SAVE_LABEL[type]}
                   </Button>
                 </div>
               </form>

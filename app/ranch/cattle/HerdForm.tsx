@@ -25,7 +25,7 @@ import { Segmented } from '@/app/components/ui/Segmented'
 import Counter from '@/app/components/ui/Counter'
 import Link from 'next/link'
 import type { LastWork, BunchWhere } from '@/lib/ranch-summary'
-import { enqueue, newEventId } from '@/lib/outbox'
+import { enqueue, newEventId, useOutbox } from '@/lib/outbox'
 import { isSignInRequired, requireSignIn } from '@/lib/sign-in-sheet'
 import { moveLine, NO_PLACE_RECORDED } from '@/lib/move-line'
 import RowActions from '@/app/components/RowActions'
@@ -34,6 +34,7 @@ import { UNDO_HOLD_MS } from '@/app/dashboard/components/RepeatLastCard'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
 import { navigateTo } from '@/lib/standalone-nav'
 import { deleteWithUndo, callDelete, restoreFromTrash, showNotice } from '@/lib/undo'
+import { calvingLine, heldHeads, JOIN_ACTION_WORDS } from '@/lib/cattle/join'
 import { calvesAtSideLine, countsRow, latestTallyThisYear, shortOrOver, TALLY_CLASSES, type CountEntry } from '@/lib/cattle/counts'
 
 // Capture-first herd entry. The fast path is class → head → weight (+ lb/cwt); those four
@@ -91,7 +92,7 @@ function agoLabel(iso: string): string {
 // Block 68: the Counts list opens ten at a time.
 const COUNTS_STEP = 10
 
-export default function HerdForm({ initialLots, lastWork = {}, where = {}, counts = {}, purposeSupported = false, followed = [] }: { followed?: string[]; initialLots?: Lot[]; lastWork?: Record<string, LastWork>; where?: Record<string, BunchWhere>; counts?: Record<string, CountEntry[]>; purposeSupported?: boolean } = {}) {
+export default function HerdForm({ initialLots, lastWork = {}, where = {}, counts = {}, calving = {}, asOf = '', purposeSupported = false, followed = [] }: { followed?: string[]; initialLots?: Lot[]; /** Block 72: this year's standing pair-outs, by the bunch they left. */ calving?: Record<string, { total: number; since: string }>; /** When the page read the bunches, on the ranch's clock. */ asOf?: string; lastWork?: Record<string, LastWork>; where?: Record<string, BunchWhere>; counts?: Record<string, CountEntry[]>; purposeSupported?: boolean } = {}) {
   const router = useRouter()
   const [lots, setLots] = useState<Lot[]>(initialLots ?? [])
   // Block 40: the bunches Markets prices. Following one from its row is a
@@ -498,7 +499,14 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, count
     )
   }
 
-  function renderRow(lot: Lot) {
+  // Block 72: head this phone's own moves between bunches have taken off one and
+  // put on another, where the page has not heard of them yet — still waiting for
+  // signal, or taken by the ranch after the page was read. Both cards read right
+  // with no signal; the page's own numbers take over the moment it is read again.
+  const held = heldHeads(useOutbox(), i => !!asOf && !!i.ingestedAt && i.ingestedAt > asOf)
+  function renderRow(stored: Lot) {
+    const lot = held.get(stored.id) ? { ...stored, head_count: Math.max(0, stored.head_count + (held.get(stored.id) ?? 0)) } : stored
+    const paired = calving[lot.id]
     const work = lastWork[lot.id]
     // Block 68: this bunch's standing counts and calf tallies, newest first, and the latest tally of this year.
     const lotCounts = counts[lot.id] ?? []
@@ -525,6 +533,8 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, count
           { label: 'Split', onSelect: () => openLogIt({ type: 'split', lot: lot.id }) },
           // Block 68: the calf tally is recorded FROM a bunch of pairs — or of cows, for an outfit that never renamed them.
           ...(TALLY_CLASSES.includes(lot.class) ? [{ label: 'Calves counted', onSelect: () => openLogIt({ type: 'calves_counted', lot: lot.id }) }] : []),
+          // Block 72: some head leave this bunch and join another. Out of a bunch of cows that is a pair-out.
+          ...(lots.length > 1 || lot.class === 'cows' ? [{ label: JOIN_ACTION_WORDS[lot.class === 'cows' ? 'pair_out' : 'move'], onSelect: () => openLogIt({ type: 'join', lot: lot.id }) }] : []),
         ],
         del: { onSelect: () => removeLot(lot) },
       }}>
@@ -555,6 +565,8 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, count
             )}
             {/* Block 68: the calves at side, from the latest tally of this year. No tally this year, no line — never "0 calves". */}
             {calves && <p className="mt-1 font-dm-sans text-[15px] text-ink" data-audit="lot-calves">{calvesAtSideLine(calves)}</p>}
+            {/* Block 72: while the bunch has a standing pair-out this year — what has gone out, since when, and what is left. */}
+            {paired && <p className="mt-1 font-dm-sans text-[15px] text-ink" data-audit="lot-calving">{calvingLine(paired, lot.head_count)}</p>}
             {/* Block 14: the last count, one line, short or over — and the
                 one button when it differs. A count never changed this number;
                 this button does, through the same save as any edit. */}

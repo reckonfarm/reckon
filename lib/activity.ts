@@ -7,6 +7,7 @@ import { getRanchLotsIncludingRetired } from './herd-lots'
 import { lotLabel, type Lot } from './herd'
 import { MANUAL_EVENT_TYPES, MANUAL_EVENT_LABELS, isManualEventType, waterLine } from './manual-log'
 import { GROUP_ACTION_LABELS, GROUP_ACTION_TYPE, isGroupAction } from './cattle/kinds'
+import { joinLine, moveOf } from './cattle/join'
 import { fmtDay, fmtTime, plural, dayKey, todayKey, RANCH_TZ } from './jobs/format'
 import { live } from './ledger-effective'
 import { liveOnly } from './trash'
@@ -161,6 +162,9 @@ function describeBody(r: ActivityRow, names: Names): string {
       // Block 19: a split counted nothing — nobody stood at a chute. It says
       // which bunch split, who left, and how many stayed.
       if (action === 'split') {
+        // Block 72: head that joined a bunch already standing is a pair-out or a move to a bunch, in its own one line.
+        const joined = moveOf(r, id => names.bunch(id))
+        if (joined) return joinLine({ ...joined, from: names.lot(joined.fromId) ?? joined.from, to: names.lot(joined.toId) ?? joined.to })
         const stayed = num(p.stayed)
         return `Split${from ? ` ${from}` : ''}${moved ? ` · ${moved}` : ''}${stayed == null ? '' : ` · ${stayed.toLocaleString()} stay`}`
       }
@@ -189,7 +193,10 @@ export function quantityOf(r: ActivityRow): string | null {
 // ── Names for a set of rows ───────────────────────────────────────────────────
 async function namesFor(supabase: SupabaseClient, userId: string, rows: ActivityRow[]): Promise<Names> {
   const placeIds = new Set<string>(); const userIds = new Set<string>(); const lotIds = new Set<string>()
-  for (const r of rows) { userIds.add(r.user_id); for (const k of ['place_id', 'from_place_id', 'to_place_id', 'stock_place_id']) { const v = str(r.payload[k]); if (v) placeIds.add(v) }; const l = str(r.payload.herd_lot_id); if (l) lotIds.add(l) }   // stock_place_id: the stack hay was taken from (6E)
+  for (const r of rows) { userIds.add(r.user_id); for (const k of ['place_id', 'from_place_id', 'to_place_id', 'stock_place_id']) { const v = str(r.payload[k]); if (v) placeIds.add(v) }; const l = str(r.payload.herd_lot_id); if (l) lotIds.add(l)
+    // Block 72: a working's two bunches, so a move into a bunch since deleted still names it.
+    if (r.type === GROUP_ACTION_TYPE) { const s = str(r.payload.source_lot_id); if (s) lotIds.add(s); for (const g of (Array.isArray(r.payload.results) ? r.payload.results : []) as { lot_id?: unknown }[]) { const d = str(g.lot_id); if (d) lotIds.add(d) } }
+  }   // stock_place_id: the stack hay was taken from (6E)
   // Block 13: NEVER ORPHAN AN EVENT. A place or bunch in the trash still names
   // itself on every entry that pointed at it — read without the live filter,
   // and say "gone" beside the name rather than dropping it to a blank.
