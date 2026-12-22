@@ -3290,10 +3290,11 @@ async function main() {
       const yardsAre = liveIds.filter(r => ['yard', 'stackyard', 'stack'].includes(r.kind)).length
       await page.locator('[data-audit="place-group-open"][data-group="yards"]').click({ timeout: 10_000 }).catch(() => {})
       const yardRows = await page.locator('[data-audit="place-rows"][data-group="yards"] [data-audit="place-row"]').evaluateAll(els => els.map(e => (e.textContent ?? '').replace(/\s+/g, ' ').trim()))
-      const onlyNameAndAcres = yardRows.every(t => !/Last recorded|inside|·/.test(t))
+      // Block 75 (PK, D5/D6): the kind's word stands beside the name, with its swatch. That, the acres, and nothing else.
+      const onlyNameAndAcres = yardRows.every(t => !/Last recorded|inside/.test(t) && /^[^·]+ · (Stackyard|Stack|Yard)( ?[\d.,]+ acres?)?$/i.test(t))
       const seenOnce = liveIds.every(r => true)   // each place sits in exactly one group by construction of the kinds
       const prompts = await page.locator('main').evaluate(el => (el.textContent ?? '').match(/pin one|Open one to|Pick how to|Where things happen/g)?.length ?? 0)
-      record('43: places are four counts you tap open — pastures, fields, yards, points — a tap opens names and acres and nothing else, and no sentence explains the page',
+      record('43: places are four counts you tap open — pastures, fields, yards, points — a tap opens names, each with its kind, and acres and nothing else, and no sentence explains the page',
         groupsOn.length >= 1 && yardsSaid === yardsAre && yardRows.length === yardsAre && onlyNameAndAcres && seenOnce && prompts === 0,
         `groups [${groupsOn.join(', ')}] · yards said ${yardsSaid} are ${yardsAre} · open rows ${yardRows.length} [${yardRows.slice(0, 3).join(' | ')}] · prompts ${prompts}`)
 
@@ -3780,11 +3781,11 @@ async function main() {
       await page.waitForTimeout(2500)
       const tilesShown = await page.locator('[data-audit="ranch-map"] img.leaflet-tile-loaded').count()
       await frame(p26.id)
-      const paintOff = await outline(swatch, ring26)
+      const paintOff = await outline(PASTURE, ring26)
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${p26.id}"]`).evaluate(el => (el as HTMLButtonElement).click()).catch(() => {})
       const tapOff = await sheet.waitFor({ timeout: 8_000 }).then(() => true).catch(() => false)
       record('26 (ruling 4): with every tile refused, Ranch still paints, the polygons still draw on plain ground, and a tap still opens the place',
-        ledgersUp && tilesShown === 0 && paintOff.edges >= 4 && paintOff.hit / paintOff.edges >= 0.6 && tapOff, `Ranch ${ledgersUp} · tiles ${tilesShown} · edge ${paintOff.hit} of ${paintOff.edges} in the bunch's colour · tap ${tapOff}`)
+        ledgersUp && tilesShown === 0 && paintOff.edges >= 4 && paintOff.hit / paintOff.edges >= 0.6 && tapOff, `Ranch ${ledgersUp} · tiles ${tilesShown} · edge ${paintOff.hit} of ${paintOff.edges} in the pasture colour · tap ${tapOff}`)
       await page.unroute(/ibasemaps-api\.arcgis\.com|static-map-tiles-api\.arcgis\.com/)
 
       // ── Block 29: "N changes" steps the map through what B recorded ───────────
