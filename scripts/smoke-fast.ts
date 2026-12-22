@@ -131,6 +131,9 @@
 //      number outside lib/layers.ts; the calving row below the feeding row; the
 //      ranch map's colours, Key, names and stack marker. Prints a table.
 //      (scripts/lib/layer-sweep-checks.ts; ONLY=75.)
+//  33. THE OUTBOX TIMER: a wake never pushes a send back, never early, never
+//      twice, no spin without signal. (scripts/lib/outbox-timer-checks.ts;
+//      ONLY=outbox.)
 //
 // Its own account and ranch, swept by scripts/teardown-fixtures.ts like every
 // other fixture: smoke-fast@dryline.farm, SMOKE-FAST ranch.
@@ -150,6 +153,7 @@ import { COPY_EMAIL, COPY_HAND_EMAIL, copyChecks } from './lib/ranch-copy-checks
 import { COUNTS_EMAIL, countTrailChecks } from './lib/count-trail-checks'
 import { PAIR_OUT_EMAIL, pairOutChecks } from './lib/pair-out-checks'
 import { LAYERS_EMAIL, layerSweepChecks } from './lib/layer-sweep-checks'
+import { OUTBOX_EMAIL, outboxTimerChecks } from './lib/outbox-timer-checks'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -191,18 +195,39 @@ const PUSHED = `${BASE} is production, which ignores what a check pushes (by des
 
 let userId = '', ranchId = '', lotId = ''
 
-async function sweep() {
-  const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
-  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL || u.email === COPY_EMAIL || u.email === COPY_HAND_EMAIL || u.email === COUNTS_EMAIL || u.email === PAIR_OUT_EMAIL || u.email === LAYERS_EMAIL).map(u => u.id)
+// What a sweep could not delete, and why, in the database's own words. It ignored every error once, and
+// nine empty test ranches stood on production without a word said. The LAST sweep's list is on the summary line.
+let leftBehind: string[] = []
+const why = (e: { message?: string; code?: string; details?: string | null } | null) => e ? [e.message, e.details, e.code].filter(Boolean).join(' · ') || 'the database gave an error with no words' : 'the database gave no error, and it still stands'
+
+async function sweep(when: string) {
+  leftBehind = []
+  const { data: users, error: usersErr } = await admin.auth.admin.listUsers({ perPage: 1000 })
+  if (usersErr) leftBehind.push(`the test accounts and everything they made — the account list could not be read: ${why(usersErr)}`)
+  const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL || u.email === COPY_EMAIL || u.email === COPY_HAND_EMAIL || u.email === COUNTS_EMAIL || u.email === PAIR_OUT_EMAIL || u.email === LAYERS_EMAIL || u.email === OUTBOX_EMAIL).map(u => u.id)
   for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
     const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
-    if (ids.length) await admin.from(t).delete().in(col, ids)
+    if (!ids.length) continue
+    const { error } = await admin.from(t).delete().in(col, ids)
+    if (error) leftBehind.push(`${t} made by the ${ids.length} test accounts — ${why(error)}`)
   }
-  const { data: ranches } = await admin.from('ranches').select('id, name')
+  const { data: ranches, error: ranchesErr } = await admin.from('ranches').select('id, name')
+  if (ranchesErr) leftBehind.push(`the ${PREFIX} ranches — the list could not be read: ${why(ranchesErr)}`)
   const junk = ((ranches ?? []) as { id: string; name: string }[]).filter(r => r.name.startsWith(PREFIX)).map(r => r.id)
-  if (junk.length) await admin.from('ranches').delete().in('id', junk)
-  for (const id of ids) await admin.auth.admin.deleteUser(id)
-  await admin.from('feedback').delete().eq('url', SHIPPED_MARK)   // Block 56C: a crashed run's shipped-message rows (made directly, never real mail)
+  if (junk.length) {
+    const { error } = await admin.from('ranches').delete().in('id', junk)
+    // Read back: which of them still stand is the answer, whatever the delete said.
+    const { data: still, error: stillErr } = await admin.from('ranches').select('id, name').in('id', junk)
+    for (const r of (still ?? []) as { id: string; name: string }[]) leftBehind.push(`ranch "${r.name}" (${r.id}) — ${why(error)}`)
+    if (stillErr) leftBehind.push(`${junk.length} ranches, not known to be gone — ${error ? `the delete: ${why(error)}; ` : ''}reading them back: ${why(stillErr)}`)
+  }
+  for (const id of ids) {
+    const { error } = await admin.auth.admin.deleteUser(id)
+    if (error) leftBehind.push(`account ${(users?.users ?? []).find(u => u.id === id)?.email ?? id} — ${why(error)}`)
+  }
+  const { error: fbErr } = await admin.from('feedback').delete().eq('url', SHIPPED_MARK)   // Block 56C: a crashed run's shipped-message rows (made directly, never real mail)
+  if (fbErr) leftBehind.push(`a crashed run's shipped-message rows — ${why(fbErr)}`)
+  if (leftBehind.length) console.log(`\nNOT CLEANED UP (${when}) — ${leftBehind.length}:\n${leftBehind.map(l => `  · ${l}`).join('\n')}\n`)
 }
 
 async function seed() {
@@ -235,7 +260,7 @@ async function hold(page: Page, sel: string): Promise<boolean> {
 async function main() {
   const t0 = Date.now()
   console.log(`\nDryline — fast tier  (${BASE})\n`)
-  await sweep()
+  await sweep('before the run')
   await seed()
   const browser = await chromium.launch()
   const ctx = await browser.newContext({
@@ -563,6 +588,7 @@ async function main() {
     if (process.env.ONLY === '68') { await countTrailChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '72') { await pairOutChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '75') { await layerSweepChecks({ browser, BASE, BYPASS, admin, record, gap, PREFIX }); throw new OnlyDone() }
+    if (process.env.ONLY === 'outbox') { await outboxTimerChecks({ browser, BASE, BYPASS, admin, record, PREFIX }); throw new OnlyDone() }
     if (process.env.ONLY === '62') { await inviteWalk(); throw new OnlyDone() }
 
     // 2 — every screen paints its own landmark, not just a 200
@@ -2886,17 +2912,20 @@ async function main() {
 
     // 32 — nothing covers anything, and the map in colour (Block 75)
     await layerSweepChecks({ browser, BASE, BYPASS, admin, record, gap, PREFIX })
+
+    // 33 — the outbox timer: a wake never pushes a send back
+    await outboxTimerChecks({ browser, BASE, BYPASS, admin, record, PREFIX })
   } catch (e) {
     if (e instanceof OnlyDone) console.log(`\nONLY=${process.env.ONLY} — sign-in and that one section; every other section was NOT run. A partial, not the fast tier.`)
     else record('the fast tier ran to the end', false, e instanceof Error ? e.message.slice(0, 120) : String(e))
   } finally {
     await browser.close().catch(() => {})
-    await sweep()
+    await sweep('after the run')
   }
 
   const fails = results.filter(r => !r.ok).length
   if (namedGaps.length) console.log(`\nGAPS — named, not run on this BASE:\n${namedGaps.map(g => `  · ${g.name.slice(0, 110)}`).join('\n')}`)
-  console.log(`\n${results.length - fails} PASS · ${fails} FAIL · ${namedGaps.length} GAP${fails ? '  — BLOCKED' : ''}  ·  ${Math.round((Date.now() - t0) / 1000)}s  —  ${suiteIdentity()}\n`)
+  console.log(`\n${results.length - fails} PASS · ${fails} FAIL · ${namedGaps.length} GAP${fails ? '  — BLOCKED' : ''}${leftBehind.length ? `  ·  ${leftBehind.length} NOT CLEANED UP (named above)` : ''}  ·  ${Math.round((Date.now() - t0) / 1000)}s  —  ${suiteIdentity()}\n`)
   process.exit(fails ? 1 : 0)
 }
 
