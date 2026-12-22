@@ -1,7 +1,6 @@
 'use client'
 
 import { LAYER } from '@/lib/layers'
-import { useWaitingLineShowing } from './WaitingLine'
 import { usePathname } from 'next/navigation'
 import { useRecordAvailable, useRecordSheetOpen } from '@/lib/record-sheet-state'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
@@ -15,6 +14,8 @@ import { useSession } from '@/lib/sign-in-sheet'
 // Two things make that true with a pill on the page:
 //   · the phone body reserves room for the bar AND the pill zone above it
 //     (globals.css), so anything on a page can always be scrolled clear;
+//     Block 75: when a receipt or the waiting line is in the slot above the bar,
+//     the pill stands above it (--slot, lib/bottom-slot);
 //   · the overlap check in the daily loop iterates every fixed element and
 //     asks the browser what is on top at the centre of every control beneath
 //     it — on ten screens at 390 and 320. The pill is tested the moment it
@@ -43,10 +44,6 @@ export default function RecordFab() {
   // Block 49 (R1): a signed-out visitor sees the same Record — the tap opens
   // the sign-in sheet (openLogIt asks first), never a button that does nothing.
   const signedOut = useSession() === 'out'
-  // Block 75: the waiting line was drawn over this pill for as long as anything
-  // was waiting — out of signal, all day. The line keeps its place; the pill
-  // stands above it.
-  const lifted = useWaitingLineShowing()
   if ((!available && !signedOut) || sheetOpen || undoShowing) return null
   if (pathname === '/' || HIDDEN_ON.some(p => pathname.startsWith(p))) return null
   return (
@@ -56,7 +53,7 @@ export default function RecordFab() {
       aria-label="Record work"
       data-audit="record-fab"
       className="fixed right-4 flex h-14 items-center gap-2 rounded-full bg-forest-green pl-4 pr-5 font-dm-sans text-[17px] font-semibold text-cream shadow-lg ring-4 ring-cream md:hidden"
-      style={{ zIndex: LAYER.recordPill, bottom: `calc(env(safe-area-inset-bottom, 0px) + ${lifted ? 120 : 72}px)` }}
+      style={{ zIndex: LAYER.recordPill, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px + var(--slot, 0px))' }}
     >
       <svg aria-hidden width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
       Record

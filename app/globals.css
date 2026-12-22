@@ -158,12 +158,7 @@
    BottomTabBar's height and RecordFab's bottom offset must move with this. */
 @media (max-width: 767px) {
   body {
-    padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px));
-  }
-  /* Block 75: while something waits for signal the pill stands above that line, so
-     the last thing on the page needs that much more room to scroll clear. */
-  body:has([data-audit="waiting-layer"]) {
-    padding-bottom: calc(180px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(128px + var(--slot, 0px) + env(safe-area-inset-bottom, 0px));   /* --slot: Block 75, lib/bottom-slot */
   }
 }
 

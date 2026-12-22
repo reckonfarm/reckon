@@ -170,7 +170,7 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
               ~{result.miles} mi · {saleScope(result)}{old && <span data-audit="morning-sale-read"> · {old}</span>}{' · '}
               <a href={reportUrl(result.slugId)} target="_blank" rel="noopener noreferrer"
                 aria-label={`USDA AMS report ${result.slugId} — opens in a new tab`}
-                className="-my-3 inline-flex min-h-[48px] items-center font-semibold text-forest-green underline underline-offset-2" data-audit="report-link">
+                className="relative -my-3 inline-flex min-h-[48px] items-center font-semibold text-forest-green underline underline-offset-2" data-audit="report-link">
                 Report ↗
               </a>
             </p>

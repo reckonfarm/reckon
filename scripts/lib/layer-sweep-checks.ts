@@ -43,9 +43,10 @@ const KEYS_PX = 300
 
 // Runs in the page. Returns { n, faults[] } for what is on top now.
 const PROBE = String.raw`(function(kb, onlySheet){
+  document.querySelectorAll('vercel-live-feedback, nextjs-portal').forEach(function(t){ t.style.display = 'none' });   // the host's own tools, on a preview only
   var W = innerWidth, H = innerHeight - kb, faults = [], n = 0;
   var shown = function(e){
-    if (e.closest('.sr-only') || e.closest('nextjs-portal')) return false;
+    if (e.closest('.sr-only')) return false;
     if (!e.checkVisibility({ contentVisibilityAuto: true })) return false;   // a closed fold still lays its insides out
     var r = e.getBoundingClientRect(); if (r.width < 3 || r.height < 3) return false;
     var c = getComputedStyle(e); if (c.visibility !== 'visible' || c.pointerEvents === 'none') return false;
@@ -411,6 +412,27 @@ export async function layerSweepChecks(d: Deps): Promise<void> {
     await sheet(pg, 'Account', 'Tell PK', () => pg.locator('[data-audit="tell-pk"]').first().click({ timeout: 6_000 }), true)
     await page(pg, '/account/trash', 'Trash')
     await page(pg, '/on-this-phone', 'On this phone, signed in')
+
+    // A receipt up, short and tall: Record still takes the tap beside it
+    await go(pg, '/today')
+    const recordNow = () => pg.locator('[data-audit="record-fab"]').click({ timeout: 6_000 })
+    await recordNow().catch(() => {})
+    await pg.locator('[data-audit="tile-note"]').click({ timeout: 6_000 }).catch(() => {})
+    await pg.locator('[data-audit="record-sheet"] textarea').first().fill('Sweep note').catch(() => {})
+    await pg.locator('[data-audit="record-save"]').click({ timeout: 6_000 }).catch(() => {})
+    await pg.waitForTimeout(1_500)
+    const receipt = await pg.locator('[data-audit="save-strip"]').locator('visible=true').count()
+    note('Today, a receipt up', 'the receipt', { n: receipt, faults: receipt ? [] : ['no receipt on screen'] })
+    await look(pg, 'Today, a receipt up', 'the page')
+    await sheet(pg, 'Today, a receipt up', 'Record', recordNow)
+    await pg.locator('[data-audit="tile-cattle_counted"]').click({ timeout: 6_000 }).catch(() => {})
+    await pg.locator(`[data-audit="count-bunch-option"][data-lot="${heavies}"]`).click({ timeout: 6_000 }).catch(() => {})
+    await pg.getByLabel('Counted', { exact: true }).first().fill('38').catch(() => {})
+    await pg.locator('[data-audit="record-save"]').click({ timeout: 6_000 }).catch(() => {})
+    const tall = await pg.locator('[data-audit="follow-up"]').locator('visible=true').first().waitFor({ timeout: 30_000 }).then(() => true).catch(() => false)
+    note('Today, a receipt up', 'a short count’s receipt with its three choices', { n: 3, faults: tall ? [] : ['the choices never came up'] })
+    await look(pg, 'Today, a receipt up', 'the page under the three choices')
+    await sheet(pg, 'Today, a receipt up', 'Record, over the three choices', recordNow, true)
 
     // The waiting sheet: a record made with no signal, and the line that stands for it
     await go(pg, '/today')
