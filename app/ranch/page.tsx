@@ -15,6 +15,7 @@ import { fmtAcres } from '@/lib/places/geo'
 import { kindLabel } from '@/lib/places/kinds'
 import RanchView from './RanchView'
 import HerdForm from './cattle/HerdForm'
+import KindSwatch from '@/app/components/KindSwatch'
 import PlacesByKind from './places/PlacesByKind'
 import ActivityGroups from './activity/ActivityGroups'
 import Link from 'next/link'
@@ -123,15 +124,15 @@ export default async function RanchPage({ searchParams }: { searchParams: Promis
               )}
               {view.acresByKind.length > 0 && (
                 <ul className="divide-y divide-forest-green/10 rounded-xl border border-forest-green/10 bg-white px-4" data-audit="acres-by-kind">
-                  {view.acresByKind.map(a => <li key={a.kind} className="flex justify-between py-2 font-dm-sans text-[16px] text-ink"><span>{kindLabel(a.kind)} · {a.places} {a.places === 1 ? 'place' : 'places'}</span><span className="tabular-nums font-semibold">{fmtAcres(a.acres)}</span></li>)}
+                  {view.acresByKind.map(a => <li key={a.kind} className="flex justify-between py-2 font-dm-sans text-[16px] text-ink"><span className="flex items-center gap-2"><KindSwatch kind={a.kind} />{kindLabel(a.kind)} · {a.places} {a.places === 1 ? 'place' : 'places'}</span><span className="tabular-nums font-semibold">{fmtAcres(a.acres)}</span></li>)}
                 </ul>
               )}
               <div className="mt-4"><PlacesByKind groups={groups} /></div>
               {centre && (
                 <div className="mt-4 space-y-3">
                   <div id="capture" />
-                  <CapturePlace initialCenter={centre} otherShapes={drawn.map(r => ({ id: r.id, ring: r.ring! }))} />
-                  <DrawPlace initialCenter={centre} otherShapes={drawn.map(r => ({ id: r.id, ring: r.ring! }))} />
+                  <CapturePlace initialCenter={centre} otherShapes={drawn.map(r => ({ id: r.id, ring: r.ring!, kind: r.kind, name: r.name }))} />
+                  <DrawPlace initialCenter={centre} otherShapes={drawn.map(r => ({ id: r.id, ring: r.ring!, kind: r.kind, name: r.name }))} />
                   <RecordHere />
                 </div>
               )}

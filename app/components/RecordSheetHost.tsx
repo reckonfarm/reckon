@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { usePathname, useRouter } from 'next/navigation'
@@ -159,7 +160,7 @@ function GlobalSaveStatus() {
   // states that are NOT this one (the strip renders those inline on Today,
   // where it is in the flow and cannot cover anything).
   return (
-    <div className={`pointer-events-none fixed inset-x-0 z-30 px-4${undoShowing ? ' invisible' : ''}`} style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }} data-audit="global-save-status" data-yielded={undoShowing ? 'true' : undefined}>
+    <div className={`pointer-events-none fixed inset-x-0 px-4${undoShowing ? ' invisible' : ''}`} style={{ zIndex: LAYER.saveStrip, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }} data-audit="global-save-status" data-yielded={undoShowing ? 'true' : undefined}>
       <div className="mx-auto max-w-2xl"><SaveStatus key={pathname} fadeAfterMs={90_000} compact /></div>
     </div>
   )

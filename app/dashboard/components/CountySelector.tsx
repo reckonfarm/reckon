@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useState, useRef, useEffect } from 'react'
 import { trackEvent } from '@/lib/analytics'
 import { US_STATE_NAMES } from '@/lib/news-sources'
@@ -186,7 +187,7 @@ export default function CountySelector({ selectedCounty, basePath = '/dashboard'
       </div>
       {/* Results */}
       {showResults && (
-        <ul className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-control-border bg-surface shadow-overlay divide-y divide-rule" aria-label="Matching counties">
+        <ul className="absolute mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-control-border bg-surface shadow-overlay divide-y divide-rule" style={{ zIndex: LAYER.pageMenu }} aria-label="Matching counties">
           {results.map(county => (
             <li key={county.fips}>
               <button
@@ -209,7 +210,7 @@ export default function CountySelector({ selectedCounty, basePath = '/dashboard'
       {locating === 'failed' && <p className="mt-1 font-dm-sans text-[15px] text-ink">Couldn&rsquo;t find a county from here. Search by name above.</p>}
       {/* No match */}
       {showNoMatch && (
-        <div className="absolute z-30 mt-1 w-full rounded-lg border border-control-border bg-surface px-4 py-3 shadow-overlay">
+        <div className="absolute mt-1 w-full rounded-lg border border-control-border bg-surface px-4 py-3 shadow-overlay" style={{ zIndex: LAYER.pageMenu }}>
           <p className="font-dm-sans text-[16px] text-secondary-ink">No counties match &ldquo;{query}&rdquo;</p>
         </div>
       )}

@@ -167,7 +167,7 @@ export function buildCopy(input: CopyInput): Copy {
   const placeName = (id: unknown): string | null => places.get(str(id) ?? '')?.name ?? null
 
   // Block 72: a working that sent head into a bunch already standing — a pair-out, or a plain move to a bunch.
-  // Its kind comes from what the two bunches are; read once per entry.
+  // Its kind stands on the record, or on an older one comes from what the two bunches are; read once per entry.
   const joins = new Map<string, Move | null>()
   const joinOf = (e: CopyEvent): Move | null => {
     if (e.type !== GROUP_ACTION_TYPE) return null
@@ -323,7 +323,7 @@ export function buildCopy(input: CopyInput): Copy {
     rows: events.filter(e => CATTLE_TYPES.includes(e.type)),
     columns: [
       ...lead,
-      { key: 'kind', kind: 'text', means: 'Cattle moved, Cattle placed, Split, Paired out, Moved to a bunch, Preg check, Sorted, Weaned, Shipped, Cattle counted, Calves counted, Head count set, Cattle worked, or Seen. Paired out is cows leaving a bunch as pairs and joining a bunch of pairs; Moved to a bunch is any other head leaving one bunch and joining another.', get: kindOf },
+      { key: 'kind', kind: 'text', means: 'Cattle moved, Cattle placed, Split, Paired out, Moved to a bunch, Preg check, Sorted, Weaned, Shipped, Cattle counted, Calves counted, Head count set, Cattle worked, or Seen. Paired out is cows or heifers leaving a bunch as pairs and joining a bunch of pairs; Moved to a bunch is any other head leaving one bunch and joining another.', get: kindOf },
       ...bunchCols(anyBunch, 'The bunch, by name. For a split or a working, the bunch it started from.'),
       { key: 'head', kind: 'number', means: 'Head moved or worked. For Paired out or Moved to a bunch: the head that left one bunch and joined the other (a pair is counted by its cow). Unit: head.', get: e => (isMove(e) || e.type === 'cattle_worked' ? num(P(e).head) : joinOf(e)?.head ?? null) },
       { key: 'from_place', kind: 'text', means: 'For a move: where the cattle came from.', get: e => (isMove(e) ? placeName(P(e).from_place_id) : null) },

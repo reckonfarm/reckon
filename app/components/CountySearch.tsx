@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { navigateTo } from '@/lib/standalone-nav'
@@ -81,7 +82,7 @@ export default function CountySearch() {
       {open && (
         <ul
           role="listbox"
-          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl border border-forest-green/15 bg-white"
+          className="absolute left-0 right-0 top-full mt-1 max-h-64 overflow-y-auto rounded-xl border border-forest-green/15 bg-white" style={{ zIndex: LAYER.pageMenu }}
         >
           {results.map((county, i) => (
             <li key={county.fips} role="option" aria-selected={i === activeIdx}>

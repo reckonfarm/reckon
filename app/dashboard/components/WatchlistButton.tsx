@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { requireSignIn } from '@/lib/sign-in-sheet'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
@@ -156,7 +157,7 @@ export default function WatchlistButton({ countyId, countyName }: Props) {
       )}
 
       {showTooltip && hasAlert && (
-        <div className="absolute left-0 top-full z-40 mt-1.5 w-56 rounded-lg border border-forest-green/10 bg-white p-3">
+        <div className="absolute left-0 top-full mt-1.5 w-56 rounded-lg border border-forest-green/10 bg-white p-3" style={{ zIndex: LAYER.pageMenu }}>
           <p className="mb-1.5 text-[14px] font-semibold text-forest-green font-dm-sans">
             Active drought alerts
           </p>

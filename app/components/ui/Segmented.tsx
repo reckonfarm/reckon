@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useId, useRef, type KeyboardEvent } from 'react'
 
 // Segmented — the app's one segmented control: an inset track with a single white thumb
@@ -96,8 +97,9 @@ export function Segmented<T extends string>({
             tabIndex={selected || (selectedIndex < 0 && i === 0) ? 0 : -1}
             onClick={() => onChange(o.value)}
             onKeyDown={e => onKeyDown(e, i)}
+            style={{ zIndex: LAYER.lifted }}
             className={[
-              'relative z-10 flex-1 basis-0 min-h-[48px] inline-flex items-center justify-center rounded-lg px-3',
+              'relative flex-1 basis-0 min-h-[48px] inline-flex items-center justify-center rounded-lg px-3',
               'font-dm-sans text-[16px] whitespace-nowrap transition-colors',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
               selected ? 'font-semibold text-accent' : 'font-medium text-brand hover:text-brand',

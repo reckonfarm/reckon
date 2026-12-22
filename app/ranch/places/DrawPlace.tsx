@@ -50,7 +50,7 @@ export default function DrawPlace({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const existingShape: MapShape[] = place?.ring ? [{ id: place.id, ring: place.ring }] : []
+  const existingShape: MapShape[] = place?.ring ? [{ id: place.id, ring: place.ring, kind: place.kind, name: place.name }] : []
   const contextShapes = [...otherShapes, ...existingShape]
 
   const openDraw = () => { setError(null); setStep('draw') }
@@ -126,7 +126,7 @@ export default function DrawPlace({
   if (place?.ring) {
     return (
       <div data-audit="place-shape">
-        <PlaceMapLoader key="idle" shapes={[{ id: place.id, ring: place.ring }]} initialCenter={initialCenter} />
+        <PlaceMapLoader key="idle" shapes={existingShape} selectedId={place.id} initialCenter={initialCenter} />
         <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="place-acres">
           {fmtAcres(place.acres) ?? 'Shape drawn'}
         </p>

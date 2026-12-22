@@ -6,7 +6,7 @@ import { consequenceFor } from '@/lib/log-consequence'
 import { comesUpDifferent } from '@/lib/cattle/counts'
 import { MOVE_NEEDS_BUNCH } from '@/lib/move-line'
 import { GROUP_ACTION_TYPE, GroupActionError, groupActionConsequence, parseGroupAction, recordGroupAction } from '@/lib/cattle/group-action'
-import { joinConsequence } from '@/lib/cattle/join-reads'
+import { joinConsequence, keepJoinKind } from '@/lib/cattle/join-reads'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
@@ -68,6 +68,8 @@ export async function POST(req: NextRequest) {
       if (!done.duplicate && input.createdAt) {
         await supabase.from('events').update({ created_at: input.createdAt }).or(`id.eq.${done.eventId},payload->>origin_event_id.eq.${done.eventId}`)
       }
+      // Block 75: which kind of move it was goes onto the record itself, before the row is read back.
+      await keepJoinKind(supabase, { id: done.eventId, ts: input.ts, type: GROUP_ACTION_TYPE, payload: done.payload as unknown as Record<string, unknown> }, user.id)
       const { data: event } = await supabase.from('events').select(EVENT_COLS).eq('id', done.eventId).maybeSingle()
       // Block 72: head that joined a bunch already standing (a pair-out, or a
       // plain move) answers in its own words — both bunches, and what is left.

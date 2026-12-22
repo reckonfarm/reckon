@@ -50,7 +50,7 @@ const shortTown = (t: string) => t.replace(/,\s*[A-Z]{2}$/, '')
 const HOLD = { place: 'min-h-[132px]', weather: 'min-h-[320px] min-[360px]:min-h-[268px]', cattle: 'min-h-[430px] min-[360px]:min-h-[392px]', news: 'min-h-[428px] min-[360px]:min-h-[358px]' }
 const Hold = ({ h }: { h: string }) => <div className={`${h} rounded-xl border border-rule bg-surface`} aria-hidden />
 const HEAD = `${EYEBROW} !text-ink`
-const GO = '-my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-[16px] font-semibold text-forest-green'
+const GO = 'relative -my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-[16px] font-semibold text-forest-green'
 
 // ── Weather ──────────────────────────────────────────────────────────────────
 // Block 74 (ruling 2): signed in on the ranch's own county, the forecast is for the

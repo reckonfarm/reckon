@@ -11,9 +11,10 @@ import { openLogIt } from '@/app/dashboard/components/LogIt'
 import type { LatLng } from '@/lib/places/geo'
 import { placeAt } from '@/lib/places/here'
 import { somethingOpen } from '@/lib/something-open'
-import { canHoldPlaces, kindLabel } from '@/lib/places/kinds'
+import { canHoldPlaces, kindCounts, kindLabel } from '@/lib/places/kinds'
 import { CAPTURE_INSIDE_EVENT } from '@/lib/places/capture-event'
 import BottomSheet from '@/app/components/BottomSheet'
+import KindSwatch from '@/app/components/KindSwatch'
 import { fmtAcres } from '@/lib/places/geo'
 import type { RanchMap } from '@/lib/ranch-map'
 import type { Change } from '@/lib/since'
@@ -71,14 +72,15 @@ export default function RanchMapClient({ map, changes = [], total = 0, newest = 
   const shapes = useMemo(() => map.places.filter(p => p.ring).map(p => {
     const b = p.bunches[0]
     const fresh = !!b?.since?.ts && landedAt - new Date(b.since.ts).getTime() < 3 * 60_000
-    return { id: p.id, ring: p.ring!, ...(b ? { fill: b.color, label: `${b.head.toLocaleString('en-US')} · ${b.name}`, pulse: fresh } : {}) }
+    return { id: p.id, ring: p.ring!, kind: p.kind, name: p.name, ...(b ? { labelColor: b.color, label: `${b.head.toLocaleString('en-US')} · ${b.name}`, pulse: fresh } : {}) }
   }), [map.places, landedAt])
+  const kinds = useMemo(() => kindCounts(map.places.map(p => p.kind)), [map.places])
   const undrawn = map.places.filter(p => !p.ring)
 
   return (
     <section className="mb-6" data-audit="ranch-map" aria-label="Ranch map">
       {shapes.length > 0 && (
-        <PlaceMapLoader shapes={shapes} initialCenter={map.centre} height="40vh" overview onPlaceTap={setOpenId} focus={focus} line={lineFor(current)} onLocate={locate} />
+        <PlaceMapLoader shapes={shapes} initialCenter={map.centre} height="40vh" overview onPlaceTap={setOpenId} focus={focus} line={lineFor(current)} onLocate={locate} selectedId={openId ?? current?.placeId ?? null} kinds={kinds} />
       )}
       {/* Block 39: what is live now, in one line — never a list. */}
       <p className="mt-2 font-dm-sans text-[16px] text-ink" data-audit="ranch-map-line">{placedCount} {placedCount === 1 ? 'bunch' : 'bunches'} placed · {todayCount} {todayCount === 1 ? 'entry' : 'entries'} today</p>
@@ -149,7 +151,9 @@ export default function RanchMapClient({ map, changes = [], total = 0, newest = 
       {open && (
         <BottomSheet open onClose={() => setOpenId(null)} label={open.name} audit="ranch-map-sheet">
             <p className="font-fraunces text-[22px] font-semibold leading-tight text-ink">
+              <KindSwatch kind={open.kind} className="mr-2" />
               <Link href={`/ranch/places/${open.id}`} className="inline-flex min-h-[48px] items-center underline-offset-2 hover:underline" data-audit="sheet-place">{open.name}</Link>
+              <span className="ml-2 font-dm-sans text-[16px] font-normal text-secondary-ink" data-audit="sheet-kind">{kindLabel(open.kind)}</span>
               {isHere && <span className="ml-2 font-dm-sans text-[16px] font-normal text-forest-green" data-audit="sheet-here">you&rsquo;re here</span>}
               {around && <span className="ml-2 font-dm-sans text-[16px] font-normal text-secondary-ink" data-audit="sheet-in" data-parent={around.id}>in {around.name}</span>}
               {fmtAcres(open.acres) && <span className="ml-2 font-dm-sans text-[16px] font-normal text-secondary-ink" data-audit="sheet-acres">{fmtAcres(open.acres)}</span>}

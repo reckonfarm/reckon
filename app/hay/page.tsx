@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -783,7 +784,7 @@ export default function HayPage() {
                       onBlur={() => setTimeout(() => setCountyDropOpen(false), 150)}
                       placeholder="Search county — e.g. Lincoln, NE" className={INPUT_CLS} />
                     {countyDropOpen && (
-                      <ul className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-xl border border-forest-green/15 bg-white shadow-lg">
+                      <ul className="absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto rounded-xl border border-forest-green/15 bg-white shadow-lg" style={{ zIndex: LAYER.pageMenu }}>
                         {countyResults.map(c => (
                           <li key={c.fips}>
                             <button type="button"
@@ -1101,7 +1102,7 @@ export default function HayPage() {
                   className={INPUT_CLS}
                 />
                 {deliverDropOpen && (
-                  <ul className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-xl border border-forest-green/15 bg-white shadow-lg">
+                  <ul className="absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto rounded-xl border border-forest-green/15 bg-white shadow-lg" style={{ zIndex: LAYER.pageMenu }}>
                     {deliverResults.map(c => (
                       <li key={c.fips}>
                         <button

@@ -16,14 +16,19 @@ import { splitGroup } from './split'
 // arithmetic here and no rule: this file is the SHAPE of the request and every
 // WORD a person reads about it — sheet, receipt, card, Today, record, copy.
 //
-// One action, two names, by what the two bunches are: out of Cows into Pairs is
-// "Paired out"; anything else is "Moved to a bunch". Pure: no database, no browser.
+// One action, two names, by what the two bunches are: out of Cows or Heifers into
+// Pairs is "Paired out"; anything else is "Moved to a bunch". Which one it was is
+// written on the record when it is made (Block 75, `join_kind`), so a bunch given
+// a new class later cannot change what an old record says. A record from before
+// that carries none and is read from the two classes. Pure: no database, no browser.
 
 export type JoinKind = 'pair_out' | 'move'
 export const JOIN_KIND_WORDS: Record<JoinKind, string> = { pair_out: 'Paired out', move: 'Moved to a bunch' }
 export const JOIN_ACTION_WORDS: Record<JoinKind, string> = { pair_out: 'Pair out', move: 'Move some to another bunch' }
+/** The classes that calve: cows, and first-calf heifers. Old cows do not (PK). */
+export const pairsOut = (klass: string | null | undefined): boolean => klass === 'cows' || klass === 'heifers'
 export const joinKind = (from: string | null | undefined, to: string | null | undefined): JoinKind =>
-  from === 'cows' && to === 'pairs' ? 'pair_out' : 'move'
+  pairsOut(from) && to === 'pairs' ? 'pair_out' : 'move'
 
 const n = (k: number) => k.toLocaleString('en-US')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -54,13 +59,16 @@ export interface Move {
 
 /** What a bunch is today — its name and its class. Null when the ranch no longer holds it. */
 export type BunchOf = (id: string) => { name?: string | null; class: string } | null
+/** The kind the record itself carries, or null on one made before Block 75. */
+export const keptKind = (p: Record<string, unknown> | null | undefined): JoinKind | null =>
+  (p?.join_kind === 'pair_out' || p?.join_kind === 'move' ? p.join_kind : null)
 const nameOf = (b: { name?: string | null; class: string } | null, kept: string | null) =>
   b ? (b.name?.trim() || LOT_CLASS_LABELS[b.class as LotClass] || b.class) : (kept ? LOT_CLASS_LABELS[kept as LotClass] ?? kept : 'a bunch')
 
 /**
  * A working, read as a move between two bunches — or null when it is not one.
  * It is one when a split sent its head into a single bunch that already stood;
- * and when cows left as pairs into a bunch the same record made, which is the
+ * and when cows or heifers left as pairs into a bunch the same record made, which is the
  * first pair-out of a season. Any other split that made a bunch is a split.
  */
 export function moveOf(row: { id: string; ts: string; type: string; payload: Record<string, unknown> | null }, bunchOf: BunchOf): Move | null {
@@ -73,7 +81,7 @@ export function moveOf(row: { id: string; ts: string; type: string; payload: Rec
   if (!toId || head == null) return null
   const src = bunchOf(fromId), dst = bunchOf(toId)
   const made = r.created === true
-  const kind = joinKind(src?.class, str(r.class) ?? dst?.class)
+  const kind = keptKind(p) ?? joinKind(src?.class, str(r.class) ?? dst?.class)
   if (made && kind !== 'pair_out') return null
   return {
     id: row.id, ts: row.ts, kind, head, made,
@@ -115,13 +123,27 @@ export const CALVING_ROW_DAYS = 14
  *   12 pairs out to North pairs.                 12 head from Yearlings to South yearlings.
  *   400 left in Heavies. North pairs is now 227.  88 left in Yearlings. South yearlings is now 112.
  *   215 paired out of Heavies since Mar 1.
+ *
+ * A move dated before a bunch's latest head count moves no head there: the count
+ * already took it in (066's arithmetic). `counted` carries the day of that count
+ * for each bunch it is true of, and the receipt says so and claims no number.
  */
-export function joinReceipt(m: Move, tally: { total: number; since: string } | null, nowMs: number = Date.now()): string[] {
+export function joinReceipt(m: Move, tally: { total: number; since: string } | null, nowMs: number = Date.now(), counted: { from?: string | null; to?: string | null } = {}): string[] {
   const lines = [m.kind === 'pair_out' ? `${movedWords(m.kind, m.head)} out to ${m.to}.` : `${movedWords(m.kind, m.head)} from ${m.from} to ${m.to}.`]
-  if (m.fromAfter != null) lines.push(`${leftLine(m.fromAfter, m.from)}${m.toAfter == null ? '' : ` ${m.to} is now ${n(m.toAfter)}.`}`)
+  if (counted.from || counted.to) {
+    const says = ['The move is on the record.']
+    if (counted.from) says.push(setByCount(m.from, counted.from, nowMs))
+    else if (m.fromAfter != null) says.push(leftLine(m.fromAfter, m.from))
+    if (counted.to) says.push(setByCount(m.to, counted.to, nowMs))
+    else if (m.toAfter != null) says.push(`${m.to} is now ${n(m.toAfter)}.`)
+    lines.push(says.join(' '))
+  } else if (m.fromAfter != null) lines.push(`${leftLine(m.fromAfter, m.from)}${m.toAfter == null ? '' : ` ${m.to} is now ${n(m.toAfter)}.`}`)
   if (m.kind === 'pair_out' && tally) lines.push(sinceLine(tally, m.from, nowMs))
   return lines
 }
+
+/** "The head of Heavies was set by the count on Mar 5." */
+export const setByCount = (name: string, countTs: string, nowMs: number = Date.now()) => `The head of ${name} was set by the count on ${dayWords(countTs, nowMs)}.`
 
 /** "Paired out · 12 pairs · Heavies → North pairs · 400 left" */
 export function joinLine(m: Pick<Move, 'kind' | 'head' | 'from' | 'to' | 'fromAfter'>): string {

@@ -770,7 +770,7 @@ export default function HayDetailPage() {
 
       {/* ── Review modal ─────────────────────────────────────────────────────── */}
       {showReview && (
-        <BottomSheet open onClose={() => { setShowReview(false); setReviewError('') }} label="Rate this deal" z={50}>
+        <BottomSheet open onClose={() => { setShowReview(false); setReviewError('') }} label="Rate this deal">
           <div>
             <Heading level={5}>
               Rate {listing.counterparty_name ?? (listing.counterparty_role === 'seller' ? 'the seller' : 'the buyer')}
@@ -828,7 +828,7 @@ export default function HayDetailPage() {
 
       {/* ── Report modal ─────────────────────────────────────────────────────── */}
       {showReport && (
-        <BottomSheet open onClose={() => { setShowReport(false); setReportError('') }} label="Report this listing" z={50}>
+        <BottomSheet open onClose={() => { setShowReport(false); setReportError('') }} label="Report this listing">
           <div>
             {reportDone ? (
               <div className="py-2 text-center">

@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
@@ -54,7 +55,7 @@ export default function PullToRefresh() {
   if (!busy && pull < SHOW_PX) return null
   const text = busy ? 'Refreshing…' : pull >= FIRE_PX ? 'Let go to refresh' : 'Pull to refresh'
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+12px)] z-[80] -translate-x-1/2" data-audit="pull-refresh">
+    <div role="status" aria-live="polite" className="pointer-events-none fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+12px)] -translate-x-1/2" style={{ zIndex: LAYER.gesture }} data-audit="pull-refresh">
       <span className="rounded-full bg-forest-green px-4 py-2 font-dm-sans text-[15px] font-semibold text-cream shadow-pop">{text}</span>
     </div>
   )

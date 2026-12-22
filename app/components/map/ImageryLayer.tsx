@@ -40,7 +40,7 @@ export default function ImageryLayer({ basemap, onPlain, onSettled }: { basemap:
 }
 
 /** The one line a map shows when this build has no map key. Nothing when it has one. */
-export function KeyMissingLine({ className = 'mt-2' }: { className?: string }) {
+export function KeyMissingLine({ className = 'mt-2', style }: { className?: string; style?: React.CSSProperties }) {
   if (!IMAGERY_KEY_MISSING) return null
-  return <p className={`${className} font-dm-sans text-[15px] text-ink`} data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
+  return <p className={`${className} font-dm-sans text-[15px] text-ink`} style={style} data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
 }
