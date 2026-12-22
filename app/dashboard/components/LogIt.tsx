@@ -18,7 +18,7 @@ import { LOGIT_OPEN_EVENT } from '@/lib/logit-open'
 import { moveLine, movedWho, MOVE_NEEDS_BUNCH, type MovedBunch } from '@/lib/move-line'
 import { lotLabel, LOT_CLASSES, LOT_CLASS_LABELS, type Lot, type LotClass, bunchLabel, bunchDetail } from '@/lib/herd'
 import { splitBody, splitGroup, splitLabel, splitRefusal, defaultSplitClass, defaultSplitName } from '@/lib/cattle/split'
-import { heldHeads, isJoinBody, joinBody, joinKind, joinLine, leftLine, readJoinLast, writeJoinLast, JOIN_ACTION_WORDS } from '@/lib/cattle/join'
+import { heldHeads, isJoinBody, joinBody, joinKind, joinLine, pairsOut, leftLine, readJoinLast, writeJoinLast, JOIN_ACTION_WORDS } from '@/lib/cattle/join'
 import { discard, useOutbox } from '@/lib/outbox'
 import { warning } from '@/lib/brand-colors'
 import { todayKey as ranchToday } from '@/lib/jobs/format'
@@ -858,7 +858,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
         if (!dest && joinTo !== 'new') { setError('Pick the bunch they are going into.'); return }
         const id = fixingId ?? eventId.current ?? (eventId.current = newEventId())
         const jbody = joinBody({ id, source: { ...source, head_count: has }, head, to: dest ?? { name: newName }, ...(when ? { ts: new Date(when).toISOString() } : {}) })
-        const label = joinLine({ kind: joinKind(source.class, dest ? dest.class : 'pairs'), head, from: lotLabel(source), to: dest ? lotLabel(dest) : newName, fromAfter: has - head })
+        const label = joinLine({ kind: joinKind(source.class, dest ? dest.class : 'pairs'), head, from: lotLabel(source), to: dest ? lotLabel(dest) : newName, fromAfter: when ? null : has - head })   // a dated move may sit behind a head count, so it claims no number
         try { enqueue(jbody, label) } catch (e) { if (!isSignInRequired(e)) setError('This phone is full, so nothing was saved. Free some space on the phone, then record it again.'); return }
         if (dest) writeJoinLast(source.id, dest.id)
         close()
@@ -1215,7 +1215,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
   if (type === 'join') {
     const source = lots?.find(l => l.id === lot) ?? null
     const has = source ? headNow(source) : 0
-    const fromCows = source?.class === 'cows'
+    const fromCows = pairsOut(source?.class)
     const others = (lots ?? []).filter(l => l.id !== lot)
     const offered = fromCows ? [...others.filter(l => l.class === 'pairs'), ...others.filter(l => l.class !== 'pairs')] : others
     const dest = joinTo && joinTo !== 'new' ? others.find(l => l.id === joinTo) ?? null : null
@@ -1382,11 +1382,11 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
     {placeField()}
   </>)
 
-  // Block 72: out of cows, into pairs (or nothing picked yet), the sheet is a pair-out and says so.
+  // Block 72: out of cows or heifers, into pairs (or nothing picked yet), the sheet is a pair-out and says so.
   const joinPairs = type === 'join' && (() => {
     const src = lots?.find(l => l.id === lot)
     const dst = joinTo && joinTo !== 'new' ? lots?.find(l => l.id === joinTo) : null
-    return src?.class === 'cows' && (joinTo === 'new' || !dst || dst.class === 'pairs')
+    return pairsOut(src?.class) && (joinTo === 'new' || !dst || dst.class === 'pairs')
   })()
   const typed = !!type && ((type === 'join' && leaving.trim() !== '') || n1.trim() !== '' || what.trim() !== '' || note.trim() !== '' || pcChecked.trim() !== '' || water !== '' || cows !== '' || heifers !== '' || steers !== '')
   return (
@@ -1417,7 +1417,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
       )}
 
       {sheet && open && (
-        <BottomSheet open onClose={() => close()} label="Record work" z={60} panelAudit="record-sheet" panelRef={dialogRef}>
+        <BottomSheet open onClose={() => close()} label="Record work" panelAudit="record-sheet" panelRef={dialogRef}>
             <div className="flex items-center justify-between">
               <Heading level={3} visual={5}>{type ? (joinPairs ? JOIN_ACTION_WORDS.pair_out : TILE_VERB[type]) : 'Record work'}</Heading>
               {/* Block 26c: no Close — the pull-down and the dim are the close. Back stays: it is a different act. */}
@@ -1450,7 +1450,10 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
               ) : null })()}
             </>) : (
               <form
-                className="mt-4 flex flex-col gap-4"
+                // The Save box reaches the sheet's own bottom edge. The pull is on the form,
+                // not on the box, and the box sticks to that edge, not 20 px above it inside
+                // the sheet's padding — it used to ride up four pixels over Cancel (Block 75).
+                className="-mb-5 mt-4 flex flex-col gap-4"
                 onSubmit={e => { e.preventDefault(); submit() }}
               >
                 {fields}
@@ -1526,7 +1529,7 @@ export default function LogIt({ launcher = true, sheet = true }: { launcher?: bo
                   )}
                 </div>
                 {/* Block 15 (ruling 6): Save at the bottom, full width, thumb height, saying what it does. */}
-                <div className="sticky bottom-0 -mx-5 -mb-5 border-t border-rule bg-white px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] pt-3">
+                <div className="sticky -bottom-5 -mx-5 border-t border-rule bg-white px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] pt-3">
                   <Button type="submit" disabled={busy || (LOT_TYPES.includes(type) && lots === null)} className="w-full min-h-[60px] text-[18px]" data-audit="record-save">
                     {busy ? 'Saving…' : LOT_TYPES.includes(type) && lots === null ? 'Loading bunches…' : joinPairs ? 'Record the pair-out' : SAVE_LABEL[type]}
                   </Button>

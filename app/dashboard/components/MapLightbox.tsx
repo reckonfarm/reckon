@@ -1,6 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { LAYER } from '@/lib/layers'
+import { usePageHeldStill } from '@/lib/page-behind'
 
 interface Props {
   open: boolean
@@ -32,18 +35,13 @@ export default function MapLightbox({ open, onClose, src, alt }: Props) {
     if (open) { setScale(1); setTx(0); setTy(0) }
   }, [open])
 
-  // Lock background scroll without moving the page (overflow:hidden keeps the
-  // current scroll position; restored exactly on close).
+  // Hold the page behind still (it keeps its scroll position).
+  usePageHeldStill(open)
   useEffect(() => {
     if (!open) return
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
-    return () => {
-      document.body.style.overflow = prev
-      window.removeEventListener('keydown', onKey)
-    }
+    return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
   if (!open) return null
@@ -109,9 +107,10 @@ export default function MapLightbox({ open, onClose, src, alt }: Props) {
     }
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90"
+      style={{ zIndex: LAYER.sheet }}
+      className="fixed inset-0 flex items-center justify-center bg-black/90"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -120,7 +119,8 @@ export default function MapLightbox({ open, onClose, src, alt }: Props) {
       <button
         onClick={onClose}
         aria-label="Close"
-        className="absolute right-3 top-3 z-10 flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-2xl leading-none text-white backdrop-blur hover:bg-white/25"
+        style={{ zIndex: LAYER.lifted }}
+        className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-2xl leading-none text-white backdrop-blur hover:bg-white/25"
       >
         ×
       </button>
@@ -150,6 +150,7 @@ export default function MapLightbox({ open, onClose, src, alt }: Props) {
       <p className="pointer-events-none absolute bottom-4 left-0 right-0 text-center text-[14px] text-white">
         Pinch or double-tap to zoom · swipe down or tap outside to close
       </p>
-    </div>
+    </div>,
+    document.body,
   )
 }

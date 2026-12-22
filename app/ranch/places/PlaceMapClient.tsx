@@ -1,6 +1,8 @@
 'use client'
 
-import { PLACE_KINDS, DEFAULT_KIND, MAX_NAME } from '@/lib/places/kinds'
+import { PLACE_KINDS, DEFAULT_KIND, MAX_NAME, placeColor } from '@/lib/places/kinds'
+import { LAYER, MAP_LAYER, MAP_SEAL } from '@/lib/layers'
+import { useKeyboardInset, usePageHeldStill } from '@/lib/page-behind'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, AttributionControl, Tooltip, Circle, CircleMarker, Marker, Polygon, Polyline, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
@@ -8,7 +10,7 @@ import 'leaflet/dist/leaflet.css'
 import { IMAGERY_KEY_MISSING, IMAGERY_KEY_MISSING_LINE, PLAIN_GROUND, type Basemap } from '@/lib/map-basemaps'
 import ImageryLayer from '@/app/components/map/ImageryLayer'
 import { cream, forestGreen, warning } from '@/lib/brand-colors'
-import { fmtAcres, polygonAreaAcres, validateRing, type LatLng } from '@/lib/places/geo'
+import { centreOf, fmtAcres, polygonAreaAcres, validateRing, type LatLng } from '@/lib/places/geo'
 import type { PlaceMapProps } from './PlaceMapLoader'
 
 // ─── The places map — read the ground, or draw on it ──────────────────────────
@@ -44,7 +46,7 @@ import type { PlaceMapProps } from './PlaceMapLoader'
 //
 // AND A SIXTH, found by driving the real page on a 390x844 phone rather than
 // reading the source: an inline 420 px map on the places list opens BELOW THE
-// FOLD, and its toolbar lands underneath the fixed bottom tab bar (z-50) and
+// FOLD, and its toolbar lands underneath the fixed bottom tab bar (lib/layers) and
 // the two FABs (Feedback bottom-left, Record bottom-right). The operator taps
 // "Draw a place" and nothing appears to happen; when they scroll to it, Save
 // is under the nav. So DRAW MODE TAKES THE SCREEN — fixed inset-0 above the
@@ -94,6 +96,52 @@ const placeIcon = (fill: string) => L.divIcon({
     <div style="width:20px;height:20px;border-radius:4px;background:${fill};border:3px solid ${cream};box-shadow:0 0 0 2px #111827, 0 2px 6px rgba(0,0,0,.5)"></div>
   </div>`,
 })
+
+// Block 75 — a STACK is a solid marker, not a patch of ground: one pile, drawn at
+// the middle of its shape in its own colour, whatever the zoom.
+const stackIcon = L.divIcon({
+  className: '',
+  iconSize: [PIN_SIZE, PIN_SIZE],
+  iconAnchor: [PIN_SIZE / 2, PIN_SIZE / 2],
+  html: `<div data-audit="map-stack" style="width:${PIN_SIZE}px;height:${PIN_SIZE}px;display:flex;align-items:center;justify-content:center">
+    <div style="width:18px;height:18px;border-radius:4px;background:${placeColor('stack')};border:2px solid ${cream}"></div>
+  </div>`,
+})
+
+// ─── Which names fit (Block 75) ───────────────────────────────────────────────
+// Every place's name is on the map, and no two are ever painted over each other:
+// where they would touch, the bigger place keeps its name and the smaller one's
+// waits for a closer zoom. The place he is looking at goes first. Worked out again
+// after every move of the map, from where the names would land.
+const LABEL_PX = 15, LABEL_LINE = 18, LABEL_GAP = 3
+const STACK_LABEL_DROP = 20
+let ruler: CanvasRenderingContext2D | null = null
+function widthOf(text: string): number {
+  ruler ??= document.createElement('canvas').getContext('2d')
+  if (!ruler) return text.length * 9
+  ruler.font = `600 ${LABEL_PX}px ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`
+  return ruler.measureText(text).width
+}
+function NamesThatFit({ shapes, first, onFit }: { shapes: PlaceMapProps['shapes']; first: string | null; onFit: (ids: string) => void }) {
+  const map = useMap()
+  const fit = useCallback(() => {
+    const boxes = shapes.filter(s => s.name && !s.draft).map(s => {
+      const pts = s.ring.map(c => map.latLngToContainerPoint([c.lat, c.lng]))
+      const xs = pts.map(p => p.x), ys = pts.map(p => p.y)
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys)
+      const mid = map.latLngToContainerPoint(L.PolyUtil.polygonCenter(s.ring.map(c => [c.lat, c.lng] as LL), map.options.crs!))
+      const lw = Math.max(widthOf(s.name!), s.label ? widthOf(s.label) + 14 : 0), lh = LABEL_LINE * (s.label ? 2 : 1)
+      const y = mid.y + (s.kind === 'stack' ? STACK_LABEL_DROP : 0)
+      return { id: s.id, area: s.id === first ? Infinity : w * h, l: mid.x - lw / 2 - LABEL_GAP, r: mid.x + lw / 2 + LABEL_GAP, t: y - lh / 2 - LABEL_GAP / 2, b: y + lh / 2 + LABEL_GAP / 2 }
+    }).sort((a, b) => b.area - a.area)
+    const kept: typeof boxes = []
+    for (const b of boxes) if (!kept.some(k => b.l < k.r && b.r > k.l && b.t < k.b && b.b > k.t)) kept.push(b)
+    onFit(kept.map(k => k.id).sort().join(','))
+  }, [map, shapes, first, onFit])
+  useMapEvents({ zoomend: fit, moveend: fit, resize: fit })
+  useEffect(() => { const t = setTimeout(fit, 0); return () => clearTimeout(t) }, [fit])
+  return null
+}
 
 // SAVED shapes are styled PER BASEMAP, for the reason JobMapClient already
 // learned the hard way ("grey-green over green ground was mush"): forest green
@@ -305,7 +353,12 @@ export default function PlaceMapClient({
   onLocate,
   focus = null,
   line = null,
+  selectedId = null,
+  kinds,
 }: PlaceMapProps) {
+  const [fitting, setFitting] = useState('')
+  const named = useMemo(() => new Set(fitting ? fitting.split(',') : []), [fitting])
+  const [keyOpen, setKeyOpen] = useState(false)
   const [basemap, setBasemap] = useState<Basemap>('satellite')
   const [followUser, setFollowUser] = useState(true)
   const [corners, setCorners] = useState<LatLng[]>([])
@@ -374,12 +427,8 @@ export default function PlaceMapClient({
   // Fight #6: while the screen belongs to the map, the page behind it must not
   // scroll under the operator's finger. Syncing one bit of React state to the
   // document is what an effect is FOR — this is not derived state.
-  useEffect(() => {
-    if (!full) return
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = prev }
-  }, [full])
+  usePageHeldStill(full)
+  const keyboard = useKeyboardInset()
 
   const addCorner = useCallback((p: LatLng) => {
     setNote(null)
@@ -435,11 +484,13 @@ export default function PlaceMapClient({
 
   return (
     <div className={full
-      ? 'fixed inset-0 z-[60] flex flex-col bg-white'
-      // isolate: Leaflet's panes carry z-indexes of 400 and up, and without a
+      ? 'fixed inset-0 isolate flex flex-col bg-white'
+      // Sealed (lib/layers): Leaflet's panes carry z-indexes of 400 and up, and without a
       // stacking context of its own the map floated above every sheet on the
       // page where they overlapped — a tap on the record sheet hit the map.
-      : 'relative isolate overflow-hidden rounded-xl border border-forest-green/10'}
+      : `${MAP_SEAL} overflow-hidden rounded-xl border border-forest-green/10`}
+      style={full ? { zIndex: LAYER.screen, paddingBottom: keyboard || undefined } : undefined}
+      data-audit="map-box"
       role={drawing ? 'dialog' : undefined}
       aria-label={drawing ? 'Draw a place' : undefined}
       aria-modal={drawing || undefined}
@@ -468,6 +519,7 @@ export default function PlaceMapClient({
         <MeFollower here={followMe && !mePaused ? me?.p ?? null : null} setAuto={setAuto} />
         <SizeKeeper key={full ? 'full' : 'inline'} />
         <AuditHandle />
+        <NamesThatFit shapes={shapes} first={selectedId ?? focus?.id ?? null} onFit={setFitting} />
         {track && <TrackFollower here={track.here} following={followUser} />}
         <CornerPlacer active={drawing} onCorner={addCorner} />
         <FlyTo target={flyTo} />
@@ -479,15 +531,16 @@ export default function PlaceMapClient({
           <Fragment key={s.id}>
             {/* Casing first, under the edge — the job map's rule for a line
                 that has to survive any ground under it. */}
-            {/* Block 26c: an OCCUPIED place is a steady bright outline in its bunch's
-                colour over a dark backing stroke, a light fill of the same colour,
-                and its label inside — head · bunch name. An EMPTY place is a thin
-                neutral outline. Occupancy never fades with age. */}
-            {!s.draft && (s.fill || saved.casing) && (
+            {/* Block 75: the outline is the KIND's colour at full strength, with a
+                light fill of the same, on a cream backing line so a dark brown and a
+                green both read on grass, on snow and on the street map. The place he
+                is looking at is drawn heavier; nothing else about it changes. Its
+                name is inside, and under it, when a bunch is there, head · bunch. */}
+            {!s.draft && (s.kind || saved.casing) && (
               <Polygon
                 positions={s.ring.map(c => [c.lat, c.lng] as LL)}
                 interactive={false}
-                pathOptions={{ color: '#111827', weight: s.fill ? 7 : 3, opacity: s.fill ? 0.7 : 0.35, fill: false }}
+                pathOptions={s.kind ? { color: cream, weight: s.id === selectedId ? 10 : 6, opacity: 0.85, fill: false } : { color: '#111827', weight: 3, opacity: 0.35, fill: false }}
               />
             )}
             <Polygon
@@ -496,17 +549,22 @@ export default function PlaceMapClient({
               eventHandlers={tappable && !s.draft ? { click: e => { L.DomEvent.stopPropagation(e); onPlaceTap!(s.id) } } : {}}
               pathOptions={s.draft
                 ? { color: DRAFT_COLOR, weight: 3, fillColor: DRAFT_COLOR, fillOpacity: 0.2 }
-                : s.fill
-                ? { color: s.fill, weight: 3.5, opacity: 1, fillColor: s.fill, fillOpacity: 0.10 }
+                : s.kind
+                ? { color: placeColor(s.kind), weight: s.id === selectedId ? 6.5 : 3.5, opacity: 1, fillColor: placeColor(s.kind), fillOpacity: 0.16 }
                 : { color: saved.color, weight: 1.5, opacity: 0.8, fill: false }}
             >
-              {s.label && (
-                <Tooltip permanent direction="center" interactive={false} className="dryline-place-label" opacity={1}>
-                  <span style={{ color: s.fill }}>{s.label}</span>
+              {s.name && named.has(s.id) && (
+                <Tooltip permanent direction="center" offset={[0, s.kind === 'stack' ? STACK_LABEL_DROP : 0]} interactive={false} className="dryline-place-label" opacity={1}>
+                  <span data-audit="map-place-name" data-place={s.id}>{s.name}</span>
+                  {s.label && <span className="block" data-audit="map-place-bunch"><span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full border border-cream" style={{ background: s.labelColor }} data-audit="map-bunch-dot" />{s.label}</span>}
                 </Tooltip>
               )}
             </Polygon>
-            {s.pulse && <Settle ring={s.ring} color={s.fill ?? saved.color} />}
+            {s.kind === 'stack' && !s.draft && (
+              <Marker position={centreOf(s.ring) ?? s.ring[0]} icon={stackIcon} interactive={tappable} keyboard={false}
+                eventHandlers={tappable ? { click: e => { L.DomEvent.stopPropagation(e); onPlaceTap!(s.id) } } : {}} />
+            )}
+            {s.pulse && <Settle ring={s.ring} color={s.kind ? placeColor(s.kind) : saved.color} />}
           </Fragment>
         ))}
 
@@ -638,28 +696,47 @@ export default function PlaceMapClient({
           the top-left, and a button sitting on top of it was the first thing
           the rendered page showed. */}
       {IMAGERY_KEY_MISSING && !drawing && (
-        <p className="pointer-events-none absolute inset-x-3 bottom-3 z-[1000] rounded-lg bg-white/95 px-3 py-2 font-dm-sans text-[15px] text-ink" data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
+        <p className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-white/95 px-3 py-2 font-dm-sans text-[15px] text-ink" style={{ zIndex: MAP_LAYER.control }} data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
       )}
       {/* Block 26c (PK, Apple Maps as the reference): at most TWO controls on the
           map, Layers and Locate, in one small pill top-right. Small on screen,
           full-size to the thumb (the hit box is 48 px; the pill is 36). Nothing
           else floats: full screen is a tap on the map, and the ranch re-frames
           itself when the place goes back. */}
+      {/* Block 75 — the KEY, in the corner the pill does not use. A tap opens what
+          each colour is and how many there are; only the kinds this ranch has. It is
+          inside the map's own box, and stops short of the pill and the credit line. */}
+      {kinds && kinds.length > 0 && !drawing && (
+        <div className="pointer-events-none absolute bottom-7 left-2 right-16 flex flex-col items-start gap-2" style={{ zIndex: MAP_LAYER.key, top: full ? 'max(8px, env(safe-area-inset-top, 0px))' : 8 }} data-audit="map-key">
+          <button type="button" onClick={() => setKeyOpen(o => !o)} aria-expanded={keyOpen}
+            className="pointer-events-auto relative h-9 shrink-0 rounded-xl border border-black/10 bg-white/95 px-3 font-dm-sans text-[15px] font-semibold text-forest-green before:absolute before:-inset-1.5 before:content-['']" data-audit="map-key-open">Key</button>
+          {keyOpen && (
+            <ul className="pointer-events-auto min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-black/10 bg-white/95 px-3 py-2" data-audit="map-key-list">
+              {kinds.map(k => (
+                <li key={k.kind} className="flex items-center gap-2 py-0.5 font-dm-sans text-[15px] text-ink" data-audit="map-key-row" data-kind={k.kind}>
+                  <span aria-hidden className="h-4 w-4 shrink-0 rounded-sm" style={{ background: k.color }} />
+                  <span>{k.label}</span><span className="ml-auto pl-3 tabular-nums">{k.count}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {/* Session 3c: with no corner yet, the map itself shows what a tap does — a
           ghost corner in the middle, gone the moment the first one lands. */}
       {drawing && corners.length === 0 && (
-        <div className="pointer-events-none absolute inset-0 z-[999] flex items-center justify-center" aria-hidden data-audit="draw-ghost">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center" style={{ zIndex: MAP_LAYER.hint }} aria-hidden data-audit="draw-ghost">
           <div className="flex flex-col items-center gap-2">
             <div className="h-12 w-12 rounded-full border-[3px] border-dashed border-white bg-forest-green/30 shadow-[0_0_0_2px_rgba(0,0,0,.35)] animate-pulse" />
             <span className="rounded-md bg-white/95 px-2 py-1 font-dm-sans text-[15px] font-semibold text-forest-green">Tap a corner</span>
           </div>
         </div>
       )}
-      <div className="pointer-events-none absolute right-2 top-2 z-[1000] flex flex-col items-end gap-2">
+      <div className="pointer-events-none absolute right-2 flex flex-col items-end gap-2" style={{ zIndex: MAP_LAYER.control, top: full ? 'max(8px, env(safe-area-inset-top, 0px))' : 8 }}>
         {!drawing && (
           <div className="pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-black/10 bg-white/95 shadow-sm" data-audit="map-pill">
             <button type="button" onClick={() => setBasemap(b => (b === 'satellite' ? 'street' : 'satellite'))} aria-label={basemap === 'satellite' ? 'Layers — show the street map' : 'Layers — show the satellite picture'}
-              className="relative flex h-9 w-9 items-center justify-center text-forest-green before:absolute before:-inset-1.5 before:content-['']" data-audit="map-layers">
+              className="flex h-12 w-12 items-center justify-center text-forest-green" data-audit="map-layers">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17l9 5 9-5" /></svg>
             </button>
             {/* Block 57A: every tap on Locate answers "where am I" — with the fix in
@@ -672,7 +749,7 @@ export default function PlaceMapClient({
                 else { askHere.current = true; setFollowMe(true) }
               }}
                 aria-label={!followMe ? 'Locate me' : mePaused ? 'Recenter on me' : 'Where am I'} aria-pressed={followMe && !mePaused}
-                className={`relative flex h-9 w-9 items-center justify-center border-t border-black/10 before:absolute before:-inset-1.5 before:content-[''] ${followMe && !mePaused ? 'bg-forest-green text-white' : 'text-forest-green'}`} data-audit="map-locate" data-state={!followMe ? 'off' : mePaused ? 'paused' : 'following'}>
+                className={`flex h-12 w-12 items-center justify-center border-t border-black/10 ${followMe && !mePaused ? 'bg-forest-green text-white' : 'text-forest-green'}`} data-audit="map-locate" data-state={!followMe ? 'off' : mePaused ? 'paused' : 'following'}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
               </button>
             )}
@@ -697,7 +774,7 @@ export default function PlaceMapClient({
       </div>
 
       {drawing && (
-        <div className="z-[1000] shrink-0 border-t border-forest-green/10 bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        <div style={{ zIndex: MAP_LAYER.control }} className="relative shrink-0 border-t border-forest-green/10 bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           <p role="status" aria-live="polite" className="font-dm-sans text-[15px] leading-snug text-ink" data-audit="draw-status">
             {note ? (
               <span style={{ color: warning }} className="font-semibold">{note}</span>

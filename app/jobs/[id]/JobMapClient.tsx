@@ -1,5 +1,6 @@
 'use client'
 
+import { MAP_LAYER, MAP_SEAL } from '@/lib/layers'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { MapContainer, CircleMarker, Polyline, Polygon, Popup, useMap, useMapEvents } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -232,7 +233,7 @@ export default function JobMapClient({ track, bbox, mode, bales, boundaries, fil
   const style = MAP_STYLE[plain ? 'street' : basemap]
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-forest-green/10">
+    <div className={`${MAP_SEAL} overflow-hidden rounded-xl border border-forest-green/10`} data-audit="map-box">
       <MapContainer
         bounds={bounds}
         boundsOptions={{ padding: [30, 30] }}
@@ -356,9 +357,9 @@ export default function JobMapClient({ track, bbox, mode, bales, boundaries, fil
       {/* Overlaid controls live OUTSIDE the Leaflet tree — plain siblings above
           the panes, so taps never fight the map's own event capture. */}
       {IMAGERY_KEY_MISSING && (
-        <p className="absolute inset-x-3 bottom-3 z-[1000] rounded-lg bg-white/95 px-3 py-2 font-dm-sans text-[15px] text-ink" data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
+        <p className="absolute inset-x-3 bottom-3 rounded-lg bg-white/95 px-3 py-2 font-dm-sans text-[15px] text-ink" style={{ zIndex: MAP_LAYER.control }} data-audit="imagery-key-missing">{IMAGERY_KEY_MISSING_LINE}</p>
       )}
-      <div className="absolute right-3 top-3 z-[1000] flex flex-col items-end gap-2">
+      <div className="absolute right-3 top-3 flex flex-col items-end gap-2" style={{ zIndex: MAP_LAYER.control }}>
         <div className="flex overflow-hidden rounded-lg border border-gray-200 bg-white/95 font-dm-sans text-[14px] font-semibold">
           {(['satellite', 'street'] as const).map(b => (
             <button
@@ -390,7 +391,7 @@ export default function JobMapClient({ track, bbox, mode, bales, boundaries, fil
         <button
           type="button"
           onClick={() => setFollowing(true)}
-          className="absolute bottom-6 left-3 z-[1000] rounded-lg border border-gray-200 bg-white/95 px-3 py-2 font-dm-sans text-[14px] font-semibold text-forest-green hover:bg-white"
+          className="absolute bottom-6 left-3 rounded-lg border border-gray-200 bg-white/95 px-3 py-2 font-dm-sans text-[14px] font-semibold text-forest-green hover:bg-white" style={{ zIndex: MAP_LAYER.control }}
         >
           ⌖ Recenter
         </button>

@@ -77,7 +77,7 @@ export function UsualSheet({ open, onClose, lotId, label = null, bales, every = 
   }
 
   return (
-    <BottomSheet open onClose={onClose} label="Usual feeding" z={60} panelAudit="usual-sheet">
+    <BottomSheet open onClose={onClose} label="Usual feeding" panelAudit="usual-sheet">
       <form className="flex flex-col gap-4" onSubmit={e => { e.preventDefault(); save(false) }}>
         <p className="font-dm-sans text-[20px] font-semibold text-ink" data-audit="usual-sheet-title">Usual feeding{who}</p>
         {pick && (

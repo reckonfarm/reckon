@@ -1,5 +1,6 @@
 'use client'
 
+import { MAP_LAYER, MAP_SEAL } from '@/lib/layers'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, GeoJSON, useMap, CircleMarker, Popup } from 'react-leaflet'
 import L from 'leaflet'
@@ -101,7 +102,7 @@ function LegendCard({ layer, status, asOf, count }: { layer: VectorLayer; status
             ? `${layer.asOfLabel ?? 'As of'} ${asOf}`
             : <span className="text-secondary-ink">{count} active</span>
   return (
-    <div className="absolute bottom-3 right-3 z-[1000] rounded-lg border border-black/10 bg-white/95 px-3 py-2 font-dm-sans">
+    <div className="absolute bottom-3 right-3 rounded-lg border border-black/10 bg-white/95 px-3 py-2 font-dm-sans" style={{ zIndex: MAP_LAYER.control }}>
       <div className="text-[14px] font-semibold text-forest-green">{layer.attribution}</div>
       <div className="mb-1.5 text-[14px] text-secondary-ink">{line}</div>
       {layer.legend.map(({ color, label }) => (
@@ -418,7 +419,7 @@ function VectorLayerView({ layer, runtime, center, zoom, countyLabel, selectedFi
   }
 
   return (
-    <div className="relative h-[400px] overflow-hidden rounded-xl border border-forest-green/10">
+    <div className={`${MAP_SEAL} h-[400px] overflow-hidden rounded-xl border border-forest-green/10`} data-audit="map-box">
       <MapContainer center={center} zoom={zoom} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
         {/* County base grid FIRST → bottom of the overlay stack, under the data layer. */}
         <CountyLines selectedFips={selectedFips} />
@@ -462,7 +463,7 @@ function RadarFrameTiles({ service, frameId, size, opacity, fade }: { service: s
       getTileUrl(coords: L.Coords) { return radarTileUrl(service, frameId, size, coords.z - down, coords.x, coords.y) },
     })
     const Ctor = Frame as unknown as new (url: string, opts?: L.TileLayerOptions) => L.TileLayer
-    const layer = new Ctor('', { opacity: 0, zIndex: 500, tileSize: size, className: fade ? 'leaflet-radar-fade' : undefined })
+    const layer = new Ctor('', { opacity: 0, zIndex: MAP_LAYER.radarTiles, tileSize: size, className: fade ? 'leaflet-radar-fade' : undefined })
     layer.addTo(map)
     layerRef.current = layer
     return () => { map.removeLayer(layer); layerRef.current = null }
@@ -565,7 +566,7 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
   const old = ageMin != null && ageMin > layer.oldAfterMin
 
   return (
-    <div className="relative h-[400px] overflow-hidden rounded-xl border border-forest-green/10">
+    <div className={`${MAP_SEAL} h-[400px] overflow-hidden rounded-xl border border-forest-green/10`} data-audit="map-box">
       {/* Cross-fade timing — the className lands on each radar buffer's Leaflet layer
           container, whose opacity setOpacity animates over fadeMs (a radar-def knob). */}
       <style dangerouslySetInnerHTML={{ __html: `.leaflet-radar-fade{transition:opacity ${layer.fadeMs}ms linear;}` }} />
@@ -597,7 +598,7 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
           type="button"
           onClick={() => setPlaying(p => !p)}
           aria-pressed={playing}
-          className="absolute bottom-3 left-3 z-[1000] rounded-lg border border-black/10 bg-white/95 px-3 py-1.5 font-dm-sans text-[14px] font-semibold text-forest-green hover:bg-white"
+          className="absolute bottom-3 left-3 rounded-lg border border-black/10 bg-white/95 px-3 py-1.5 font-dm-sans text-[14px] font-semibold text-forest-green hover:bg-white" style={{ zIndex: MAP_LAYER.control }}
         >
           {playing ? '❚❚ Pause' : '▶ Play'}
         </button>
@@ -610,7 +611,7 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
           'empty' = a genuine quiet day; 'error' (incl. the request timeout) = rust "Alerts
           unavailable"; 'loading' stays silent so the radar never looks blocked. */}
       {ALERTS_LAYER && alertsStatus !== 'loading' && (
-        <div className="absolute top-3 right-3 z-[1000] rounded-lg border border-black/10 bg-white/95 px-3 py-1.5 font-dm-sans text-[14px]">
+        <div className="absolute top-3 right-3 rounded-lg border border-black/10 bg-white/95 px-3 py-1.5 font-dm-sans text-[14px]" style={{ zIndex: MAP_LAYER.control }}>
           {alertsStatus === 'error'
             ? <span style={{ color: warning }}>Alerts unavailable</span>
             : alertsStatus === 'empty'
@@ -621,7 +622,7 @@ function RadarLayerView({ layer, center, zoom, selectedFips, alertsEndpoint }: {
 
       {/* Legend + the frame's own time ("Radar as of HH:MM"), how old the newest one is
           once that matters, or the honest-degraded note. */}
-      <div className="absolute bottom-3 right-3 z-[1000] max-w-[176px] rounded-lg border border-black/10 bg-white/95 px-3 py-2 font-dm-sans">
+      <div className="absolute bottom-3 right-3 max-w-[176px] rounded-lg border border-black/10 bg-white/95 px-3 py-2 font-dm-sans" style={{ zIndex: MAP_LAYER.control }}>
         <div className="text-[14px] font-semibold leading-tight text-forest-green">{layer.attribution}</div>
         <div className="mb-1.5 text-[14px] text-secondary-ink">
           {status === 'loading'
@@ -671,7 +672,7 @@ function ArcgisExportTiles({ service, layerId, opacity }: { service: string; lay
     // url template unused (getTileUrl is overridden). Leaflet's Class.extend returns a
     // no-arg-typed constructor, so cast it to the real TileLayer (url, options) signature.
     const Ctor = AhpsLayer as unknown as new (url: string, opts?: L.TileLayerOptions) => L.TileLayer
-    const layer = new Ctor('', { opacity, zIndex: 450 })
+    const layer = new Ctor('', { opacity, zIndex: MAP_LAYER.rainTiles })
     layer.addTo(map)
     return () => { map.removeLayer(layer) }
   }, [map, service, layerId, opacity])
@@ -732,7 +733,7 @@ function RasterLayerView({ layer, center, zoom, selectedFips }: {
     : null
 
   return (
-    <div className="relative h-[400px] overflow-hidden rounded-xl border border-forest-green/10">
+    <div className={`${MAP_SEAL} h-[400px] overflow-hidden rounded-xl border border-forest-green/10`} data-audit="map-box">
       <MapContainer center={center} zoom={layer.defaultZoom ?? zoom} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
         {/* County base grid FIRST → overlayPane sits above the tilePane, so the county
             outline draws OVER the precip raster (county outlined, precip colored inside). */}
@@ -753,7 +754,7 @@ function RasterLayerView({ layer, center, zoom, selectedFips }: {
       {/* In-view window control — BOTTOM-RIGHT so the interactive toggle sits in the phone
           thumb-zone (the read-only legend takes the top). Right-aligned, so it stays clear
           of Leaflet's zoom +/- (top-left). */}
-      <div className="absolute bottom-3 right-3 z-[1000] flex gap-1 rounded-lg border border-black/10 bg-white/95 p-1">
+      <div className="absolute bottom-3 right-3 flex gap-1 rounded-lg border border-black/10 bg-white/95 p-1" style={{ zIndex: MAP_LAYER.control }}>
         {layer.windows.map((w, i) => (
           <button
             key={w.label}
@@ -776,7 +777,7 @@ function RasterLayerView({ layer, center, zoom, selectedFips }: {
           SHORT title (the full "NOAA/NWS AHPS" attribution already shows in the caption under
           the map) and a width cap so a long "as of"/error note wraps instead of covering the
           county. */}
-      <div className="absolute top-3 right-3 z-[1000] max-w-[128px] rounded-lg border border-black/10 bg-white/95 px-2 py-1.5 font-dm-sans">
+      <div className="absolute top-3 right-3 max-w-[128px] rounded-lg border border-black/10 bg-white/95 px-2 py-1.5 font-dm-sans" style={{ zIndex: MAP_LAYER.control }}>
         <div className="text-[14px] font-semibold leading-tight text-forest-green">{layer.legendTitle}</div>
         <div className="mb-1 text-[14px] leading-tight text-secondary-ink">
           {status === 'loading'

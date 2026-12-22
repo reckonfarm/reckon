@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
@@ -97,7 +98,7 @@ export default function SiteHeader({ center, signedIn = false, below }: Props) {
   }, [user])
 
   return (
-    <header className="sticky top-0 z-20 border-b border-forest-green/10 bg-cream/90 backdrop-blur-sm">
+    <header className="sticky top-0 border-b border-forest-green/10 bg-cream/90 backdrop-blur-sm" style={{ zIndex: LAYER.header }}>
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-y-1 px-4 py-3 sm:px-6 lg:px-8">
 
         <Link href="/" className="flex min-h-[48px] flex-col justify-center leading-tight">

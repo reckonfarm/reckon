@@ -34,7 +34,7 @@ import { UNDO_HOLD_MS } from '@/app/dashboard/components/RepeatLastCard'
 import { openLogIt } from '@/app/dashboard/components/LogIt'
 import { navigateTo } from '@/lib/standalone-nav'
 import { deleteWithUndo, callDelete, restoreFromTrash, showNotice } from '@/lib/undo'
-import { calvingLine, heldHeads, JOIN_ACTION_WORDS } from '@/lib/cattle/join'
+import { calvingLine, heldHeads, JOIN_ACTION_WORDS, pairsOut } from '@/lib/cattle/join'
 import { calvesAtSideLine, countsRow, latestTallyThisYear, shortOrOver, TALLY_CLASSES, type CountEntry } from '@/lib/cattle/counts'
 
 // Capture-first herd entry. The fast path is class → head → weight (+ lb/cwt); those four
@@ -533,8 +533,8 @@ export default function HerdForm({ initialLots, lastWork = {}, where = {}, count
           { label: 'Split', onSelect: () => openLogIt({ type: 'split', lot: lot.id }) },
           // Block 68: the calf tally is recorded FROM a bunch of pairs — or of cows, for an outfit that never renamed them.
           ...(TALLY_CLASSES.includes(lot.class) ? [{ label: 'Calves counted', onSelect: () => openLogIt({ type: 'calves_counted', lot: lot.id }) }] : []),
-          // Block 72: some head leave this bunch and join another. Out of a bunch of cows that is a pair-out.
-          ...(lots.length > 1 || lot.class === 'cows' ? [{ label: JOIN_ACTION_WORDS[lot.class === 'cows' ? 'pair_out' : 'move'], onSelect: () => openLogIt({ type: 'join', lot: lot.id }) }] : []),
+          // Block 72: some head leave this bunch and join another. Out of a bunch of cows or heifers that is a pair-out.
+          ...(lots.length > 1 || pairsOut(lot.class) ? [{ label: JOIN_ACTION_WORDS[pairsOut(lot.class) ? 'pair_out' : 'move'], onSelect: () => openLogIt({ type: 'join', lot: lot.id }) }] : []),
         ],
         del: { onSelect: () => removeLot(lot) },
       }}>

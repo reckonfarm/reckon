@@ -1,4 +1,5 @@
 'use client'
+import { LAYER } from '@/lib/layers'
 import { useEffect, useRef, useState } from 'react'
 import { Input } from '@/app/components/ui/Field'
 import { RANCH_NAME_MAX } from '@/lib/ranch-membership'
@@ -66,7 +67,7 @@ export default function SetupForm({ initialCounty = null }: { /** Block 74 (F-00
           )}
         </label>
         {!county && results.length > 0 && (
-          <ul role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl border border-forest-green/15 bg-white" data-audit="setup-county-results">
+          <ul role="listbox" className="absolute left-0 right-0 top-full mt-1 max-h-64 overflow-y-auto rounded-xl border border-forest-green/15 bg-white" style={{ zIndex: LAYER.pageMenu }} data-audit="setup-county-results">
             {results.map(c => (
               <li key={c.fips} role="option" aria-selected={false}>
                 <button type="button" onMouseDown={() => { setCounty(c); setResults([]) }} className="min-h-[48px] w-full px-4 text-left font-dm-sans text-[16px] text-forest-green hover:bg-cream" data-audit="setup-county-option" data-fips={c.fips}>{c.name}, {c.state}</button>

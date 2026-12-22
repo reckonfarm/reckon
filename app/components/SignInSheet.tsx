@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
@@ -44,7 +45,7 @@ export default function SignInSheet() {
 
   if (!ask) return null
   return (
-    <BottomSheet open onClose={closeSignInSheet} label="Sign in to Dryline" panelAudit="sign-in-sheet" z={80}>
+    <BottomSheet open onClose={closeSignInSheet} label="Sign in to Dryline" panelAudit="sign-in-sheet" z={LAYER.signIn}>
       <div className="px-5 pb-8 pt-2">
         <SignInForm next={ask.returnTo} initialMode={ask.mode} inSheet />
       </div>

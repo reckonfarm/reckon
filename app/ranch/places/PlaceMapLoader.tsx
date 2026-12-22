@@ -22,10 +22,14 @@ export interface MapShape {
   ring: LatLng[]
   /** Draft shapes draw in the draw colour so they read as not-yet-saved. */
   draft?: boolean
-  /** Block 26: a place with a bunch on it is filled in that bunch's colour. */
-  fill?: string
-  /** Block 26c: the label inside an occupied place — head · bunch name. */
+  /** Block 75: what kind of place it is — the outline, the fill and a stack's marker take the kind's colour (lib/places/kinds). */
+  kind?: string
+  /** Block 75: the place's name, painted on it when there is room. */
+  name?: string
+  /** Block 26c: the second line of an occupied place's label — head · bunch name. */
   label?: string
+  /** …and the dot before it: the bunch's own colour, the one its move is drawn in. */
+  labelColor?: string
   /** Block 26c: a move landed here moments ago — one settle of the outline, then still. */
   pulse?: boolean
 }
@@ -80,6 +84,10 @@ export interface PlaceMapProps {
   zoomControl?: boolean
   /** Block 42: Locate found the phone — the overview's owner decides what that ground means. */
   onLocate?: (p: LatLng, accuracyM: number) => void
+  /** Block 75: the place being looked at or edited — its outline is heavier. */
+  selectedId?: string | null
+  /** Block 75: the kinds the ranch has. Given, the map offers its Key. */
+  kinds?: { kind: string; label: string; color: string; count: number }[]
   /** Block 29: one straight line, origin → destination — a move, never a drawn route. */
   line?: { from: LatLng; to: LatLng; color: string } | null
   /** Block 26: frame the map to ONE place — set when a place is picked from the key, where the map cannot know which ground was meant. `n` re-fires it for the same place. */

@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useUndo, runUndo, dismissUndo, UNDO_MS } from '@/lib/undo'
@@ -29,7 +30,7 @@ export default function UndoStrip() {
   const left = Math.ceil(remaining / 1000)
   const pct = Math.max(0, Math.min(100, (remaining / UNDO_MS) * 100))
   return (
-    <div className="pointer-events-none fixed inset-x-0 z-40 px-4" style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }} data-audit="undo-layer">
+    <div className="pointer-events-none fixed inset-x-0 px-4" style={{ zIndex: LAYER.undo, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }} data-audit="undo-layer">
       <div className="pointer-events-auto mx-auto max-w-2xl overflow-hidden rounded-lg bg-ink text-cream shadow-lg" role="status" aria-live="polite" data-audit="undo-strip" data-state={item.state} onClick={item.state !== 'shown' && item.state !== 'undoing' ? dismissUndo : undefined}>
         <div className="flex items-center gap-3 px-4 py-2">
           <p className="min-w-0 flex-1 font-dm-sans text-[17px] leading-snug">

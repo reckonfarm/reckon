@@ -2,12 +2,15 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import KindSwatch from '@/app/components/KindSwatch'
+import { kindLabel } from '@/lib/places/kinds'
 import HeldRow from '@/app/components/HeldRow'
 import { fmtAcres } from '@/lib/places/geo'
 
 // ─── Places sorted by what they are (Block 43) ───────────────────────────────
 // Four groups — pastures, fields, yards, points — each a count you tap open.
-// Inside, a name and its acres, nothing else. The one gesture everywhere: tap
+// Inside, a name with its kind — the colour it has on the map, and the word — and
+// its acres, nothing else. The one gesture everywhere: tap
 // opens the place, hold is Fix and Delete. No sentence explains any of it.
 
 export interface KindGroup {
@@ -38,7 +41,10 @@ export default function PlacesByKind({ groups }: { groups: KindGroup[] }) {
                   <li key={p.id} data-audit="place-branch" data-kind={p.kind} id={`place-${p.id}`}>
                     <HeldRow label={p.name} openHref={`/ranch/places/${p.id}`} fixHref={`/ranch/places/${p.id}#edit`} del={{ kind: 'place', id: p.id }}>
                       <Link href={`/ranch/places/${p.id}`} className="flex min-h-[56px] items-center justify-between gap-3 px-4 py-3 pl-8 hover:bg-forest-green/[0.03]" data-audit="place-row" data-id={p.id}>
-                        <span className="min-w-0 truncate font-dm-sans text-[17px] font-semibold text-ink">{p.name}</span>
+                        <span className="flex min-w-0 items-center gap-2 font-dm-sans text-[17px] text-ink">
+                          <KindSwatch kind={p.kind} />
+                          <span className="min-w-0 truncate"><span className="font-semibold">{p.name}</span> <span className="text-secondary-ink" data-audit="place-kind">· {kindLabel(p.kind)}</span></span>
+                        </span>
                         {fmtAcres(p.acres) && <span className="shrink-0 font-dm-sans text-[16px] tabular-nums text-ink" data-audit="place-acres">{fmtAcres(p.acres)}</span>}
                       </Link>
                     </HeldRow>

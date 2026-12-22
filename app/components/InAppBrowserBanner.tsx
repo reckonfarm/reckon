@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { isInAppBrowser, isStandalone, PHONE_PATH } from '@/lib/phone'
@@ -36,7 +37,7 @@ export default function InAppBrowserBanner() {
   if (!show || pathname.startsWith('/invite/') || pathname === PHONE_PATH) return null
 
   return (
-    <div className="sticky top-0 z-50 border-b border-rust/20 bg-rust/[0.06] px-4 py-2.5" data-audit="inapp-banner">
+    <div className="sticky top-0 border-b border-rust/20 bg-rust/[0.06] px-4 py-2.5" style={{ zIndex: LAYER.banner }} data-audit="inapp-banner">
       <div className="mx-auto flex max-w-2xl items-start gap-3">
         <svg className="mt-0.5 h-4 w-4 flex-shrink-0 text-rust" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" />

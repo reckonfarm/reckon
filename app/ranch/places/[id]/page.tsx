@@ -14,6 +14,7 @@ import { privateTitle } from '@/lib/private-title'
 import PlaceActions from '../PlaceActions'
 import RecordHere from '../RecordHere'
 import DrawPlace from '../DrawPlace'
+import KindSwatch from '@/app/components/KindSwatch'
 import EditPlace from '../EditPlace'
 import { placeRing, resolveMapCentre } from '@/lib/places/anchor'
 import { kindLabel } from '@/lib/places/kinds'
@@ -74,9 +75,9 @@ export default async function PlacePage({ params }: { params: Promise<{ id: stri
             shows only the way back — the route refuses every other edit on one,
             so offering more would be a button that can only fail. */}
         <EditPlace place={{ id: place.id, name: place.name, kind: place.kind, updatedAt: place.updated_at, retiredAt: place.retired_at, parentId: parent?.id ?? null, parentName: parent?.name ?? null, pinned: !!place.pinned_at }}>
-        <p className={EYEBROW}>{kindLabel(place.kind)}{place.deleted_at ? ` · ${REMOVED}` : place.retired_at ? ' · retired' : ''}</p>
+        <p className={EYEBROW} data-audit="place-card-kind">{kindLabel(place.kind)}{place.deleted_at ? ` · ${REMOVED}` : place.retired_at ? ' · retired' : ''}</p>
         {/* Block 37: the name IS the control — tap it, type, Done. A place in the trash keeps its name as it is. */}
-        <h1 className="mt-1 type-page-heading text-ink">{place.retired_at ? place.name : <PlaceNameTap placeId={place.id} name={place.name} className="type-page-heading text-ink" />}</h1>
+        <h1 className="mt-1 flex items-center gap-2 type-page-heading text-ink"><KindSwatch kind={place.kind} />{place.retired_at ? place.name : <PlaceNameTap placeId={place.id} name={place.name} className="type-page-heading text-ink" />}</h1>
         {/* Block 7A: where it sits, and what sits in it. The parent is a link
             only when it is live; a parent that is retired or in the trash is
             not a place anyone can open, so it is not named here. */}
@@ -128,7 +129,7 @@ export default async function PlacePage({ params }: { params: Promise<{ id: stri
                     {/* Block 13: the same hold as the list. */}
                     <HeldRow label={c.name} openHref={`/ranch/places/${c.id}`} fixHref={`/ranch/places/${c.id}#edit`} del={{ kind: 'place', id: c.id }}>
                     <Link href={`/ranch/places/${c.id}`} className="flex min-h-[56px] items-center justify-between gap-3 px-4 py-3 hover:bg-forest-green/[0.03]" data-audit="place-child-row">
-                      <span className="font-dm-sans text-[17px] font-semibold text-ink">{c.name} <span className="font-normal text-secondary-ink">· {kindLabel(c.kind)}</span></span>
+                      <span className="font-dm-sans text-[17px] font-semibold text-ink"><KindSwatch kind={c.kind} className="mr-2 align-[-2px]" />{c.name} <span className="font-normal text-secondary-ink">· {kindLabel(c.kind)}</span></span>
                       <span aria-hidden className="shrink-0 font-dm-sans text-[17px] text-secondary-ink">→</span>
                     </Link>
                     </HeldRow>

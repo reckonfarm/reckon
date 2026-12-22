@@ -3653,11 +3653,14 @@ async function main() {
       await page.waitForTimeout(1500)
       await frame(p26.id)
       const labels = await labelOn()
-      const swatch = rgbToHex(await page.locator('[data-audit="ranch-map"] .leaflet-tooltip.dryline-place-label span').filter({ hasText: LOT26 }).first().evaluate(e => getComputedStyle(e).color).catch(() => ''))
-      const paint = await outline(swatch, ring26)
+      const swatch = rgbToHex(await page.locator('[data-audit="ranch-map"] [data-audit="map-place-bunch"]').filter({ hasText: LOT26 }).locator('[data-audit="map-bunch-dot"]').first().evaluate(e => getComputedStyle(e).backgroundColor).catch(() => ''))
+      // Block 75 (PK): the outline is the KIND's colour, not the bunch's — pasture green. The
+      // bunch is the second line of the label, in its own colour. Written here, not imported.
+      const PASTURE = '#399D5B'
+      const paint = await outline(PASTURE, ring26)
       const pillButtons = await page.locator('[data-audit="ranch-map"] [data-audit="map-pill"] button').count()
       // Anything floating over the map that is not the pill: Leaflet's own zoom control, or any button positioned inside the map's frame.
-      const floating = await page.locator('[data-audit="ranch-map"] .leaflet-container').first().evaluate(el => { const frame = el.parentElement!; const over = Array.from(frame.querySelectorAll('button, a')).filter(b => !b.closest('[data-audit="map-pill"]') && !b.closest('.leaflet-control-attribution') && getComputedStyle(b).position !== 'static' || !!b.closest('.leaflet-control-zoom')); return over.length })
+      const floating = await page.locator('[data-audit="ranch-map"] .leaflet-container').first().evaluate(el => { const frame = el.parentElement!; const over = Array.from(frame.querySelectorAll('button, a')).filter(b => !b.closest('[data-audit="map-pill"]') && !b.closest('[data-audit="map-key"]') && !b.closest('.leaflet-control-attribution') && getComputedStyle(b).position !== 'static' || !!b.closest('.leaflet-control-zoom')); return over.length })
       // THE CONTROL — this read must be able to FAIL. A second pasture, drawn,
       // with no bunch on it: framed the same way and read for the same colour,
       // it has to come back empty, or the read proves nothing.
@@ -3667,9 +3670,11 @@ async function main() {
       await page.locator('[data-audit="ranch-map"] .leaflet-overlay-pane canvas').first().waitFor({ timeout: 25_000 }).catch(() => {})
       await frame(pEmpty!.id)
       const control = await outline(swatch, ringEmpty)
+      const controlGold = await outline('#B08B0E', ringEmpty)
+      const controlBunch = await page.locator(`[data-audit="ranch-map"] .leaflet-tooltip:has([data-place="${pEmpty!.id}"]) [data-audit="map-place-bunch"]`).count()
       const controlLabels = (await labelOn()).filter(t => /26 empty/.test(t))
-      record('26c: THE CONTROL — a drawn pasture with NO bunch, framed and read the same way, has none of the bunch\'s colour on its edge and no label: both reads can go red',
-        control.edges >= 4 && control.hit === 0 && controlLabels.length === 0, `edges ${control.edges} · in the bunch's colour ${control.hit} (want 0) · labels on it ${controlLabels.length}`)
+      record('26c: THE CONTROL — a drawn pasture with NO bunch, framed and read the same way, has none of the bunch\'s colour and none of a hay field\'s on its edge, and its own name with no bunch under it: both reads can go red',
+        control.edges >= 4 && control.hit === 0 && controlGold.hit === 0 && controlLabels.length === 1 && controlBunch === 0, `edges ${control.edges} · in the bunch's colour ${control.hit} (want 0) · in hay gold ${controlGold.hit} (want 0) · its name ${controlLabels.length} · bunch lines ${controlBunch}`)
       const mapBox = await page.locator('[data-audit="ranch-map"] .leaflet-container').boundingBox().catch(() => null)
       const mapWords = ((await page.locator('[data-audit="ranch-map"] .leaflet-container').evaluate(el => Array.from(el.querySelectorAll('p')).map(p => (p as HTMLElement).innerText).join(' | ')).catch(() => '')) ?? '').trim()
       // Block 52: the map left Today for Ranch › Ground, where it leads the panel. Today's
@@ -3678,8 +3683,8 @@ async function main() {
       const todayHtml = await (await page.request.get('/today')).text().catch(() => '')
       const offToday = /data-audit="morning-top"/.test(todayHtml) && !/data-audit="ranch-map/.test(todayHtml)
       const label26 = labels.find(t => t.includes(LOT26)) ?? ''
-      record('26/26c → 52: the map leads Ranch › Ground at about 40% of the screen and is not on Today; the occupied pasture has a steady outline in its bunch\'s colour (read off the canvas at its edge) and a label inside — head · bunch name; one pill of two controls and nothing else floating; no other words on the map',
-        moved26.status() === 201 && firstOnGround && offToday && !!mapBox && mapBox.height > 844 * 0.3 && mapBox.height < 844 * 0.5 && paint.edges >= 4 && paint.hit / paint.edges >= 0.6 && label26 === `220 · ${LOT26}` && pillButtons === 2 && floating === 0 && mapWords === '',
+      record('26/26c → 52: the map leads Ranch › Ground at about 40% of the screen and is not on Today; the occupied pasture has an outline in the pasture colour (read off the canvas at its edge) and a label inside — its name, then head · bunch name; one pill of two controls, the Key, and nothing else floating; no other words on the map',
+        moved26.status() === 201 && firstOnGround && offToday && !!mapBox && mapBox.height > 844 * 0.3 && mapBox.height < 844 * 0.5 && paint.edges >= 4 && paint.hit / paint.edges >= 0.6 && label26 === `${PREFIX} 26 pasture 220 · ${LOT26}` && pillButtons === 2 && floating === 0 && mapWords === '',
         `move ${moved26.status()} · leads Ground ${firstOnGround} · off Today ${offToday} · map ${mapBox ? Math.round(mapBox.height) : '?'}px · colour ${swatch} · edge ${paint.hit} of ${paint.edges} in it · label "${label26}" · pill ${pillButtons} · floating ${floating} · words "${mapWords}"`)
 
       await page.locator(`[data-audit="ranch-map-place-button"][data-place="${p26.id}"]`).evaluate(el => (el as HTMLButtonElement).click())
@@ -3824,7 +3829,7 @@ async function main() {
         const canvases = Array.from(document.querySelectorAll('[data-audit="ranch-map"] .leaflet-overlay-pane canvas'));
         const box = c.getBoundingClientRect();
         const sample = (px, py, hex) => { const want = [parseInt(hex.slice(1,3),16), parseInt(hex.slice(3,5),16), parseInt(hex.slice(5,7),16)]; for (const cv of canvases) { const r = cv.getBoundingClientRect(), ctx = cv.getContext('2d'); if (!ctx) continue; const sc = cv.width / r.width; const sx = Math.round((px - r.left) * sc) - 5, sy = Math.round((py - r.top) * sc) - 5; if (sx < 0 || sy < 0 || sx + 10 > cv.width || sy + 10 > cv.height) continue; const d = ctx.getImageData(sx, sy, 10, 10).data; for (let i = 0; i < d.length; i += 4) if (d[i+3] > 60 && Math.abs(d[i]-want[0]) < 30 && Math.abs(d[i+1]-want[1]) < 30 && Math.abs(d[i+2]-want[2]) < 30) return 1 } return 0 };
-        const label = Array.from(document.querySelectorAll('.dryline-place-label span')).map(s => getComputedStyle(s).color)[0] || '';
+        const label = Array.from(document.querySelectorAll('[data-audit="map-bunch-dot"]')).map(s => getComputedStyle(s).backgroundColor)[0] || '';
         const m = label.match(/\\d+/g) || []; const hex = '#' + m.slice(0,3).map(n => Number(n).toString(16).padStart(2,'0')).join('');
         const centre = (pts) => ({ lat: (Math.min(...pts.map(p=>p[1])) + Math.max(...pts.map(p=>p[1]))) / 2, lng: (Math.min(...pts.map(p=>p[0])) + Math.max(...pts.map(p=>p[0]))) / 2 });
         const a = centre(ring26); const b = centre(${JSON.stringify(ringEmpty)});

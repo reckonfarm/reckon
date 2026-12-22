@@ -168,6 +168,35 @@ async function main() {
       `${phone1.ok ? 'one lands' : 'FIRST REFUSED'} · ${phone2.ok === false && phone2.reason === 'stale' && !!phone2.message ? 'the other is refused as data and says so' : `second ${phone2.ok ? 'SAVED' : phone2.reason}`} · ${await both()}`)
     check('  what the second phone is told', 'That bunch now reads 588 head, not 600 — someone else changed it. Check theirs, then record yours again.', String(phone2.message))
 
+    // ── Block 75, Part 0: PK's rulings on Block 72 ──
+    console.log('\n── the kind stays on the record · heifers pair out · a move dated behind a head count ──')
+    await reset()
+    const kept = await send({ id: HEAVIES, head: 612 }, NORTH, 12, day('2027-03-01'))
+    // The one update the route makes after the working lands (lib/cattle/join-reads keepJoinKind), with its own triggers live.
+    await sql.unsafe(`update public.events set payload = payload || '{"join_kind":"pair_out"}'::jsonb where id = '${kept.id}'`)
+    check('writing the kind on the record moves no head', 'Heavies 600 · North pairs 12', await both())
+    const old = await send({ id: HEAVIES, head: 600 }, NORTH, 9, day('2027-03-02'))
+    await sql.unsafe(`update public.herd_lots set class = 'old_cows' where id = '${HEAVIES}'`)
+    const kinds = async () => (await moves()).map(m => `${m.head}: ${JOIN_KIND_WORDS[m.kind]}`).join(' · ')
+    check('Heavies made Old cows later: the record that carries its kind still says Paired out; an older one with none reads from the classes', '12: Paired out · 9: Moved to a bunch', await kinds())
+    await sql.unsafe(`update public.events set deleted_at = now() where id = '${old.id}'`)
+
+    await reset()
+    await sql.unsafe(`update public.herd_lots set class = 'heifers' where id = '${HEAVIES}'`)
+    const heif = await send({ id: HEAVIES, head: 612 }, NORTH, 12, day('2027-03-01'))
+    check('heifers into pairs is a pair-out, and is in the year\'s tally', '12 pairs out to North pairs. | 600 left in Heavies. North pairs is now 12. | 12 paired out of Heavies since Mar 1.', (await receiptOf(heif.id)).join(' | '))
+    await sql.unsafe(`update public.herd_lots set class = 'old_cows' where id = '${HEAVIES}'`)
+    check('old cows into pairs is not', '12: Moved to a bunch', await kinds())
+
+    // Heavies was counted on Mar 5; a pair-out is then recorded for Mar 1. The count already took it in.
+    await reset(day('2027-01-15'), 612)
+    await sql.unsafe(`insert into public.events (id, user_id, ranch_id, type, ts, payload, schema_version) values (gen_random_uuid(), '${USER}', '${RANCH}', 'head_count_set', '${day('2027-03-02')}', '${JSON.stringify({ source: 'manual', lot_id: HEAVIES, head_before: 612, head_after: 600, reason: 'count' })}', 1)`)
+    const late = await send({ id: HEAVIES, head: 600 }, NORTH, 12, day('2027-03-01'))
+    const lm = (await moves()).find(m => m.id === late.id)!
+    check('a pair-out dated before Heavies\' latest count takes no head off it, and the receipt says so and claims no number for it',
+      'Heavies 600 · North pairs 12 | 12 pairs out to North pairs. | The move is on the record. The head of Heavies was set by the count on Mar 2. North pairs is now 12. | 12 paired out of Heavies since Mar 1.',
+      `${await both()} | ${joinReceipt(lm, pairedOut(await moves(), HEAVIES, NOW), NOW, { from: day('2027-03-02'), to: null }).join(' | ')}`)
+
     console.log('\n── what it refuses, and that nothing moves when it does ──')
     await reset()
     const cross = await send({ id: HEAVIES, head: 612 }, THEIRS, 12, day('2027-03-01'))

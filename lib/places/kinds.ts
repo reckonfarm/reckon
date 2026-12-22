@@ -34,6 +34,50 @@ export const PLACE_KINDS: readonly PlaceKind[] = [
   { value: 'tank',      label: 'Tank',      hint: 'Water' },
 ] as const
 
+// ─── One colour per kind, everywhere (Block 75) ───────────────────────────────
+// The map's outline and fill, its key, the places list and a place's own card all
+// read THIS table. Colour is never the only signal: the kind's word stands beside
+// every swatch.
+//
+// Picked by measure, not by eye. Every shade is 3:1 or better on cream — the line
+// it is drawn over on the map, and the paper it sits on in a list — and any two are
+// at least 29 apart (CIE76) as seen by full colour vision and by the two kinds of
+// red-green blindness, because they differ in lightness and not just in hue.
+// The slate is for a kind this file has not heard of.
+const COLOR = {
+  pasture: '#399D5B',     // green
+  field: '#B08B0E',       // hay gold
+  stackyard: '#65300C',   // brown
+  stack: '#230F07',       // dark brown, drawn as a solid marker
+  water: '#176AC9',       // blue
+  corral: '#7D818C',      // grey
+  other: '#2B3D55',       // slate
+} as const
+
+// `kind` is free text in the database, so a kind an older writer stored is read by
+// its word: a reservoir and a creek are water, a corral and a pen are corral.
+const WATER = /\b(tank|water|reservoir|pond|dam|well|creek|spring|trough|river)s?\b/
+const CORRAL = /\b(corral|yard|gate|pen|shop|barn|house)s?\b/
+const HAY = /\b(field|meadow|hay)s?\b/
+
+/** The colour of a kind of place. */
+export function placeColor(kind: string): string {
+  const k = kind.trim().toLowerCase().replace(/_/g, ' ')
+  if (k === 'pasture' || k === 'stackyard' || k === 'stack' || k === 'field') return COLOR[k]
+  if (WATER.test(k)) return COLOR.water
+  if (CORRAL.test(k)) return COLOR.corral
+  if (HAY.test(k)) return COLOR.field
+  return COLOR.other
+}
+
+/** The kinds among these places, in the picker's own order, with how many of each. */
+export function kindCounts(kinds: string[]): { kind: string; label: string; color: string; count: number }[] {
+  const by = new Map<string, number>()
+  for (const k of kinds) by.set(k, (by.get(k) ?? 0) + 1)
+  const at = (k: string) => { const i = PLACE_KINDS.findIndex(p => p.value === k); return i < 0 ? PLACE_KINDS.length : i }
+  return [...by].map(([kind, count]) => ({ kind, label: kindLabel(kind).replace(/^./, c => c.toUpperCase()), color: placeColor(kind), count })).sort((a, b) => at(a.kind) - at(b.kind) || a.label.localeCompare(b.label))
+}
+
 export const DEFAULT_KIND = 'field'
 
 export const MAX_NAME = 60

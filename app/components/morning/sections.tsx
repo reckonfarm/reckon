@@ -50,7 +50,7 @@ const shortTown = (t: string) => t.replace(/,\s*[A-Z]{2}$/, '')
 const HOLD = { place: 'min-h-[132px]', weather: 'min-h-[320px] min-[360px]:min-h-[268px]', cattle: 'min-h-[430px] min-[360px]:min-h-[392px]', news: 'min-h-[428px] min-[360px]:min-h-[358px]' }
 const Hold = ({ h }: { h: string }) => <div className={`${h} rounded-xl border border-rule bg-surface`} aria-hidden />
 const HEAD = `${EYEBROW} !text-ink`
-const GO = '-my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-[16px] font-semibold text-forest-green'
+const GO = 'relative -my-3 inline-flex min-h-[48px] items-center gap-1 font-dm-sans text-[16px] font-semibold text-forest-green'
 
 // ── Weather ──────────────────────────────────────────────────────────────────
 // Block 74 (ruling 2): signed in on the ranch's own county, the forecast is for the
@@ -170,7 +170,7 @@ async function MorningCattle({ county, href }: { county: CountyRow; href: string
               ~{result.miles} mi · {saleScope(result)}{old && <span data-audit="morning-sale-read"> · {old}</span>}{' · '}
               <a href={reportUrl(result.slugId)} target="_blank" rel="noopener noreferrer"
                 aria-label={`USDA AMS report ${result.slugId} — opens in a new tab`}
-                className="-my-3 inline-flex min-h-[48px] items-center font-semibold text-forest-green underline underline-offset-2" data-audit="report-link">
+                className="relative -my-3 inline-flex min-h-[48px] items-center font-semibold text-forest-green underline underline-offset-2" data-audit="report-link">
                 Report ↗
               </a>
             </p>

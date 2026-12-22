@@ -1,5 +1,6 @@
 'use client'
 
+import { MAP_LAYER, MAP_SEAL } from '@/lib/layers'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MapContainer, CircleMarker, Popup, GeoJSON, useMap } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
@@ -364,7 +365,7 @@ export default function HayMapClient({
     : null
 
   return (
-    <div style={{ height, width: '100%', position: 'relative' }}>
+    <div className={MAP_SEAL} style={{ height, width: '100%' }} data-audit="map-box">
       <MapContainer
         center={center}
         zoom={zoom}
@@ -444,7 +445,7 @@ export default function HayMapClient({
           chip for small embeds (compactLegend) so it never covers the canvas. */}
       {showLegend && !compactLegend && (
       <div style={{
-        position: 'absolute', bottom: 32, right: 12, zIndex: 1000,
+        position: 'absolute', bottom: 32, right: 12, zIndex: MAP_LAYER.control,
         background: 'white', border: '1px solid rgba(0,0,0,0.1)',
         borderRadius: 8, padding: '8px 12px', fontSize: 11,
         fontFamily: 'var(--font-dm-sans)', maxWidth: 210,
@@ -480,7 +481,7 @@ export default function HayMapClient({
       {/* Compact legend — collapsed-by-default chip; expands to the same D-scale. */}
       {showLegend && compactLegend && (overlayVisible.hayScore || showDrought) && (
       <div ref={legendRef} style={{
-        position: 'absolute', bottom: 32, right: 12, zIndex: 1000,
+        position: 'absolute', bottom: 32, right: 12, zIndex: MAP_LAYER.control,
         fontFamily: 'var(--font-dm-sans)', fontSize: 11,
       }}>
         {legendOpen ? (
@@ -589,7 +590,7 @@ export default function HayMapClient({
         )}
       </div>
       )}
-      <KeyMissingLine className="absolute inset-x-3 bottom-3 z-[1000] rounded-lg bg-white/95 px-3 py-2" />
+      <KeyMissingLine className="absolute inset-x-3 bottom-3 rounded-lg bg-white/95 px-3 py-2" style={{ zIndex: MAP_LAYER.control }} />
     </div>
   )
 }

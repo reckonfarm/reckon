@@ -1,5 +1,6 @@
 'use client'
 
+import { LAYER } from '@/lib/layers'
 import { useEffect, useState } from 'react'
 
 // ─── Edge-swipe back, everywhere (Block 15, ruling 6) ────────────────────────
@@ -48,7 +49,7 @@ export default function EdgeSwipeBack() {
   }, [])
   if (pull < 20) return null
   return (
-    <div aria-hidden className="pointer-events-none fixed left-0 top-1/2 z-[80] -translate-y-1/2" style={{ transform: `translate(${Math.round(pull - 44)}px, -50%)`, opacity: Math.min(1, pull / FIRE_PX) }} data-audit="edge-back">
+    <div aria-hidden className="pointer-events-none fixed left-0 top-1/2 -translate-y-1/2" style={{ zIndex: LAYER.gesture, transform: `translate(${Math.round(pull - 44)}px, -50%)`, opacity: Math.min(1, pull / FIRE_PX) }} data-audit="edge-back">
       <span className="flex h-11 w-11 items-center justify-center rounded-full bg-forest-green text-[22px] text-cream shadow-pop">‹</span>
     </div>
   )

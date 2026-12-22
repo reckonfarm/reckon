@@ -144,7 +144,7 @@ export default function InstallNudge() {
 
   const button = 'w-full min-h-[56px] rounded-xl font-dm-sans text-[18px] font-semibold'
   return (
-    <BottomSheet open={visible} onClose={notNow} label="Put Dryline on your home screen" panelAudit="install-nudge" z={60}>
+    <BottomSheet open={visible} onClose={notNow} label="Put Dryline on your home screen" panelAudit="install-nudge">
       <div className="space-y-5 px-5 pb-6 pt-2">
         <p className="font-fraunces text-[22px] font-semibold leading-tight text-ink">Put Dryline on your home screen.</p>
         <p className="font-dm-sans text-[17px] text-secondary-ink">Opens like an app, works with no signal.</p>
