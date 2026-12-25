@@ -223,9 +223,14 @@ const reset = () => { forgetDraftDropped(); forgetTallyDropped(); clearRideDraft
   check('it keeps going past that too — the gate is what is true, the record is only what was last written',
     total(t.taps) === 231 && againstLine(total(t.taps), BUNCH) === '231 through · 11 more than the 220 on the record',
     `"${againstLine(total(t.taps), BUNCH)}"`)
-  check('the remainder is never part of what is kept — the phone holds taps, and nothing else',
-    JSON.stringify(Object.keys(loadTally()!).sort()) === JSON.stringify(['lotId', 'savedAt', 'startedAt', 'taps']),
-    Object.keys(loadTally()!).sort().join(', '))
+  // Block 42: a count also keeps the two places it moves between. The phone's own copy is read raw —
+  // loadTally drops a key it does not know, so on its own it could never show a remainder being kept.
+  const KEPT = ['fromPlaceId', 'lotId', 'savedAt', 'startedAt', 'taps', 'toPlaceId']
+  const onPhone = Object.keys(JSON.parse(localStorage.getItem(TALLY_KEY)!)).sort()
+  const loaded = Object.keys(loadTally()!).sort()
+  check('the remainder is never part of what is kept — the phone holds the taps, the bunch, the from and to places and two times, and nothing else',
+    JSON.stringify(onPhone) === JSON.stringify(KEPT) && JSON.stringify(loaded) === JSON.stringify(KEPT),
+    `on the phone: ${onPhone.join(', ')} · read back: ${loaded.join(', ')}`)
 }
 
 console.log(`\n${failures ? `${failures} FAILURE(S)` : 'all clear'}`)
