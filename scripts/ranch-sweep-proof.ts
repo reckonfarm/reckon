@@ -27,7 +27,8 @@ interface State { outsider: string; ranches: { suite: string; part: string; id: 
 const [mode, file, only] = process.argv.slice(2)
 let bad = 0
 const say = (ok: boolean, line: string) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${line}`) }
-const must = <T>(r: { data: T | null; error: { message: string } | null }, what: string): T => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data as T }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const must = (r: { data: any; error: { message: string } | null }, what: string): any => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data }
 
 function verdicts() {
   const P = 'SMOKE-FAST', T = ['t1', 't2']
@@ -49,7 +50,7 @@ async function plant() {
     const own = await mk(s.email)
     const ranch = async (part: string, tail: string, members: string[]) => {
       const name = `${s.prefix}${tail}`
-      const id = must(await admin.from('ranches').insert({ name }).select('id').single(), name)!.id as string
+      const id = must(await admin.from('ranches').insert({ name }).select('id').single(), name).id as string
       st.ranches.push({ suite, part, id, name }); save()
       for (const u of members) must(await admin.from('ranch_members').insert({ ranch_id: id, user_id: u, role: 'owner' }).select('ranch_id'), `member of ${name}`)
       return id
@@ -57,7 +58,7 @@ async function plant() {
     await ranch('a', ' proof a outside member', [own, st.outsider])
     await ranch('b', ' proof b no members', [])
     const c = await ranch('c2', ' proof c died', [own])
-    const pl = must(await admin.from('places').insert({ user_id: own, ranch_id: c, name: `${s.prefix} proof pasture`, kind: 'pasture' }).select('id').single(), 'place')!.id as string
+    const pl = must(await admin.from('places').insert({ user_id: own, ranch_id: c, name: `${s.prefix} proof pasture`, kind: 'pasture' }).select('id').single(), 'place').id as string
     must(await admin.from('herd_lots').insert({ id: randomUUID(), ranch_id: c, class: 'cows', name: `${s.prefix} proof bunch`, head_count: 5, avg_weight: 1100, weight_unit: 'lb', place_id: suite === 'markets' ? null : pl, created_by: own, updated_by: own }).select('id'), 'bunch')
   }
   console.log(`planted ${st.ranches.length} ranches, ids in ${file}`)
