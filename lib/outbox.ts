@@ -243,7 +243,7 @@ export function enqueue(body: Record<string, unknown>, label: string, holdMs = 0
   if (existing) {
     const fixed: OutboxItem = { ...existing, body: { ...body, id, created_at: new Date(existing.createdAt).toISOString() }, label, state: 'local', attempts: 0, lastError: undefined, holdUntil: Date.now() + hold, undoable: false, consequence: undefined, followUp: undefined, ...(opts.endpoint ? { endpoint: opts.endpoint } : {}), ...(opts.link ? { link: opts.link } : {}) }
     write(read().map(i => (i.id === id ? fixed : i)))
-    scheduleFlush(hold)
+    scheduleFlush(nextFlushIn())
     return fixed
   }
   const madeAt = Date.now()
@@ -261,7 +261,7 @@ export function enqueue(body: Record<string, unknown>, label: string, holdMs = 0
     ...(opts.link ? { link: opts.link } : {}),
   }
   write([...read(), item])            // throws → caller shows "Couldn't save"
-  scheduleFlush(hold)
+  scheduleFlush(nextFlushIn())
   return item
 }
 
@@ -389,8 +389,9 @@ async function uploadOne(item: OutboxItem): Promise<void> {
 /** Upload everything pending, oldest first, one at a time. Safe to call often. */
 export async function flush(): Promise<void> {
   if (flushing) return
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) { scheduleFlush(RETRY_TIMER_MS); return }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { scheduleFlush(nextFlushIn()); return }
   flushing = true
+  let nothingDueAt: number | undefined
   try {
     for (;;) {
       const now = Date.now()
@@ -401,7 +402,7 @@ export async function flush(): Promise<void> {
       const foreign = read().filter(i => i.owner && owner && i.owner !== owner)
       if (foreign.length) { try { write(read().filter(i => !foreign.includes(i))) } catch { /* keep */ } }
       const next = read().find(i => (i.state === 'local' || i.state === 'queued') && (!i.holdUntil || i.holdUntil <= now))
-      if (!next) break
+      if (!next) { nothingDueAt = now; break }
       await uploadOne(next)
       if (storageIsFull()) break   // ruling 5: the phone, not the signal — stop rather than spin
       const after = read().find(i => i.id === next.id)
@@ -409,7 +410,7 @@ export async function flush(): Promise<void> {
     }
   } finally {
     flushing = false
-    if (pendingCount() > 0) scheduleFlush(RETRY_TIMER_MS)
+    if (pendingCount() > 0) scheduleFlush(nextFlushIn(nothingDueAt))
   }
 }
 
@@ -417,6 +418,23 @@ export async function flush(): Promise<void> {
 function retryRefused(): void {
   const refused = read().filter(i => i.state === 'failed')
   for (const i of refused) update(i.id, { state: 'queued' })
+}
+
+/**
+ * How long until the next flush. There is one timer, so whatever sets it must
+ * answer for every record: the earliest one still in its hold, or, with none in
+ * a hold, the slow retry. A wake or a second save during a hold therefore never
+ * pushes a record back.
+ *
+ * `asOf` is when a flush looked and found nothing due. A hold that ends between
+ * that look and this one still counts as held, or it would wait out the retry.
+ * Never longer than the retry, so a phone whose clock was wrong is looked at again.
+ */
+function nextFlushIn(asOf = Date.now()): number {
+  const holds = read()
+    .filter(i => (i.state === 'local' || i.state === 'queued') && !!i.holdUntil && i.holdUntil > asOf)
+    .map(i => i.holdUntil!)
+  return holds.length ? Math.min(Math.min(...holds) - Date.now(), RETRY_TIMER_MS) : RETRY_TIMER_MS
 }
 
 function scheduleFlush(delayMs: number): void {
