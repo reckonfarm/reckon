@@ -28,6 +28,7 @@ import { randomUUID } from 'node:crypto'
 import { chromium, type Locator, type Page, type BrowserContext } from '@playwright/test'
 import { TEXT_AUDIT, type TextAudit } from './lib/text-audit'
 import { MOVE_NEEDS_BUNCH, NO_PLACE_RECORDED } from '../lib/move-line'
+import { deleteRanches, madeRanch, madeRanchInApp, planRanches, printLeft, ranchTail } from './lib/ranch-sweep'
 
 function loadEnv() {
   for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
@@ -141,6 +142,7 @@ const LOT_NAME = 'Smoke steers'
 async function teardown(label: string) {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
   const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === EMAIL_B || u.email === 'smoke-daily-loop-new@dryline.farm').map(u => u.id)
+  const plan = await planRanches(admin, PREFIX, ids)   // read while the memberships still stand
   let n = 0
   if (ids.length) {
     n += (await admin.from('events').delete().in('user_id', ids).select('id')).data?.length ?? 0
@@ -155,11 +157,12 @@ async function teardown(label: string) {
     n += (await admin.from('operation_profiles').delete().in('user_id', ids).select('user_id')).data?.length ?? 0
     n += (await admin.from('hay_listings').delete().in('user_id', ids).select('id')).data?.length ?? 0
     n += (await admin.from('profiles').delete().in('id', ids).select('id')).data?.length ?? 0
-    n += (await admin.from('ranch_members').delete().in('user_id', ids).select('user_id')).data?.length ?? 0
   }
-  n += (await admin.from('ranches').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0
+  n += (await deleteRanches(admin, plan, label)).gone
+  if (ids.length) n += (await admin.from('ranch_members').delete().in('user_id', ids).select('user_id')).data?.length ?? 0
   for (const id of ids) { await admin.auth.admin.deleteUser(id); n++ }
   console.log(`teardown (${label}): removed ${n}`)
+  printLeft(label)
 }
 
 async function seed() {
@@ -169,6 +172,7 @@ async function seed() {
   const { data: ranch, error: rErr } = await admin.from('ranches').insert({ name: `${PREFIX} ranch` }).select('id').single()
   if (rErr) throw new Error(`ranch: ${rErr.message}`)
   ranchId = ranch.id as string
+  madeRanch(ranchId)
   const { error: mErr } = await admin.from('ranch_members').insert({ ranch_id: ranchId, user_id: userId, role: 'owner' })
   if (mErr) throw new Error(`member: ${mErr.message}`)
   const { data: placeRow, error: pErr } = await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} West stack`, kind: 'stackyard' }).select('id').single()
@@ -4611,6 +4615,7 @@ async function main() {
         await pc.locator('[data-audit="setup-save"]').click()
         await pc.waitForURL(u => u.pathname === '/today', { timeout: 30_000 }).catch(() => {})
         const err = ((await pc.locator('[data-audit="setup-error"]').innerText().catch(() => '')) ?? '').trim()
+        await madeRanchInApp(admin, cu!.user!.id, `${PREFIX} New ranch`)
         const { data: cm } = await admin.from('ranch_members').select('ranch_id, role').eq('user_id', cu!.user!.id)
         const { data: cr } = cm?.[0] ? await admin.from('ranches').select('name, home_county_fips').eq('id', cm[0].ranch_id).maybeSingle() : { data: null }
         await pc.locator('header [data-audit="account-button"]').waitFor({ timeout: 20_000 }).catch(() => {})
@@ -5477,7 +5482,7 @@ async function main() {
   // The commit rides WITH the counts (PK 2026-09-18): a number without the
   // code it came from is a partial, not a result.
   if (namedGaps.length) console.log(`\nGAPS — named, not run on this BASE:\n${namedGaps.map(g => `  · ${g.check.slice(0, 110)}`).join('\n')}`)
-  console.log(`\n${results.length - fails - skips} PASS · ${fails} FAIL · ${namedGaps.length} GAP${skips ? ` · ${skips} SKIP` : ''}${fails ? '  — BLOCKED' : ''}${process.env.ONLY ? `  — PARTIAL (ONLY=${process.env.ONLY})` : ''}  —  ${suiteIdentity()}\n`)
+  console.log(`\n${results.length - fails - skips} PASS · ${fails} FAIL · ${namedGaps.length} GAP${skips ? ` · ${skips} SKIP` : ''}${fails ? '  — BLOCKED' : ''}${process.env.ONLY ? `  — PARTIAL (ONLY=${process.env.ONLY})` : ''}${ranchTail()}  —  ${suiteIdentity()}\n`)
   process.exit(fails ? 1 : 0)
 }
 

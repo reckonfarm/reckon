@@ -154,6 +154,7 @@ import { COUNTS_EMAIL, countTrailChecks } from './lib/count-trail-checks'
 import { PAIR_OUT_EMAIL, pairOutChecks } from './lib/pair-out-checks'
 import { LAYERS_EMAIL, layerSweepChecks } from './lib/layer-sweep-checks'
 import { OUTBOX_EMAIL, outboxTimerChecks } from './lib/outbox-timer-checks'
+import { deleteRanches, madeRanch, planRanches } from './lib/ranch-sweep'
 
 for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
   const p = resolve(process.cwd(), f)
@@ -205,22 +206,21 @@ async function sweep(when: string) {
   const { data: users, error: usersErr } = await admin.auth.admin.listUsers({ perPage: 1000 })
   if (usersErr) leftBehind.push(`the test accounts and everything they made — the account list could not be read: ${why(usersErr)}`)
   const ids = (users?.users ?? []).filter(u => u.email === EMAIL || u.email === HAND_EMAIL || u.email === INVITE_EMAIL || u.email === SETUP_EMAIL || u.email === USUAL_EMAIL || u.email === FIRST_EMAIL || u.email === SHIPPED_EMAIL || u.email === COPY_EMAIL || u.email === COPY_HAND_EMAIL || u.email === COUNTS_EMAIL || u.email === PAIR_OUT_EMAIL || u.email === LAYERS_EMAIL || u.email === OUTBOX_EMAIL).map(u => u.id)
-  for (const t of ['events', 'places', 'herd_lots', 'ranch_members', 'profiles']) {
-    const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
-    if (!ids.length) continue
-    const { error } = await admin.from(t).delete().in(col, ids)
-    if (error) leftBehind.push(`${t} made by the ${ids.length} test accounts — ${why(error)}`)
+  // Which ranches may go is read FIRST, while the memberships that prove whose they are still stand.
+  const plan = await planRanches(admin, PREFIX, ids)
+  const clear = async (tables: string[]) => {
+    for (const t of tables) {
+      const col = t === 'herd_lots' ? 'created_by' : t === 'profiles' ? 'id' : 'user_id'
+      if (!ids.length) continue
+      const { error } = await admin.from(t).delete().in(col, ids)
+      if (error) leftBehind.push(`${t} made by the ${ids.length} test accounts — ${why(error)}`)
+    }
   }
-  const { data: ranches, error: ranchesErr } = await admin.from('ranches').select('id, name')
-  if (ranchesErr) leftBehind.push(`the ${PREFIX} ranches — the list could not be read: ${why(ranchesErr)}`)
-  const junk = ((ranches ?? []) as { id: string; name: string }[]).filter(r => r.name.startsWith(PREFIX)).map(r => r.id)
-  if (junk.length) {
-    const { error } = await admin.from('ranches').delete().in('id', junk)
-    // Read back: which of them still stand is the answer, whatever the delete said.
-    const { data: still, error: stillErr } = await admin.from('ranches').select('id, name').in('id', junk)
-    for (const r of (still ?? []) as { id: string; name: string }[]) leftBehind.push(`ranch "${r.name}" (${r.id}) — ${why(error)}`)
-    if (stillErr) leftBehind.push(`${junk.length} ranches, not known to be gone — ${error ? `the delete: ${why(error)}; ` : ''}reading them back: ${why(stillErr)}`)
-  }
+  // Block 28 (074): a place a bunch stands on, or a child place sits in, goes to the trash instead of going —
+  // and then holds its ranch back. Bunches first; places twice, the children and then what held them.
+  await clear(['events', 'herd_lots', 'places', 'places'])
+  leftBehind.push(...(await deleteRanches(admin, plan, when)).left)
+  await clear(['ranch_members', 'profiles'])
   for (const id of ids) {
     const { error } = await admin.auth.admin.deleteUser(id)
     if (error) leftBehind.push(`account ${(users?.users ?? []).find(u => u.id === id)?.email ?? id} — ${why(error)}`)
@@ -238,6 +238,7 @@ async function seed() {
   const { data: ranch, error: rErr } = await admin.from('ranches').insert({ name: `${PREFIX} ranch` }).select('id').single()
   if (rErr) throw new Error(`ranch: ${rErr.message}`)
   ranchId = ranch.id as string
+  madeRanch(ranchId)
   await admin.from('ranch_members').insert({ ranch_id: ranchId, user_id: userId, role: 'owner' })
   await admin.from('places').insert({ user_id: userId, ranch_id: ranchId, name: `${PREFIX} stack`, kind: 'stackyard' })
   lotId = randomUUID()
@@ -305,6 +306,7 @@ async function main() {
       const { data: r2, error: r2Err } = await admin.from('ranches').insert({ name: INVITE_RANCH }).select('id').single()
       if (r2Err) throw new Error(`invite ranch: ${r2Err.message}`)
       const ranch2 = r2.id as string
+      madeRanch(ranch2)
       await admin.from('places').insert({ user_id: userId, ranch_id: ranch2, name: `${PREFIX} invite stack`, kind: 'stackyard' })
       const lot2 = randomUUID()
       await admin.from('herd_lots').insert({ id: lot2, ranch_id: ranch2, class: 'cows', name: `${PREFIX} invite bunch`, head_count: 30, avg_weight: 1100, weight_unit: 'lb', created_by: userId, updated_by: userId })
@@ -2627,6 +2629,7 @@ async function main() {
           await admin.from('profiles').upsert({ id: uid, email: USUAL_EMAIL, home_county_fips: '30069' })
           const { data: r, error: rErr } = await admin.from('ranches').insert({ name: `${PREFIX} usual ranch` }).select('id').single()
           uRanch = (r as { id: string } | null)?.id ?? ''
+          madeRanch(uRanch)
           const at = new Date(then).toISOString()
           const steps = uRanch ? [
             await admin.from('ranch_members').insert({ ranch_id: uRanch, user_id: uid, role: 'owner' }),

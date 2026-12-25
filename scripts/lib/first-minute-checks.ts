@@ -17,6 +17,7 @@ import type { Browser, BrowserContext, Page } from 'playwright'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { firstMinute, phoneDay } from '../../lib/hay/first-minute'
+import { madeRanchInApp } from './ranch-sweep'
 
 export const FIRST_EMAIL = 'smoke-fast-first@dryline.farm'
 const TEST_OWNER = 'kiehl.preston+testranch@gmail.com'
@@ -195,6 +196,7 @@ export async function firstMinuteChecks(d: Deps): Promise<void> {
 
     const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
     const uid = (users?.users ?? []).find(u => u.email === FIRST_EMAIL)?.id ?? ''
+    await madeRanchInApp(admin, uid, `${PREFIX} first minute`)
     const { data: mem } = uid ? await admin.from('ranch_members').select('ranch_id, role').eq('user_id', uid) : { data: [] }
     const rid = ((mem ?? []) as { ranch_id: string; role: string }[])[0]?.ranch_id ?? ''
     const { data: ev } = rid ? await admin.from('events').select('type, payload').eq('ranch_id', rid).in('type', ['hay_inventory', 'usual_feeding', 'turnout', 'hay_fed']) : { data: [] }

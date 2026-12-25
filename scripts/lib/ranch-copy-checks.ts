@@ -30,6 +30,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { unzipSync, strFromU8 } from 'fflate'
+import { madeRanch } from './ranch-sweep'
 
 export const COPY_EMAIL = 'smoke-fast-copy@dryline.farm'
 export const COPY_HAND_EMAIL = 'smoke-fast-copy-hand@dryline.farm'
@@ -141,6 +142,7 @@ export async function copyChecks(d: Deps): Promise<void> {
       const { data: r, error } = await admin.from('ranches').insert({ name: RANCH }).select('id').single()
       if (error) errs.push(`ranch: ${error.message}`)
       ranch = (r as { id: string } | null)?.id ?? ''
+      madeRanch(ranch)
     } else errs.push('the two people could not be made')
     if (ranch) {
       await step('owner', admin.from('ranch_members').insert({ ranch_id: ranch, user_id: uid, role: 'owner' }))
