@@ -29,6 +29,7 @@ import { validateRing, polygonAreaAcres, storableAcres } from '../lib/places/geo
 import { buildProgramAlerts } from '../lib/program-alerts'
 import { execFileSync } from 'node:child_process'
 import { SHIPPED_NOT_HERE, wroteCut } from '../lib/shipped'
+import { deleteRanches, madeRanch, planRanches, printLeft, ranchTail } from './lib/ranch-sweep'
 
 function loadEnv() {
   // e2e/.env.e2e too, like every other suite: VERCEL_BYPASS lives only there,
@@ -67,6 +68,8 @@ const USERS = {
   // its own. E owns its own, and cannot be made ranch-ful by reordering.
   E: { email: 'rls-test-e@dryline.farm', password: `${PREFIX}${randomBytes(12).toString('hex')}` },
 }
+/** F (Block 31): made by the setup checks, which tidy it themselves; swept here too when a run dies in between. */
+const F_EMAIL = 'rls-test-f@dryline.farm'
 type Side = 'A' | 'B'
 type Who = Side | 'C' | 'D' | 'E'
 const OTHER: Record<Side, Side> = { A: 'B', B: 'A' }
@@ -94,11 +97,12 @@ interface Fixture {
 const fx: Partial<Record<Side, Fixture>> = {}
 
 async function teardown(label: string) {
-  // Order respects FKs: events → devices → places → members → ranches → users.
+  // Order respects FKs: events → devices → bunches → places → ranches → members → users.
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
   const ids = (users?.users ?? [])
-    .filter(u => u.email === USERS.A.email || u.email === USERS.B.email || u.email === USERS.C.email || u.email === USERS.D.email || u.email === USERS.E.email)
+    .filter(u => u.email === USERS.A.email || u.email === USERS.B.email || u.email === USERS.C.email || u.email === USERS.D.email || u.email === USERS.E.email || u.email === F_EMAIL)
     .map(u => u.id)
+  const plan = await planRanches(admin, PREFIX, ids)   // read while the memberships still stand
   let n = 0
   if (ids.length) {
     n += (await admin.from('events').delete().in('user_id', ids).select('id')).data?.length ?? 0
@@ -106,16 +110,17 @@ async function teardown(label: string) {
     // Block 28 (074): bunches before places, and places in passes (a parent is refused while a child lives).
     n += (await admin.from('herd_lots').delete().in('created_by', ids).select('id')).data?.length ?? 0
     for (let pass = 0; pass < 4; pass++) { const gone = (await admin.from('places').delete().in('user_id', ids).select('id')).data?.length ?? 0; n += gone; if (!gone) break }
-    n += (await admin.from('ranch_members').delete().in('user_id', ids).select('user_id')).data?.length ?? 0
     n += (await admin.from('operation_profiles').delete().in('user_id', ids).select('id')).data?.length ?? 0
   }
   n += (await admin.from('devices').delete().like('hardware_id', `${PREFIX}%`).select('id')).data?.length ?? 0
   n += (await admin.from('feedback').delete().like('message', `${PREFIX}%`).select('id')).data?.length ?? 0   // Block 56C: a crash's leftovers
   n += (await admin.from('herd_lots').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0
   for (let pass = 0; pass < 4; pass++) { const gone = (await admin.from('places').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0; n += gone; if (!gone) break }
-  n += (await admin.from('ranches').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0
+  n += (await deleteRanches(admin, plan, label)).gone
+  if (ids.length) n += (await admin.from('ranch_members').delete().in('user_id', ids).select('user_id')).data?.length ?? 0
   for (const id of ids) { await admin.auth.admin.deleteUser(id); n++ }
   console.log(`teardown (${label}): removed ${n} row(s)/user(s)`)
+  printLeft(label)
 }
 
 async function seed(side: Side): Promise<Fixture> {
@@ -130,6 +135,7 @@ async function seed(side: Side): Promise<Fixture> {
   const { data: ranch, error: rErr } = await admin.from('ranches').insert({ name: `${PREFIX}${side}` }).select('id').single()
   if (rErr) throw new Error(`ranch ${side}: ${rErr.message}`)
   const ranchId = ranch.id as string
+  madeRanch(ranchId)
 
   const { error: mErr } = await admin.from('ranch_members').insert({ ranch_id: ranchId, user_id: userId, role: 'owner' })
   if (mErr) throw new Error(`member ${side}: ${mErr.message}`)
@@ -863,7 +869,7 @@ async function setupChecks() {
   const A = await userClient('A')
   const probe = await admin.rpc('create_ranch', { p_name: 'probe', p_county_fips: null })
   if (probe.error?.code === '42883') { record('(gap)', '31: create_ranch — CAPABILITY GAP: migration 075 is not applied on this database', false, 'six setup checks cannot be read until 075 is run'); return }
-  const fEmail = `rls-test-f@dryline.farm`, fPass = `${PREFIX}pass-F-${Date.now()}`
+  const fEmail = F_EMAIL, fPass = `${PREFIX}pass-F-${Date.now()}`
   const { data: fu } = await admin.auth.admin.createUser({ email: fEmail, password: fPass, email_confirm: true, user_metadata: { rls_test: true, name: `${PREFIX}F` } })
   const F = createClient(URL_!, ANON!, { auth: { autoRefreshToken: false, persistSession: false } })
   const { error: fErr } = await F.auth.signInWithPassword({ email: fEmail, password: fPass })
@@ -872,6 +878,7 @@ async function setupChecks() {
   const before = await admin.from('ranch_members').select('ranch_id', { count: 'exact', head: true }).eq('user_id', fId)
   const made = await F.rpc('create_ranch', { p_name: `${PREFIX} F ranch`, p_county_fips: '30027' })
   const r1 = made.data as { ok?: boolean; ranch_id?: string; reason?: string } | null
+  madeRanch(r1?.ranch_id)
   const { data: fm } = await admin.from('ranch_members').select('ranch_id, role').eq('user_id', fId)
   const { data: fr } = r1?.ranch_id ? await admin.from('ranches').select('name, home_county_fips').eq('id', r1.ranch_id).maybeSingle() : { data: null }
   record('user F (new)', '31: a brand-new account makes a ranch through create_ranch and owns it, county set', (before.count ?? 0) === 0 && !made.error && r1?.ok === true && (fm ?? []).length === 1 && fm![0].role === 'owner' && fm![0].ranch_id === r1.ranch_id && (fr as { home_county_fips?: string } | null)?.home_county_fips === '30027',
@@ -2471,7 +2478,7 @@ async function main() {
     console.log(`${r.pass ? 'PASS' : 'FAIL'}    ${r.who.padEnd(w)}  ${r.check.padEnd(cw)}  ${r.detail}`)
   }
   const fails = results.filter(r => !r.pass).length
-  console.log(`\n${results.length - fails} PASS · ${fails} FAIL${fails ? '  — BLOCKED' : ''}  —  ${suiteIdentity()}\n`)
+  console.log(`\n${results.length - fails} PASS · ${fails} FAIL${fails ? '  — BLOCKED' : ''}${ranchTail()}  —  ${suiteIdentity()}\n`)
   process.exit(fails ? 1 : 0)
 }
 

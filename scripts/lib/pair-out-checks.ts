@@ -29,6 +29,7 @@ import type { Browser, Page } from 'playwright'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { copyFaults, openCopy, parseCsv, type OpenedCopy } from './ranch-copy-checks'
+import { madeRanch } from './ranch-sweep'
 
 export const PAIR_OUT_EMAIL = 'smoke-fast-calving@dryline.farm'
 
@@ -71,6 +72,7 @@ export async function pairOutChecks(d: Deps): Promise<void> {
       const { data: r, error } = await admin.from('ranches').insert({ name: RANCH }).select('id').single()
       if (error) errs.push(`ranch: ${error.message}`)
       ranch = (r as { id: string } | null)?.id ?? ''
+      madeRanch(ranch)
     }
     if (ranch) {
       await step('owner', admin.from('ranch_members').insert({ ranch_id: ranch, user_id: uid, role: 'owner' }))

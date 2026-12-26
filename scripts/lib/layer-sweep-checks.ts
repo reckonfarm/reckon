@@ -25,6 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { madeRanch } from './ranch-sweep'
 
 export const LAYERS_EMAIL = 'smoke-fast-layers@dryline.farm'
 const INVITED = 'smoke-fast-layers-guest@dryline.farm'
@@ -145,6 +146,7 @@ export async function layerSweepChecks(d: Deps): Promise<void> {
     const { data: r, error } = await admin.from('ranches').insert({ name: RANCH }).select('id').single()
     if (error) errs.push(`ranch: ${error.message}`)
     ranch = (r as { id: string } | null)?.id ?? ''
+    madeRanch(ranch)
   }
   const HOUR = 3_600_000, now = Date.now()
   if (ranch) {

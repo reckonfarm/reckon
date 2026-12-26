@@ -25,6 +25,7 @@
 import type { Browser, Page } from 'playwright'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
+import { madeRanch } from './ranch-sweep'
 
 export const SHIPPED_EMAIL = 'smoke-fast-shipped@dryline.farm'
 /** Every feedback row this section makes carries this in `url`, so a crash's leftovers can be swept by it. */
@@ -69,6 +70,7 @@ export async function shippedChecks(d: Deps): Promise<void> {
       await admin.from('profiles').upsert({ id: uid, email: SHIPPED_EMAIL, home_county_fips: '30069' })
       const { data: r, error: rErr } = await admin.from('ranches').insert({ name: RANCH }).select('id').single()
       const ranch = (r as { id: string } | null)?.id ?? ''
+      madeRanch(ranch)
       const lot = randomUUID(), now = Date.now()
       const steps: { error: { message: string } | null }[] = []
       if (ranch) {

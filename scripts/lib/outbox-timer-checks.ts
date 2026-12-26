@@ -20,6 +20,7 @@
 import type { Browser, BrowserContext, Page } from 'playwright'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
+import { madeRanch } from './ranch-sweep'
 
 export const OUTBOX_EMAIL = 'smoke-fast-outbox@dryline.farm'
 
@@ -50,6 +51,7 @@ export async function outboxTimerChecks(d: Deps): Promise<void> {
       const { data, error } = await admin.from('ranches').insert({ name: `${PREFIX} outbox ranch` }).select('id').single()
       if (error) errs.push(`ranch: ${error.message}`)
       ranch = (data as { id: string } | null)?.id ?? ''
+      madeRanch(ranch)
     }
     if (ranch) {
       await step('owner', admin.from('ranch_members').insert({ ranch_id: ranch, user_id: uid, role: 'owner' }))

@@ -32,6 +32,7 @@ import { chromium, type Page, type BrowserContext } from '@playwright/test'
 import { TEXT_AUDIT, type TextAudit } from './lib/text-audit'
 import { FRESH_DAYS } from '../lib/barn-geo'
 import { resolveDefaultGrazingWindow } from '../lib/grazing-window'
+import { deleteRanches, madeRanch, planRanches, printLeft, ranchTail } from './lib/ranch-sweep'
 
 function loadEnv() {
   for (const f of ['.env', '.env.local', 'e2e/.env.e2e']) {
@@ -60,15 +61,18 @@ let userId = ''
 async function teardown(label: string) {
   const { data: users } = await admin.auth.admin.listUsers({ perPage: 1000 })
   const ids = (users?.users ?? []).filter(u => u.email === EMAIL).map(u => u.id)
+  const plan = await planRanches(admin, PREFIX, ids)   // read while the memberships still stand
   let n = 0
   if (ids.length) {
-    for (const t of ['events', 'places', 'operation_profiles', 'ranch_members']) n += (await admin.from(t).delete().in('user_id', ids).select('user_id')).data?.length ?? 0
+    for (const t of ['events', 'places', 'operation_profiles']) n += (await admin.from(t).delete().in('user_id', ids).select('user_id')).data?.length ?? 0
     n += (await admin.from('herd_lots').delete().in('created_by', ids).select('id')).data?.length ?? 0
     n += (await admin.from('profiles').delete().in('id', ids).select('id')).data?.length ?? 0
   }
-  n += (await admin.from('ranches').delete().like('name', `${PREFIX}%`).select('id')).data?.length ?? 0
+  n += (await deleteRanches(admin, plan, label)).gone
+  if (ids.length) n += (await admin.from('ranch_members').delete().in('user_id', ids).select('user_id')).data?.length ?? 0
   for (const id of ids) { await admin.auth.admin.deleteUser(id); n++ }
   console.log(`teardown (${label}): removed ${n}`)
+  printLeft(label)
 }
 
 async function seed() {
@@ -76,6 +80,7 @@ async function seed() {
   if (error || !created.user) throw new Error(`createUser: ${error?.message}`)
   userId = created.user.id
   const { data: ranch } = await admin.from('ranches').insert({ name: `${PREFIX} ranch` }).select('id').single()
+  madeRanch(ranch!.id as string)
   await admin.from('ranch_members').insert({ ranch_id: ranch!.id, user_id: userId, role: 'owner' })
   await admin.from('profiles').upsert({ id: userId, email: EMAIL, home_county_fips: HOME_FIPS })
   const { error: pErr } = await admin.from('operation_profiles').insert({ user_id: userId, ranch_id: ranch!.id, county_fips: HOME_FIPS })
@@ -730,7 +735,7 @@ async function main() {
     await teardown('finish')
   }
   const fails = results.filter(r => !r.pass).length, skips = results.filter(r => r.skip).length
-  console.log(`\n${results.length - fails - skips} PASS · ${fails} FAIL${skips ? ` · ${skips} SKIP` : ''}${fails ? '  — BLOCKED' : ''}  —  ${suiteIdentity()}\n`)
+  console.log(`\n${results.length - fails - skips} PASS · ${fails} FAIL${skips ? ` · ${skips} SKIP` : ''}${fails ? '  — BLOCKED' : ''}${ranchTail()}  —  ${suiteIdentity()}\n`)
   process.exit(fails ? 1 : 0)
 }
 main().catch(async err => { console.error('\nsmoke crashed:', err instanceof Error ? err.message : err); try { await teardown('after crash') } catch {} ; process.exit(2) })
